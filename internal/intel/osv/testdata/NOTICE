@@ -1,0 +1,40 @@
+OSV advisory test fixtures (internal/intel/osv/testdata)
+
+Each .json file in the table below is one OSV.dev record
+(https://osv.dev/vulnerability/<id>) that was MODIFIED: trimmed to the fields and affected[] entries a test reads.
+They are third-party data, not covered by the repository's Apache-2.0 licence;
+each stays under its source's licence.
+
+  File                          Source                           Licence
+  ----------------------------  -------------------------------  ------------
+  DEBIAN-CVE-2019-1010022.json  Debian Security Advisories,      CC BY 4.0
+  DEBIAN-CVE-2023-4039.json       converted by OSV.dev           CC BY 4.0
+  DEBIAN-CVE-2023-6246.json       (c) Software in the Public     CC BY 4.0
+  DSA-5611-1.json                 Interest, Inc. and others      CC BY 4.0
+  GHSA-9v8h-qqgm-4m35.json      GitHub Advisory Database,        CC BY 4.0
+                                  (c) GitHub, Inc.
+  PYSEC-2026-4322.json          PyPI Advisory Database           CC BY 4.0
+                                  (Python Packaging Authority)
+  RHBA-2025_6314.json           Red Hat Security Data,           CC BY 4.0
+  RHSA-2024_2447.json             (c) Red Hat, Inc.              CC BY 4.0
+  SUSE-SU-2023_2620-1.json      SUSE security advisories,        CC BY 4.0
+                                  (c) SUSE LLC
+
+  CC BY 4.0: https://creativecommons.org/licenses/by/4.0/
+
+Origins: Debian https://storage.googleapis.com/debian-osv/index.html;
+GitHub https://github.com/github/advisory-database; PyPI
+https://github.com/pypa/advisory-database; Red Hat
+https://access.redhat.com/security/data (originals at
+https://access.redhat.com/errata/<id>); SUSE
+https://ftp.suse.com/pub/projects/security/osv/.
+
+== Synthetic Ubuntu-shaped fixtures ==
+
+  UBUNTU-CVE-0000-0001.json and USN-0000-1.json are synthetic, written for
+  these tests under the repository's Apache-2.0 licence. They follow the OSV
+  shape Ubuntu's records use (ecosystem strings, affected[] ranges, upstream
+  links, a severity[] entry of type "Ubuntu"), but their ids, CVE numbers and
+  text are fabricated and describe no real vulnerability. No Ubuntu Security
+  Notices data (CC BY-SA 4.0) is kept here: ShareAlike data does not suit an
+  Apache-2.0 repository.

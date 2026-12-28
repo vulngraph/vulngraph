@@ -1,0 +1,18 @@
+{
+  "total": 2,
+  "runtime_alerts": 0,
+  "computed_at": "2026-12-28T00:00:00Z",
+  "by_severity": {
+    "high": 2
+  },
+  "by_band": {
+    "high": 2
+  },
+  "unenriched": 0,
+  "by_owner": {},
+  "by_environment": {},
+  "by_must_fix_class": {
+    "routine": 2
+  },
+  "quick_wins": 0
+}

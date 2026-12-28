@@ -8,15 +8,19 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/finding"
 )
 
-// The detail texts below are Ubuntu's own (USN-6105-1, USN-5761-1,
-// USN-8944-1, USN-9225-1, USN-9001-1, USN-4377-1).
+// The detail texts below are synthetic: USN texts are CC BY-SA, so none is
+// kept. caRefresh is the one sentence dataNotices matches (its exact refresh
+// wording, at a made-up bundle version); the others are removals and
+// distrusts, alone or followed by that sentence, which must not qualify.
 const (
-	caRefresh  = "The ca-certificates package contained outdated CA certificates. This update refreshes the included certificates to those contained in the 2.60 version of the Mozilla certificate authority bundle."
-	caTrustCor = "Due to security concerns, the TrustCor certificate authority has been marked as distrusted in Mozilla's root store. This update removes the TrustCor CA certificates from the ca-certificates package."
-	caEmSignG3 = "This update removes the \"emSign ECC Root CA - G3\" CA certificate due to intermediate CA certificates being compromised.  In addition, in Ubuntu 22.04 LTS, Ubuntu 24.04 LTS, and Ubuntu 26.04 LTS, the ca-certificates package contained outdated CA certificates. This update refreshes the included certificates to those contained in the 2.82 version of the Mozilla certificate authority bundle."
-	caPhaseOut = "This update removes the remaining emSign CA certificates per the scheduled phase-out by browser root programs.  In addition, the ca-certificates package contained outdated CA certificates. This update refreshes the included certificates to those contained in the 2.86 version of the Mozilla certificate authority bundle."
-	caJKS      = "It was discovered that the ca-certificates JKS integration was not working properly, resulting in CA certificates removed from the system bundle not being removed from the JKS keystore. This update corrects the feature and resyncs the keystore with the system bundle."
-	caExpired  = "The ca-certificates package contained an expired CA certificate that caused connectivity issues. This update removes the \"AddTrust External Root\" CA."
+	caRefresh     = "The ca-certificates package contained outdated CA certificates. This update refreshes the included certificates to those contained in the 9.99 version of the Mozilla certificate authority bundle."
+	caDistrust    = "The Example Trust Services certificate authority was marked as distrusted. This update removes its CA certificates from the ca-certificates package."
+	caCompromised = "This update removes the \"Example Root CA - X1\" CA certificate after an intermediate it signed was compromised.  In addition, " +
+		"the ca-certificates package contained outdated CA certificates. This update refreshes the included certificates to those contained in the 9.99 version of the Mozilla certificate authority bundle."
+	caPhaseOut = "This update removes the remaining Example CA certificates on a scheduled phase-out.  In addition, the ca-certificates package contained outdated CA certificates. " +
+		"This update refreshes the included certificates to those contained in the 9.99 version of the Mozilla certificate authority bundle."
+	caKeystore = "A fault in the keystore integration left CA certificates removed from the system bundle in the Java keystore. This update fixes it and resyncs the keystore with the system bundle."
+	caExpired  = "The ca-certificates package contained an expired CA certificate. This update removes the \"Example Expired Root\" CA."
 )
 
 func TestHits_DataNoticesAreInformational(t *testing.T) {
@@ -34,16 +38,16 @@ func TestHits_DataNoticesAreInformational(t *testing.T) {
 	}{
 		{"debian timezone database", deb, notice("DLA-4867-1", "tzdata - new timezone database", ""), finding.SeverityInfo, "timezone database update"},
 		{"debian release table", deb, notice("DLA-4138-1", "distro-info-data - database update", ""), finding.SeverityInfo, "release table update"},
-		{"ubuntu bundle refresh", ubu, notice("USN-6105-1", "ca-certificates update", caRefresh), finding.SeverityInfo, "CA certificate bundle refresh"},
-		{"ubuntu bundle refresh, wrapped", ubu, notice("USN-6105-1", "ca-certificates update", "The ca-certificates package contained outdated CA\ncertificates. This update refreshes the included certificates to those\ncontained in the 2.60 version of the Mozilla certificate authority bundle.\n"),
+		{"ubuntu bundle refresh", ubu, notice("USN-0000-11", "ca-certificates update", caRefresh), finding.SeverityInfo, "CA certificate bundle refresh"},
+		{"ubuntu bundle refresh, wrapped", ubu, notice("USN-0000-11", "ca-certificates update", "The ca-certificates package contained outdated CA\ncertificates. This update refreshes the included certificates to those\ncontained in the 9.99 version of the Mozilla certificate authority bundle.\n"),
 			finding.SeverityInfo, "CA certificate bundle refresh"},
 		// A CA removed or distrusted is a security change, whatever the title.
-		{"TrustCor distrust", ubu, notice("USN-5761-1", "ca-certificates update", caTrustCor), finding.SeverityMedium, ""},
-		{"compromised intermediate, with a refresh", ubu, notice("USN-8944-1", "ca-certificates update", caEmSignG3), finding.SeverityMedium, ""},
-		{"scheduled phase-out, with a refresh", ubu, notice("USN-9225-1", "ca-certificates update", caPhaseOut), finding.SeverityMedium, ""},
-		{"keystore kept removed CAs", ubu, notice("USN-9001-1", "ca-certificates update", caJKS), finding.SeverityMedium, ""},
-		{"expired root removed", ubu, notice("USN-4377-1", "ca-certificates update", caExpired), finding.SeverityMedium, ""},
-		{"ubuntu CA notice without details", ubu, notice("USN-1-1", "ca-certificates update", ""), finding.SeverityMedium, ""},
+		{"CA distrust", ubu, notice("USN-0000-12", "ca-certificates update", caDistrust), finding.SeverityMedium, ""},
+		{"compromised intermediate, with a refresh", ubu, notice("USN-0000-13", "ca-certificates update", caCompromised), finding.SeverityMedium, ""},
+		{"scheduled phase-out, with a refresh", ubu, notice("USN-0000-14", "ca-certificates update", caPhaseOut), finding.SeverityMedium, ""},
+		{"keystore kept removed CAs", ubu, notice("USN-0000-15", "ca-certificates update", caKeystore), finding.SeverityMedium, ""},
+		{"expired root removed", ubu, notice("USN-0000-16", "ca-certificates update", caExpired), finding.SeverityMedium, ""},
+		{"ubuntu CA notice without details", ubu, notice("USN-0000-17", "ca-certificates update", ""), finding.SeverityMedium, ""},
 		// Debian's CA notices carry no details to tell a refresh from a removal.
 		{"debian CA notice", deb, notice("DLA-4726-1", "ca-certificates - CA certificates update", ""), finding.SeverityMedium, ""},
 		{"a notice the vendor calls a security update", deb, notice("DLA-4845-1", "ca-certificates - security update", ""), finding.SeverityMedium, ""},
@@ -53,7 +57,7 @@ func TestHits_DataNoticesAreInformational(t *testing.T) {
 		{"a CVE alias counts as well", deb,
 			[]Vuln{{ID: "DLA-2-1", Summary: "tzdata - new timezone database", Aliases: []string{"CVE-2026-0002"}, Severity: finding.SeverityHigh}}, finding.SeverityHigh, ""},
 		{"a near-miss summary is not on the list", deb, notice("DLA-3-1", "tzdata - new timezone database and security fix", ""), finding.SeverityMedium, ""},
-		{"any other package's notice keeps its severity", deb, notice("USN-8091-1", "util-linux vulnerability", ""), finding.SeverityMedium, ""},
+		{"any other package's notice keeps its severity", deb, notice("USN-0000-18", "util-linux vulnerability", ""), finding.SeverityMedium, ""},
 		{"a malicious-package record is never a notice", deb,
 			[]Vuln{{ID: "MAL-2026-1", Summary: "tzdata - new timezone database", Severity: resolveSeverity("MAL-2026-1", "", nil)}}, finding.SeverityCritical, ""},
 	}

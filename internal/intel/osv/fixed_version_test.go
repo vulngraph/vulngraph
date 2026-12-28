@@ -36,8 +36,8 @@ func TestFixedVersionForInstalledInterval(t *testing.T) {
 
 // An ecosystem with no local ordering (Alpine, Maven) names the fix of a range
 // that is one interval wherever it starts: OSV matched the installed version,
-// and one interval can have matched it only there. ALPINE-CVE-2026-34182 gives
-// Alpine:v3.23 openssl [3.5.0, 3.5.7-r0) for libcrypto3 3.5.5-r0.
+// and one interval can have matched it only there: an Alpine:v3.23 openssl
+// range [3.5.0, 3.5.7-r0) names 3.5.7-r0 for libcrypto3 3.5.5-r0.
 func TestFixedVersion_UnorderedEcosystems(t *testing.T) {
 	for _, tc := range []struct {
 		name, ecosystem, version, events string

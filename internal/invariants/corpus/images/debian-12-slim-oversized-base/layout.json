@@ -1,0 +1,54 @@
+{
+  "name": "debian-12-slim-oversized-base",
+  "image": "docker.io/library/debian:12-slim",
+  "digest": "sha256:89752e4ca018819124905ecbc6990f385c0e2aab3b7cf7ccb104d7ad3fc5ab5b",
+  "platform": "linux/amd64",
+  "recorded": "2026-12-28",
+  "license": "Debian packages: DFSG-free licences, per package in /usr/share/doc/*/copyright; image: Docker Official Image",
+  "origin": "https://hub.docker.com/_/debian",
+  "derived_from": "debian-12-slim",
+  "note": "Synthetic: the debian-12-slim layout with its base layer's uncompressed size set past the image reader's 4 GiB stream budget, under a placeholder application layer. Replay it with the reader's stream budget below the rebuilt base layer's size.",
+  "layers": [
+    {
+      "digest": "sha256:4f533ded413922a274cb1da49863b31e97ccade8007d1238b7644a7534bc3200",
+      "media_type": "application/vnd.oci.image.layer.v1.tar+gzip",
+      "compressed_bytes": 28253783,
+      "uncompressed_bytes": 4296015872,
+      "paths": [
+        "usr/lib/os-release",
+        "var/lib/dpkg/status"
+      ]
+    },
+    {
+      "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "media_type": "application/vnd.oci.image.layer.v1.tar+gzip",
+      "compressed_bytes": 512,
+      "uncompressed_bytes": 10240
+    }
+  ],
+  "files": [
+    {
+      "path": "usr/lib/os-release",
+      "layer": 0,
+      "stored": "files/usr/lib/os-release"
+    },
+    {
+      "path": "var/lib/dpkg/status",
+      "layer": 0,
+      "stored": "files/var/lib/dpkg/status",
+      "trimmed": "every field but Package, Version, Source and Status"
+    }
+  ],
+  "symlinks": [
+    {
+      "path": "etc/os-release",
+      "target": "../usr/lib/os-release",
+      "layer": 0
+    }
+  ],
+  "inventory": {
+    "ecosystem": "",
+    "packages": 0
+  },
+  "exceeds_stream_budget": true
+}

@@ -382,7 +382,7 @@ func (h *harness) checkD1(ctx context.Context, sweep string, before, after snaps
 	h.report.Check("D1:"+sweep+" retires only what a complete listing left out", strings.Join(unproven[:min(len(unproven), 10)], "; "))
 }
 
-func TestD1ExpectedFailureDoesNotHideOtherRetirement(t *testing.T) {
+func TestD1UndeliveredFindingsAndOtherRetirementReported(t *testing.T) {
 	cat, err := invariants.Load()
 	require.NoError(t, err)
 	h := &harness{aws: &estate.AWS{Script: &estate.Script{}}, ghRouter: &estate.GitHubRouter{}, report: invariants.NewReport(cat)}
@@ -396,7 +396,7 @@ func TestD1ExpectedFailureDoesNotHideOtherRetirement(t *testing.T) {
 	for _, result := range h.report.Results {
 		got[result.ID] = result.Status
 	}
-	require.Equal(t, invariants.StatusExpectedFail, got["D1:sweep8 undelivered GuardDuty findings"])
+	require.Equal(t, invariants.StatusFail, got["D1:sweep8 undelivered GuardDuty findings"])
 	require.Equal(t, invariants.StatusFail, got["D1:sweep8 retires nothing in the faulted scope"])
 }
 

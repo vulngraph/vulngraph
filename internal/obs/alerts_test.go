@@ -498,6 +498,9 @@ func TestEveryEmittedMetricIsAlertedOnOrConsciouslyNot(t *testing.T) {
 		"graph_sync_deletion_candidates":                   true,
 		"graph_sync_scope_enumerated_assets":               true,
 		"graph_sync_scope_last_complete_timestamp_seconds": true,
+		// The warning names the affected provider scope; this counter tracks the
+		// frequency of withheld finding reconciliations without connector labels.
+		"graph_sync_provider_finding_delivery_mismatches_total": true,
 		// Deliberately not alerted: a nonzero rate is the expected steady state
 		// (graph engine is a filtered projection, so an ID-keyed lookup of a pruned asset
 		// legitimately falls through to ClickHouse), and there is no total-lookups

@@ -10,6 +10,7 @@ import (
 
 	"github.com/vulngraph/vulngraph/internal/app/finding"
 	"github.com/vulngraph/vulngraph/internal/collect"
+	"github.com/vulngraph/vulngraph/internal/obs"
 )
 
 // fakeProviderReconciler serves stored findings the way the real repo does:
@@ -130,6 +131,59 @@ func TestReconcileGuardDutyFindings_NoCompleteScopeResolvesNothing(t *testing.T)
 	reconcileGuardDutyFindings(context.Background(), svc, "conn-a",
 		[]collect.ScopeEnumeration{{Scope: "eu-west-1/ec2:vpcs", Types: []string{"vpc"}}}, nil)
 	require.Empty(t, svc.resolved)
+}
+
+func TestDeliveredProviderScopes_GuardDutyAndDefender(t *testing.T) {
+	gdShort := gdScope("eu-west-1")
+	gdShort.Count = 2
+	gdWhole := gdScope("us-east-1")
+	gdWhole.Count = 1
+	defender := collect.ScopeEnumeration{Scope: "sub-1/" + collect.DefenderAlertsFamily, Types: []string{collect.DefenderAlertType}, Count: 2}
+	res := collect.Result{
+		CompletedEnumerations: []collect.ScopeEnumeration{gdShort, gdWhole, defender},
+		Findings: []finding.Finding{
+			gdStored("delivered", "eu-west-1", "threat", "conn-a"),
+			gdStored("delivered", "eu-west-1", "threat", "conn-a"), // duplicate cannot replace a lost row
+			gdStored("coverage", "eu-west-1", "coverage", "conn-a"),
+			gdStored("other-region", "us-east-1", "threat", "conn-a"),
+			{ID: "azure-live", Source: defenderSource, Type: "threat", Region: "westeurope"},
+			{ID: "azure-coverage", Source: defenderSource, Type: "coverage"},
+		},
+	}
+	metrics := obs.New()
+	scopes := deliveredProviderScopes(context.Background(), metrics, "conn-a", res)
+	require.Equal(t, []collect.ScopeEnumeration{gdWhole}, scopes)
+	families, err := metrics.Registry().Gather()
+	require.NoError(t, err)
+	var mismatches float64
+	for _, family := range families {
+		if family.GetName() == "graph_sync_provider_finding_delivery_mismatches_total" {
+			for _, metric := range family.Metric {
+				mismatches = metric.GetCounter().GetValue()
+			}
+		}
+	}
+	require.Equal(t, float64(2), mismatches)
+	svc := &fakeProviderReconciler{stored: []finding.Finding{
+		gdStored("lost", "eu-west-1", "threat", "conn-a"),
+		gdStored("archived", "us-east-1", "threat", "conn-a"),
+		{ID: "azure-lost", Source: defenderSource, Type: "threat", Metadata: map[string]string{finding.ProvenanceConnectorKey: "conn-a"}},
+	}}
+	reconcileGuardDutyFindings(context.Background(), svc, "conn-a", scopes, findingIDs(res.Findings))
+	reconcileDefenderAlerts(context.Background(), svc, "conn-a", scopes, findingIDs(res.Findings))
+	require.Equal(t, []string{"archived"}, resolvedIDs(svc.resolved))
+	require.Equal(t, []finding.ResolutionReason{finding.ReasonProviderClosed}, svc.reasons)
+
+	// Complete empty listings remain evidence of absence.
+	gdShort.Count, defender.Count = 0, 0
+	res.CompletedEnumerations = []collect.ScopeEnumeration{gdShort, defender}
+	res.Findings = nil
+	scopes = deliveredProviderScopes(context.Background(), nil, "conn-a", res)
+	require.Len(t, scopes, 2)
+	clean := &fakeProviderReconciler{stored: svc.stored}
+	reconcileGuardDutyFindings(context.Background(), clean, "conn-a", scopes, nil)
+	reconcileDefenderAlerts(context.Background(), clean, "conn-a", scopes, nil)
+	require.ElementsMatch(t, []string{"lost", "azure-lost"}, resolvedIDs(clean.resolved))
 }
 
 // A failed read is not an empty one: neither the key read nor the hydrate may

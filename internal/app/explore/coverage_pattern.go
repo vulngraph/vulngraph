@@ -106,8 +106,51 @@ var (
 	nodeLabel     = regexp.MustCompile(`[:|]\s*:?\s*([A-Za-z_]\w*)`)
 )
 
+// Normalize only quoted variables in node patterns and property accesses.
+// Strings and quoted property names must retain their original meaning.
+func normalizeQuotedVariables(text string) string {
+	var b strings.Builder
+	for i := 0; i < len(text); {
+		switch {
+		case strings.HasPrefix(text[i:], "//"):
+			end := strings.IndexByte(text[i:], '\n')
+			if end < 0 {
+				b.WriteString(text[i:])
+				return b.String()
+			}
+			b.WriteString(text[i : i+end])
+			i += end
+		case strings.HasPrefix(text[i:], "/*"):
+			end := strings.Index(text[i+2:], "*/")
+			if end < 0 {
+				b.WriteString(text[i:])
+				return b.String()
+			}
+			end += i + 4
+			b.WriteString(text[i:end])
+			i = end
+		case text[i] == '\'' || text[i] == '"' || text[i] == '`':
+			end := i + quotedLen(text[i:])
+			before := strings.TrimRight(text[:i], " \t\r\n")
+			after := strings.TrimLeft(text[end:], " \t\r\n")
+			if text[i] == '`' && !strings.HasSuffix(before, ".") &&
+				(strings.HasPrefix(after, ".") || strings.HasPrefix(after, "[") || (strings.HasSuffix(before, "(") && strings.HasPrefix(after, ":"))) {
+				b.WriteString("coverage_var")
+			} else {
+				b.WriteString(text[i:end])
+			}
+			i = end
+		default:
+			b.WriteByte(text[i])
+			i++
+		}
+	}
+	return b.String()
+}
+
 // matchedNodeLabels reads node patterns, not relationship types or text in literals.
 func matchedNodeLabels(text string) []string {
+	text = normalizeQuotedVariables(text)
 	masked, quoted := maskCypher(text)
 	for i, value := range quoted {
 		if strings.HasPrefix(value, "'") || strings.HasPrefix(value, `"`) {
@@ -142,6 +185,7 @@ type typeAnalysis struct {
 // t) only shapes the result, so beside a read filter it adds nothing; with
 // none, the answer spans every type and is opaque too.
 func typeTypes(text string) typeAnalysis {
+	text = normalizeQuotedVariables(text)
 	text = typeAccess.ReplaceAllString(text, "$1.type")
 	var out typeAnalysis
 	addOpaque := func(s string) {

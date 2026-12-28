@@ -72,3 +72,35 @@ func TestPrunedCoverage_FixedLabelTypes(t *testing.T) {
 	warnings := PrunedCoverage(context.Background(), nil, nil, CoverageTypes("MATCH (n:CloudAccount) RETURN n"), assetsPageCount)
 	require.Contains(t, strings.Join(warnings, "\n"), "cloud_account asset could not be checked")
 }
+
+func TestCoverage_QuotedVariables(t *testing.T) {
+	q := "MATCH (`pod node`:K8sWorkload) RETURN count(*)"
+	warnings := PrunedCoverage(context.Background(), nil, nil, CoverageTypes(q), assetsPageCount)
+	require.Contains(t, warnings, asset.ClusterCoverageUnreadGap)
+
+	q = "MATCH (`n`:CloudAccount) WHERE `n`.id = 'x' RETURN count(*)"
+	warnings = PrunedCoverage(context.Background(), labelInventory{}, &labelGraph{}, CoverageTypes(q), assetsPageCount)
+	require.Contains(t, strings.Join(warnings, "\n"), "the graph holds 0 of the inventory's 5 cloud_account assets")
+
+	for _, q := range []string{
+		"MATCH (`pod node`:Asset) WHERE `pod node`.type = 'k8s_pod' RETURN count(*)",
+		"MATCH (`pod node`:Asset) WHERE `pod node`.`type` = 'k8s_pod' RETURN count(*)",
+		"MATCH (`pod node`:Asset) WHERE `pod node`['type'] = 'k8s_pod' RETURN count(*)",
+		"MATCH (`pod node`:Asset) WHERE `pod node`.type IN ['k8s_pod'] RETURN count(*)",
+	} {
+		require.Equal(t, []string{"k8s_pod"}, CoverageTypes(q).Types, q)
+	}
+	q = "MATCH (`pod node`:Asset) WHERE `pod node`.type = $type RETURN count(*)"
+	require.NotEmpty(t, CoverageTypes(q).Opaque)
+	q = "MATCH (`pod node`:Asset) WHERE `pod node`.type STARTS WITH 'k8s_' RETURN count(*)"
+	require.Len(t, CoverageTypes(q).Patterns, 1)
+	require.True(t, CoverageTypes(q).Patterns[0].Matches("k8s_pod"))
+	q = "MATCH (`pod node`:Asset) WHERE NOT (`pod node`.type = 'k8s_pod') RETURN count(*)"
+	require.NotEmpty(t, CoverageTypes(q).Opaque)
+	q = "MATCH (`pod node`:Asset) WHERE `pod node`.type = 'k8s_pod' RETURN `pod node`.type"
+	require.Empty(t, CoverageTypes(q).Opaque)
+
+	q = "MATCH (n:Asset) WHERE n.name = '(`pod node`:K8sWorkload)' RETURN n"
+	require.NotContains(t, CoverageTypes(q).labels, graphschema.NodeK8sWorkload)
+	require.Equal(t, "MATCH (n:Asset) WHERE n.`foo bar`.type = '`pod node`'", normalizeQuotedVariables("MATCH (n:Asset) WHERE n.`foo bar`.type = '`pod node`'"))
+}

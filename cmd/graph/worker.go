@@ -134,7 +134,7 @@ func worker(ctx context.Context, getenv func(string) string) error {
 	capacityCtx, stopCapacity := context.WithCancel(ctx)
 	defer stopCapacity()
 	safego(capacityCtx, "worker-capacity", func() { capacity.Monitor(capacityCtx) })
-	connectorSvc := connector.NewService(connector.NewPGRepo(pool), cipher).WithOrgDiscoverer(newAWSOrgDiscoverer())
+	connectorSvc := connector.NewService(connector.NewPGRepo(pool), cipher).WithOrgDiscoverer(newOrgDiscoverer())
 
 	// liveAWS makes real-time AWS API calls (IAM GetRole, …) using a connector's
 	// stored credentials. It is the only instance: connector roles trust only
@@ -227,6 +227,9 @@ func worker(ctx context.Context, getenv func(string) string) error {
 	// A repository whose default-branch tree is unchanged since its last
 	// complete read is re-emitted from its stored derivation, not re-fetched.
 	ghCollector.SetDerivationStore(repocache.NewPGRepo(pool))
+	if overrideCollectors != nil {
+		overrideCollectors(registry)
+	}
 
 	findingSvc := finding.NewService(finding.NewCHRepo(ch)).WithResolveObserver(enrichcache.NewService(enrichcache.NewPGRepo(pool)))
 

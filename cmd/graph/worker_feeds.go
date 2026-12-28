@@ -57,7 +57,7 @@ func osvQuerier(f jobs.Feeds) jobs.OSVQuerier {
 	if !f.OSV {
 		return nil
 	}
-	return osv.NewClient()
+	return newOSVClient()
 }
 
 func malFeedQuerier(f jobs.Feeds, token string) jobs.MalFeedQuerier {

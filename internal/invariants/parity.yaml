@@ -1,0 +1,136 @@
+# Parity catalogue (ADR 118). A row names two reads that must agree under a
+# caller, or a relational check the integration suite implements by name.
+#   rel eq                     the documents (or the values at path) are equal
+#   rel set_eq (key)           the lists at path hold the same keys
+#   rel subset                 A's keys are all in B
+#   rel eq_unless_lower_bound  equal, unless A or B says its value is a floor
+#   rel relational             the check named by `check` (cmd/graph
+#                              invariants_checks_integration_test.go)
+# Callers: session (the UI cookie), api_key (an unlimited key over /api/mcp),
+# account_key (a key limited to one account), all (each of them). The flags
+# beside a value (known, lower_bound, truncated) must agree too.
+version: 1
+rows:
+  - id: home_new_exposure_vs_drift_exposed
+    a: {call: "GET /api/drift/events?since=24h&kind=new_exposure", path: "events"}
+    b: {call: "GET /api/drift/view?since=24h&exposed=true&view=flat&limit=500", path: "events"}
+    rel: set_eq
+    key: asset_id
+    caller: session
+    note: Home's "newly exposed" card and the Drift page's exposure filter count the same assets.
+  - id: summarize_drift_github_vs_rest
+    a: {call: "mcp summarize_drift", args: {provider: github, since: 24h}, path: "$"}
+    b: {call: "GET /api/drift/view?provider=github&since=24h", path: "$"}
+    rel: eq
+    caller: all
+    ignore: [response_truncated, next_cursor, listed, scanned, window_ceiling]
+    note: GitHub assets carry no account, so an account-scoped caller must get the same answer as REST or a refusal, never a silent empty.
+  - id: identity_roles_referenced_not_collected
+    rel: relational
+    check: roles_referenced_not_collected
+    caller: session
+    note: >-
+      GET /api/identity/summary roles_referenced_not_collected equals the
+      distinct exec roles of the estate's workloads that have no inventory row.
+  - id: asset_context_out_on_sinks_vs_attack_unmeasured
+    rel: relational
+    check: sink_out_edges_unmeasured
+    caller: api_key
+    note: >-
+      get_asset_context direction=out on a sink (an asset the attack walk could
+      not measure past) must not read as "reaches nothing": it is unmeasured
+      exactly where the walk's unmeasured set says so.
+  - id: assets_list_image_findings_vs_image_page
+    rel: relational
+    check: image_own_findings
+    caller: session
+    note: The Assets list's per-image finding count equals the image page's own findings.
+  - id: queue_totals_vs_decisions_summary
+    a: {call: "GET /api/queue?limit=200", path: "verdicts"}
+    b: {call: "GET /api/decisions/summary", path: "verdicts"}
+    rel: eq_unless_lower_bound
+    caller: session
+  - id: queue_entries_point_at_open_findings
+    rel: relational
+    check: queue_entries_open
+    caller: session
+    note: Every queue cluster's decisions point at an open finding, or at a threat awaiting a verdict.
+  - id: propagated_risk_at_least_worst_finding
+    rel: relational
+    check: risk_ge_worst_finding
+    caller: session
+  - id: limit_args_bound_their_lists
+    rel: relational
+    check: limit_bounds_list
+    caller: api_key
+    note: Every max_* or limit argument bounds the list it names.
+  # --- generated rows: go test ./internal/invariants -run TestParity -update; do not edit below ---
+  - {id: "as_get:get_asset_summary:/api/assets/facets", generated: true, rel: eq, caller: all,
+     a: {call: "mcp get_asset_summary", args: {facets: true}, path: "facets"}, b: {call: "GET /api/assets/facets", path: "$"},
+     ignore: ["response_truncated", "next_cursor", "listed"], arg_gaps: []}
+  - {id: "as_get:get_asset_summary:/api/assets/tag-values", generated: true, rel: eq, caller: all,
+     a: {call: "mcp get_asset_summary", args: {tag_key: "team"}, path: "tag_values"}, b: {call: "GET /api/assets/tag-values?key=team", path: "$"},
+     ignore: ["response_truncated", "next_cursor", "listed", "key"], arg_gaps: ["key"]}
+  - {id: "as_get:get_cost_security_anomalies:/api/cost/security-anomalies", generated: true, rel: eq, caller: all,
+     a: {call: "mcp get_cost_security_anomalies", path: "$"}, b: {call: "GET /api/cost/security-anomalies", path: "$"},
+     ignore: ["response_truncated", "next_cursor", "listed"], arg_gaps: []}
+  - {id: "as_get:get_decisions_summary:/api/decisions/summary", generated: true, rel: eq, caller: all,
+     a: {call: "mcp get_decisions_summary", path: "$"}, b: {call: "GET /api/decisions/summary", path: "$"},
+     ignore: ["response_truncated", "next_cursor", "listed"], arg_gaps: []}
+  - {id: "as_get:get_dspm_summary:/api/dspm/summary", generated: true, rel: eq, caller: all,
+     a: {call: "mcp get_dspm_summary", path: "$"}, b: {call: "GET /api/dspm/summary", path: "$"},
+     ignore: ["response_truncated", "next_cursor", "listed"], arg_gaps: []}
+  - {id: "as_get:get_finding_belief:/api/beliefs/{finding_id}", generated: true, rel: eq, caller: all,
+     a: {call: "mcp get_finding_belief", args: {finding_id: "{finding_id}"}, path: "$"}, b: {call: "GET /api/beliefs/{finding_id}", path: "$"},
+     ignore: ["response_truncated", "next_cursor", "listed"], arg_gaps: []}
+  - {id: "as_get:get_identity_summary:/api/identity/summary", generated: true, rel: eq, caller: all,
+     a: {call: "mcp get_identity_summary", path: "$"}, b: {call: "GET /api/identity/summary", path: "$"},
+     ignore: ["response_truncated", "next_cursor", "listed"], arg_gaps: []}
+  - {id: "as_get:get_llm_usage:/api/llm/usage", generated: true, rel: eq, caller: all,
+     a: {call: "mcp get_llm_usage", path: "$"}, b: {call: "GET /api/llm/usage", path: "$"},
+     ignore: ["response_truncated", "next_cursor", "listed"], arg_gaps: ["month"]}
+  - {id: "as_get:get_note_gaps:/api/notes/gaps", generated: true, rel: eq, caller: all,
+     a: {call: "mcp get_note_gaps", path: "$"}, b: {call: "GET /api/notes/gaps", path: "$"},
+     ignore: ["response_truncated", "next_cursor", "listed"], arg_gaps: []}
+  - {id: "as_get:get_ownership_settings:/api/settings/ownership", generated: true, rel: eq, caller: all,
+     a: {call: "mcp get_ownership_settings", path: "$"}, b: {call: "GET /api/settings/ownership", path: "$"},
+     ignore: ["response_truncated", "next_cursor", "listed"], arg_gaps: []}
+  - {id: "as_get:get_policy:/api/policy", generated: true, rel: eq, caller: all,
+     a: {call: "mcp get_policy", path: "$"}, b: {call: "GET /api/policy", path: "$"},
+     ignore: ["response_truncated", "next_cursor", "listed"], arg_gaps: []}
+  - {id: "as_get:get_review_queue:/api/queue", generated: true, rel: eq, caller: all,
+     a: {call: "mcp get_review_queue", path: "$"}, b: {call: "GET /api/queue", path: "$"},
+     ignore: ["response_truncated", "next_cursor", "listed"], arg_gaps: []}
+  - {id: "as_get:list_connectors:/api/connectors", generated: true, rel: eq, caller: all,
+     a: {call: "mcp list_connectors", path: "connectors"}, b: {call: "GET /api/connectors", path: "$"},
+     ignore: ["response_truncated", "next_cursor", "listed"], arg_gaps: []}
+  - {id: "as_get:list_decisions:/api/decisions", generated: true, rel: eq, caller: all,
+     a: {call: "mcp list_decisions", path: "$"}, b: {call: "GET /api/decisions", path: "$"},
+     ignore: ["response_truncated", "next_cursor", "listed"], arg_gaps: []}
+  - {id: "as_get:list_drift_events:/api/drift/events", generated: true, rel: eq, caller: all,
+     a: {call: "mcp list_drift_events", path: "$"}, b: {call: "GET /api/drift/events", path: "$"},
+     ignore: ["response_truncated", "next_cursor", "listed"], arg_gaps: []}
+  - {id: "as_get:list_finding_clusters:/api/findings/clusters", generated: true, rel: eq, caller: all,
+     a: {call: "mcp list_finding_clusters", path: "$"}, b: {call: "GET /api/findings/clusters", path: "$"},
+     ignore: ["response_truncated", "next_cursor", "listed"], arg_gaps: []}
+  - {id: "as_get:list_intel_domains:/api/intel/domains", generated: true, rel: eq, caller: all,
+     a: {call: "mcp list_intel_domains", path: "$"}, b: {call: "GET /api/intel/domains", path: "$"},
+     ignore: ["response_truncated", "next_cursor", "listed"], arg_gaps: []}
+  - {id: "as_get:list_kev_additions:/api/kev/additions", generated: true, rel: eq, caller: all,
+     a: {call: "mcp list_kev_additions", path: "$"}, b: {call: "GET /api/kev/additions", path: "$"},
+     ignore: ["response_truncated", "next_cursor", "listed"], arg_gaps: []}
+  - {id: "as_get:list_notes:/api/notes", generated: true, rel: eq, caller: all,
+     a: {call: "mcp list_notes", args: {claims: "all"}, path: "$"}, b: {call: "GET /api/notes?claims=all", path: "$"},
+     ignore: ["response_truncated", "next_cursor", "listed"], arg_gaps: ["origin"]}
+  - {id: "as_get:list_phishing_candidates:/api/intel/phishing", generated: true, rel: eq, caller: all,
+     a: {call: "mcp list_phishing_candidates", path: "$"}, b: {call: "GET /api/intel/phishing", path: "$"},
+     ignore: ["response_truncated", "next_cursor", "listed"], arg_gaps: []}
+  - {id: "as_get:list_saved_queries:/api/saved-queries", generated: true, rel: eq, caller: all,
+     a: {call: "mcp list_saved_queries", path: "$"}, b: {call: "GET /api/saved-queries", path: "$"},
+     ignore: ["response_truncated", "next_cursor", "listed"], arg_gaps: []}
+  - {id: "as_get:list_suppressions:/api/suppressions", generated: true, rel: eq, caller: all,
+     a: {call: "mcp list_suppressions", path: "$"}, b: {call: "GET /api/suppressions", path: "$"},
+     ignore: ["response_truncated", "next_cursor", "listed"], arg_gaps: []}
+  - {id: "as_get:summarize_drift:/api/drift/view", generated: true, rel: eq, caller: all,
+     a: {call: "mcp summarize_drift", path: "$"}, b: {call: "GET /api/drift/view", path: "$"},
+     ignore: ["response_truncated", "next_cursor", "listed"], arg_gaps: []}

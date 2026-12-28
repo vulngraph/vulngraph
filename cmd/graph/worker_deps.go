@@ -23,7 +23,6 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/loadset"
 	"github.com/vulngraph/vulngraph/internal/db"
 	"github.com/vulngraph/vulngraph/internal/intel/epss"
-	"github.com/vulngraph/vulngraph/internal/intel/osv"
 	"github.com/vulngraph/vulngraph/internal/intel/scc"
 	"github.com/vulngraph/vulngraph/internal/jobs"
 	"github.com/vulngraph/vulngraph/internal/llm"
@@ -269,7 +268,10 @@ func imageVulnSource(ctx context.Context, getenv func(string) string, feeds jobs
 		logger.Warn().Msg("worker: image-vuln scanner DISABLED — no OS-package visibility into container images")
 		return nil, nil
 	}
-	osvAdapter := imagevuln.OSVAdapter{Client: osv.NewClient()}
+	osvAdapter := imagevuln.OSVAdapter{Client: newOSVClient()}
+	if imageSourceOverride != nil {
+		return imagevuln.New(imageSourceOverride, osvAdapter).WithAdvisorySources(feeds.AdvisorySources()), nil
+	}
 	if root := strings.TrimSpace(getenv("IMAGE_SCAN_ROOT")); root != "" {
 		logger.Info().Str("root", root).Msg("worker: image-vuln scanner enabled (local rootfs source)")
 		return imagevuln.New(imagevuln.LocalImageSource{Root: root}, osvAdapter).

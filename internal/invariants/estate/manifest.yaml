@@ -1,0 +1,149 @@
+# The invariant suite's estate (ADR 118, docs/invariants.md). Each subject is
+# one asset (or a group of findings) the scripted collectors emit, with:
+#   degraded       the inputs that are missing or partial for it (K1)
+#   lower_bound    the inputs whose counts are floors for it (K2)
+#   unknown_fields value names that must not read as measured on it (K1)
+#   twin           a clean subject of the same shape, whose companions must
+#                  read measured (K3); twin_reason when none can exist
+#   oracle         facts the suite checks about it by name
+# Every id is a placeholder: accounts 111111111111 and 222222222222, the acme
+# organisation, example.com hosts.
+version: 1
+subjects:
+  - id: eks_no_kubernetes_a
+    asset: "arn:aws:eks:us-east-1:111111111111:cluster/acme-eks-a"
+    kind: eks_cluster
+    degraded: [kubernetes]
+    unknown_fields: [workloads, pods, uncovered_workloads]
+    twin: eks_no_kubernetes_b
+    oracle: [kubernetes_uncovered]
+  - id: eks_no_kubernetes_b
+    asset: "arn:aws:eks:us-east-1:111111111111:cluster/acme-eks-b"
+    kind: eks_cluster
+    degraded: [kubernetes]
+    unknown_fields: [workloads, pods, uncovered_workloads]
+    twin_reason: >-
+      A covered cluster needs a Kubernetes connector, whose collector is not
+      scripted yet; both clusters are the degraded case.
+    oracle: [kubernetes_uncovered]
+  - id: image_partial_no_os_release
+    asset: "image/sha256:3333333333333333333333333333333333333333333333333333333333333333"
+    kind: container_image
+    degraded: [scan, advisory]
+    unknown_fields: [os_cve_count, vulnerabilities, cve_count]
+    twin: image_debian12
+    oracle: [image_isolation]
+  - id: image_debian12
+    asset: "image/sha256:1111111111111111111111111111111111111111111111111111111111111111"
+    kind: container_image
+    twin: image_debian11
+    oracle: [image_isolation]
+  - id: image_debian11
+    asset: "image/sha256:2222222222222222222222222222222222222222222222222222222222222222"
+    kind: container_image
+    twin: image_debian12
+    oracle: [image_isolation]
+  - id: kernel_host_10k
+    asset: i-0acme0000000kern1
+    kind: ec2_instance
+    lower_bound: []
+    twin: kernel_host_twin
+    oracle: [kernel_advisories_complete]
+  - id: kernel_host_twin
+    asset: i-0acme0000000kern2
+    kind: ec2_instance
+    twin: kernel_host_10k
+  - id: ungraphed_asset
+    asset: "arn:aws:acm:us-east-1:111111111111:certificate/acme-ungraphed"
+    kind: acm_certificate
+    degraded: [graph]
+    unknown_fields: [blast_radius, blast_radius_count, reachable]
+    twin: blast_hub
+    oracle: [inventory_not_graph]
+  - id: graph_only_role
+    asset: "arn:aws:iam::111111111111:role/acme-not-collected"
+    kind: iam_role
+    degraded: [inventory]
+    twin_reason: The twin is the collected role arn:aws:iam::111111111111:role/acme-task.
+    oracle: [graph_not_inventory, roles_referenced_not_collected]
+  - id: repo_2000_packages
+    asset: acme/packages-2000
+    kind: github_repo
+    twin: repo_small
+  - id: repo_2001_packages
+    asset: acme/packages-2001
+    kind: github_repo
+    lower_bound: [inventory]
+    twin: repo_2000_packages
+  - id: repo_small
+    asset: acme/small
+    kind: github_repo
+    twin: repo_2000_packages
+  - id: decisions_at_cap
+    asset: i-0acme000000decide1
+    kind: decisions
+    twin: decisions_over_cap
+  - id: decisions_over_cap
+    asset: i-0acme000000decide1
+    kind: decisions
+    lower_bound: [decisions]
+    twin: decisions_at_cap
+    oracle: [oldest_must_fix_kept]
+  - id: org_two_accounts
+    asset: "111111111111"
+    kind: aws_org
+    twin_reason: An org is one connector; its two member accounts are the subject.
+    oracle: [org_members_synced]
+  - id: github_accountless_drift
+    asset: acme/added-later
+    kind: github_repo
+    twin: repo_small
+    oracle: [github_drift_visible]
+  - id: instance_gone_at_sweep2
+    asset: i-0acme0000000gone1
+    kind: ec2_instance
+    twin: instance_stays
+    oracle: [no_finding_on_a_404]
+  - id: instance_stays
+    asset: i-0acme0000000stay1
+    kind: ec2_instance
+    twin: instance_gone_at_sweep2
+  - id: public_rds_self_sg
+    asset: "arn:aws:rds:us-east-1:111111111111:db:acme-public-db"
+    kind: rds_instance
+    twin: private_rds
+    oracle: [no_internet_edge_self_sg]
+  - id: private_rds
+    asset: "arn:aws:rds:us-east-1:222222222222:db:acme-private-db"
+    kind: rds_instance
+    twin: public_rds_self_sg
+  - id: ecs_exec_role_missing
+    asset: "arn:aws:ecs:us-east-1:111111111111:service/acme/orphan-role"
+    kind: ecs_service
+    degraded: [inventory]
+    unknown_fields: [permissions, actions]
+    twin: ecs_exec_role_known
+    oracle: [roles_referenced_not_collected]
+  - id: ecs_exec_role_known
+    asset: "arn:aws:ecs:us-east-1:111111111111:service/acme/known-role"
+    kind: ecs_service
+    twin: ecs_exec_role_missing
+  - id: sg_all_open_no_members
+    asset: sg-0acme000000open01
+    kind: security_group
+    twin: sg_web
+    oracle: [no_internet_edge_open_sg]
+  - id: sg_web
+    asset: sg-0acme0000000web01
+    kind: security_group
+    twin: sg_all_open_no_members
+  - id: blast_hub
+    asset: i-0acme00000000hub00
+    kind: ec2_instance
+    twin: instance_stays
+  - id: blast_sink_bucket
+    asset: acme-data-sink
+    kind: s3_bucket
+    degraded: [graph]
+    twin_reason: A sink has no clean twin; the walk out of any sink stops at it.
+    oracle: [sink_out_edges_unmeasured]

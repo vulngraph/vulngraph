@@ -69,4 +69,6 @@ To understand the code, start here, in this order:
   worklist, workload coverage target and evidence required to close the gaps.
 - [`graph-engine-parity.md`](graph-engine-parity.md) — the golden regression suite that pins
   the graph engine's answers, how to update it, the benchmark, and how to add your own saved queries.
+- [`invariants.md`](invariants.md) — the invariant suite: run it locally, add an invariant or a
+  manifest subject, classify a new field, and what exemptions and expected failures mean.
 

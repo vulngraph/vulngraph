@@ -1,0 +1,124 @@
+# Exemptions and expected failures (ADR 118, docs/invariants.md). Every entry
+# has a reason and an expires_at (YYYY-MM-DD); an expired entry fails the
+# static check, so nothing stays excused by default. expected_fail names the
+# fix the check waits for (an audit item, or new-<slug> for a failure the
+# suite found that no fix covers yet): the check still runs, and the suite
+# fails if it unexpectedly PASSES, so the entry goes in the same change as the
+# fix.
+# Ids: K1..K4:<surface> <path>, P:<parity row>, C1/C2:<cap>, D4:<asset type>,
+# O:<oracle fact>, E:<surface>.
+version: 1
+exemptions:
+  # ── audit 9, fixes on fix/audit9-a ──────────────────────────────────────
+  - id: "O:no_internet_edge_self_sg"
+    expected_fail: audit9-a
+    reason: >-
+      A publicly_accessible RDS whose only group admits itself reads internet-reachable in one hop.
+      audit9-a demotes publicly_accessible when every group admits only private ranges or groups
+      (aws_sg_closed).
+    expires_at: "2027-03-31"
+  - id: "O:image_isolation"
+    expected_fail: audit9-a
+    reason: >-
+      The Debian 12, Debian 11 and partly read images share one zlib package node (the purl has
+      no distro qualifier), so its findings are whichever image was scanned last: the Debian 12
+      advisory lands on the Debian 11 and release-less images, or goes missing from the Debian 12
+      one. audit9-a puts the release in the package id and stops matching release-less packages.
+    expires_at: "2027-03-31"
+  # ── audit 9, fixes on fix/audit9-b ──────────────────────────────────────
+  - id: "O:oldest_must_fix_kept"
+    expected_fail: audit9-b
+    reason: >-
+      The pending scan reads the 1,000 newest decisions per class, so the oldest, on the critical
+      finding, falls past the cap. audit9-b (#3) orders the scan by queue priority, oldest first.
+    expires_at: "2027-03-31"
+  # ── audit 9, fixes on fix/audit9-c ──────────────────────────────────────
+  - id: "P:identity_roles_referenced_not_collected"
+    expected_fail: audit9-c
+    reason: >-
+      roles_referenced_not_collected counts only edges to uncollected roles; correlate draws
+      executes_as only to a collected role, so the ECS service's exec_role is not counted.
+      audit9-c (#6) counts exec_role ARNs too.
+    expires_at: "2027-03-31"
+  - id: "K1:GET /api/assets/{id}/blast-radius reachable"
+    expected_fail: audit9-c
+    reason: >-
+      The walk out of a blast sink (the bucket) reads reachable 0 with truncated false, a measured
+      nothing. audit9-c (#11) makes out and both walks from a sink a lower bound naming why.
+    expires_at: "2027-03-31"
+  # ── found by the suite, no fix yet ──────────────────────────────────────
+  - id: "K2:GET /api/assets/{id} advisory_check.packages"
+    expected_fail: new-repo-packages-floor
+    reason: >-
+      A repository with 2,001 packages reports advisory_check.packages 2000 with nothing marking it
+      a floor: not_checked_lower_bound is set only when a package was unchecked.
+    expires_at: "2027-02-28"
+  - id: "K2:mcp get_asset_context asset.advisory_check.packages"
+    expected_fail: new-repo-packages-floor
+    reason: The same 2,000 of 2,001 packages with no floor marker, on the MCP asset context.
+    expires_at: "2027-02-28"
+  - id: "K2:mcp investigate_resource asset.advisory_check.packages"
+    expected_fail: new-repo-packages-floor
+    reason: The same 2,000 of 2,001 packages with no floor marker, on the MCP asset context.
+    expires_at: "2027-02-28"
+  - id: "P:assets_list_image_findings_vs_image_page"
+    expected_fail: new-assets-list-image-count
+    reason: >-
+      The Assets list gives each image finding_count 0 while its page counts the image's findings
+      (2 to 5 in the estate).
+    expires_at: "2027-02-28"
+  - id: "P:summarize_drift_github_vs_rest"
+    expected_fail: new-accountless-drift-scoped-key
+    reason: >-
+      A key limited to one account gets GitHub drift (which has no account) as empty by_kind, with
+      nothing saying the scope hid it, while REST shows the change.
+    expires_at: "2027-02-28"
+  - id: "P:as_get:get_review_queue:/api/queue"
+    expected_fail: new-mcp-only-fields
+    reason: get_review_queue carries verdicts; GET /api/queue, which it says it answers as, has none.
+    expires_at: "2027-02-28"
+  - id: "P:as_get:list_drift_events:/api/drift/events"
+    expected_fail: new-mcp-only-fields
+    reason: list_drift_events says count_at_least (a floor); GET /api/drift/events carries no such flag.
+    expires_at: "2027-02-28"
+  - id: "P:as_get:list_finding_clusters:/api/findings/clusters"
+    expected_fail: new-mcp-only-fields
+    reason: list_finding_clusters carries total; GET /api/findings/clusters does not.
+    expires_at: "2027-02-28"
+  - id: "P:as_get:list_phishing_candidates:/api/intel/phishing"
+    expected_fail: new-mcp-only-fields
+    reason: list_phishing_candidates says monitoring false (the feed is off); GET /api/intel/phishing cannot tell off from none.
+    expires_at: "2027-02-28"
+  - id: "P:as_get:get_llm_usage:/api/llm/usage"
+    expected_fail: new-mcp-only-fields
+    reason: get_llm_usage carries monthly_budget_configured; GET /api/llm/usage does not.
+    expires_at: "2027-02-28"
+  - id: "P:as_get:list_connectors:/api/connectors"
+    expected_fail: new-mcp-only-fields
+    reason: list_connectors gives each connector its account_id; GET /api/connectors does not.
+    expires_at: "2027-02-28"
+  # ── not checkable in this estate ────────────────────────────────────────
+  - id: "E:mcp graph_query"
+    reason: graph_query writes its Cypher with an LLM, and the suite runs none; without one the tool fails by design.
+    expires_at: "2027-06-30"
+  - id: "K4:mcp graph_query"
+    reason: Needs an LLM (see E:mcp graph_query); its key paths cannot be recorded without one.
+    expires_at: "2027-06-30"
+  - id: "K4:mcp run_cypher"
+    reason: Its result is the caller's own query's columns; it has no fixed key paths to classify.
+    expires_at: "2027-06-30"
+  - id: "K4:mcp get_correctness_report"
+    reason: The estate holds no correctness report to read; a later phase files one.
+    expires_at: "2027-06-30"
+  - id: "K4:mcp get_drift_analysis"
+    reason: Drift analysis needs an LLM, so the estate holds no analysis batch to read.
+    expires_at: "2027-06-30"
+  - id: "K4:mcp get_proposal"
+    reason: The estate holds no agent proposal to read; a later phase files one.
+    expires_at: "2027-06-30"
+  - id: "K4:mcp get_resource_refresh_status"
+    reason: A refresh is a write the suite does not make, so there is no refresh to read.
+    expires_at: "2027-06-30"
+  - id: "K4:mcp get_skill"
+    reason: The estate installs no skill to read; a later phase adds one.
+    expires_at: "2027-06-30"

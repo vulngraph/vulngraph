@@ -157,8 +157,9 @@ func findingMembers(f finding.Finding) ([]string, bool) {
 // membersDeleted reports whether the sync recorded the deletion of every
 // member the finding names, each after that member's last observation
 // (assetGone's rule). A member still listed, under any fleet key, is not
-// gone. An unlisted member's row was retired, so its last sighting is bounded
-// by the finding instead: the finding was last recorded while the member was
+// gone: deletedMembers holds no listed member (unlistedMemberDeletions reads
+// none for a finding naming one). An unlisted member's row was retired, so
+// its last sighting is bounded by the finding instead: the finding was last recorded while the member was
 // live, at most vmLiveWindow after the member was last seen, so a deletion at
 // or before that point is older than a sighting and proves nothing. A list
 // cut at maxAffectedIDs, an empty one, an unknown last record, or a member
@@ -170,9 +171,6 @@ func membersDeleted(f finding.Finding, run vmVulnRun) bool {
 	}
 	seenBy := f.LastRecordedAt.Add(-vmLiveWindow)
 	for _, id := range ids {
-		if run.listedVMs[id] {
-			return false
-		}
 		if !run.deletedMembers[id].After(seenBy) {
 			return false
 		}

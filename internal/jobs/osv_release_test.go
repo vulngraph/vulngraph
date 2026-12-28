@@ -84,6 +84,26 @@ func TestOSVWorker_RekeyedPackageDepartureIsWithdrawn(t *testing.T) {
 	require.NotContains(t, store.reasons, "rekeyed")
 }
 
+// A partly read image is re-stamped every sweep. Once a scan wrote its
+// release-scoped edge, its old edge to the pre-release node must not be
+// re-stamped with it, or the old node never departs.
+func TestWithoutRekeyedEdges(t *testing.T) {
+	edge := func(src, dst string) asset.Edge {
+		return asset.Edge{SrcID: src, DstID: dst, EdgeType: "runs_package"}
+	}
+	got := withoutRekeyedEdges([]asset.Edge{
+		edge("image/sha256:a", legacyBrotli),
+		edge("image/sha256:a", qualifiedBrotli),
+		edge("image/sha256:b", legacyBrotli), // b has no release-scoped edge: its last scan's view
+		edge("image/sha256:a", "pkg:npm/lodash@4.17.21"),
+	})
+	require.Equal(t, []asset.Edge{
+		edge("image/sha256:a", qualifiedBrotli),
+		edge("image/sha256:b", legacyBrotli),
+		edge("image/sha256:a", "pkg:npm/lodash@4.17.21"),
+	}, got)
+}
+
 func TestSplitRekeyed(t *testing.T) {
 	inv := packageInventory{ids: map[string]bool{qualifiedBrotli: true, "pkg:npm/lodash@4.17.21": true}}
 	gone := []finding.Finding{

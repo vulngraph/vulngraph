@@ -120,7 +120,7 @@ var mutations = []Mutation{
 		Guard: "TestVMVuln_DeletedMembersResolveInAListedFleet", Pkg: "./internal/jobs",
 		File: "internal/jobs/vmvuln_reconcile.go",
 		Old:  "if !complete || slices.ContainsFunc(members, func(id string) bool { return run.listedVMs[id] }) {",
-		New:  "if !complete || run.listedFleets[f.Metadata[\"fleet_kind\"]+\":\"+f.Metadata[\"fleet_id\"]] {",
+		New:  "if !complete || slices.ContainsFunc(members, func(string) bool { return run.listedFleets[f.Metadata[\"fleet_kind\"]+\":\"+f.Metadata[\"fleet_id\"]] }) {",
 		Why:  "the deletion records of a confirmed-gone host are never read while its fleet key is still listed, so its findings stay open",
 	},
 	{
@@ -138,8 +138,9 @@ var mutations = []Mutation{
 	{
 		Guard: "TestVMVuln_RetiredFleetResolvesOnRecordedDeletion", Pkg: "./internal/jobs",
 		File: "internal/jobs/vmvuln_reconcile.go",
-		Old:  "\t\tif run.listedVMs[id] {\n", New: "\t\tif false && run.listedVMs[id] {\n",
-		Why: "an instance still listed under another fleet key, with a deletion record, resolves its old fleet's finding as gone while it runs",
+		Old:  "if !complete || slices.ContainsFunc(members, func(id string) bool { return run.listedVMs[id] }) {",
+		New:  "if !complete || slices.ContainsFunc(members, func(id string) bool { return false }) {",
+		Why:  "an instance still listed under another fleet key, with a deletion record, resolves its old fleet's finding as gone while it runs",
 	},
 	{
 		Guard: "TestAdvisoryKindsStayOffTheEnrichLane", Pkg: "./internal/jobs",
@@ -7298,6 +7299,13 @@ var mutations = []Mutation{
 		Why:  "a package re-keyed under its release reads as removed (resource_gone) when its old node departs",
 	},
 	{
+		Guard: "TestWithoutRekeyedEdges", Pkg: "./internal/jobs",
+		File: "internal/jobs/imagevuln_coverage.go",
+		Old:  "\t\tif !successors[e.SrcID+\"\\x00\"+e.DstID] {\n",
+		New:  "\t\tif true || !successors[e.SrcID+\"\\x00\"+e.DstID] {\n",
+		Why:  "a partly read image re-stamps its edge to the pre-release node every sweep, so that node and its findings never depart",
+	},
+	{
 		Guard: "TestVMVuln_RekeyedPurlIsWithdrawn", Pkg: "./internal/jobs",
 		File: "internal/jobs/vmvuln_reconcile.go",
 		Old:  "\t\t\tcase rekeyedTo(purl, purls):\n",
@@ -7315,7 +7323,7 @@ var mutations = []Mutation{
 		Guard: "TestInternetReach_ExposureInputGetsNoUnreachablePenalty", Pkg: "./internal/app/enrich",
 		File: "internal/app/enrich/observed_exposure.go",
 		Old:  " || slices.Contains(graphschema.ExposureInputTypes, m.seed.Type) {\n",
-		New:  " {\n",
+		New:  " || slices.Contains(graphschema.ExposureInputTypes, m.seed.Type) && false {\n",
 		Why:  "a security group with no members takes -25 for no internet path while its exposure is unknown",
 	},
 	{

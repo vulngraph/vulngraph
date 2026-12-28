@@ -13,6 +13,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/ciem"
 	"github.com/vulngraph/vulngraph/internal/app/connector"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
+	"github.com/vulngraph/vulngraph/internal/checks"
 	"github.com/vulngraph/vulngraph/internal/collect"
 	dbutil "github.com/vulngraph/vulngraph/pkg/db"
 	"github.com/vulngraph/vulngraph/pkg/log"
@@ -253,6 +254,11 @@ func writeEscalationEdges(ctx context.Context, store escalationEdgeStore, connec
 		}
 		logger.Debug().Int("edges", len(edges)).Msg("ciem: escalation edges written")
 	}
+	if n, err := retireRefusedEscalations(ctx, store, edges, result.Refused, before); err != nil {
+		logger.Warn().Err(err).Str("connector_id", connectorID).Msg("ciem: escalation edges into refusing roles not retired; the next sweep retries")
+	} else if n > 0 {
+		logger.Info().Str("connector_id", connectorID).Int("edges", n).Msg("ciem: retired escalation edges into roles whose trust refuses the holder")
+	}
 	if !complete || len(result.EdgeSources) == 0 {
 		return
 	}
@@ -268,6 +274,149 @@ func writeEscalationEdges(ctx context.Context, store escalationEdgeStore, connec
 	if n > 0 {
 		logger.Info().Str("connector_id", connectorID).Int("edges", n).Msg("ciem: retired escalation edges the analysis no longer derives")
 	}
+}
+
+// retireRefusedEscalations retires the stored can_escalate_to edges from a
+// holder into a target whose read trust policy refuses it
+// (ciem.AnalysisResult.Refused), unless this sweep built the edge again
+// through a path that needs no trust. The refusal is what was read, so it
+// holds on any sweep, a partial one included: writeEscalationEdges' full
+// retirement waits for a complete one, and a large account is partial on
+// most sweeps, which left such an edge traversable for good. Only versions
+// older than before are removed, and an instance-targeted rule's edge never.
+func retireRefusedEscalations(ctx context.Context, store edgeSetStore, built []asset.Edge, refused []ciem.EscalationPair, before time.Time) (int, error) {
+	rebuilt := make(map[ciem.EscalationPair]bool, len(built))
+	for _, e := range built {
+		rebuilt[ciem.EscalationPair{Source: e.SrcID, Target: e.DstID}] = true
+	}
+	stale := map[ciem.EscalationPair]bool{}
+	var srcs []string
+	for _, p := range refused {
+		if rebuilt[p] || stale[p] {
+			continue
+		}
+		if !slices.ContainsFunc(srcs, func(s string) bool { return s == p.Source }) {
+			srcs = append(srcs, p.Source)
+		}
+		stale[p] = true
+	}
+	var retire []asset.Edge
+	for start := 0; start < len(srcs); start += imageEdgeBatch {
+		stored, err := keepInstanceTargeted{store}.EdgesOutBatch(ctx, srcs[start:min(start+imageEdgeBatch, len(srcs))], ciem.EscalationEdgeType)
+		if err != nil {
+			return 0, fmt.Errorf("retireRefusedEscalations: %w", err)
+		}
+		for _, e := range stored {
+			if stale[ciem.EscalationPair{Source: e.SrcID, Target: e.DstID}] {
+				retire = append(retire, e)
+			}
+		}
+	}
+	if len(retire) == 0 {
+		return 0, nil
+	}
+	if err := store.RetireSupersededEdges(ctx, retire, before); err != nil {
+		return 0, fmt.Errorf("retireRefusedEscalations: %w", err)
+	}
+	return len(retire), nil
+}
+
+// ciemRecordTargets is the principals whose CIEM findings this sweep records,
+// nil for every principal (the checks ran on every asset), and of them the
+// ones recorded only because a target their paths reach changed
+// (ciem.AnalysisResult.SourcesReaching): a role whose trust policy now
+// refuses the holder changes the holder's verdict though the holder did not
+// change, and without this its finding kept the old one.
+func ciemRecordTargets(all, checkTargets []asset.Asset, result ciem.AnalysisResult) (map[string]bool, []asset.Asset) {
+	if len(checkTargets) == len(all) {
+		return nil, nil
+	}
+	targets := make(map[string]bool, len(checkTargets))
+	for _, a := range checkTargets {
+		targets[a.ID] = true
+	}
+	extra := map[string]bool{}
+	for _, id := range result.SourcesReaching(targets) {
+		if !targets[id] {
+			extra[id] = true
+		}
+	}
+	var retargeted []asset.Asset
+	for _, a := range all {
+		if extra[a.ID] {
+			targets[a.ID] = true
+			retargeted = append(retargeted, a)
+		}
+	}
+	return targets, retargeted
+}
+
+// reconcileCIEMFindings closes the CIEM findings the CSPM reconcile does not
+// reach. The retargeted principals (ciemRecordTargets) are reconciled for
+// their CIEM findings alone: the checks did not run on them, so only CIEM's
+// silence is read. And on a partial sweep, which withholds a CIEM finding's
+// resolution because the producer cannot vouch for what the failed family
+// held, a finding whose path every target's read trust policy refuses
+// (ciem.AnalysisResult.RefusedByTrust) still closes: that verdict rests on
+// what was read. recordedFor is the principals whose findings were recorded
+// this sweep (nil: all of them); no other principal's silence means anything.
+func reconcileCIEMFindings(ctx context.Context, svc findingLifecycler, registry *checks.Registry, all []asset.Asset,
+	recordedFor map[string]bool, retargeted []asset.Asset, result ciem.AnalysisResult, emitted map[string]bool, partial bool) {
+	if len(retargeted) > 0 {
+		reconcileResolvedFindings(ctx, ciemOnly{findingLifecycler: svc}, registry, retargeted, emitted, partial)
+	}
+	if !partial || len(result.RefusedByTrust) == 0 {
+		return
+	}
+	refuted := map[string]bool{}
+	sources := map[string]bool{}
+	for _, p := range result.RefusedByTrust {
+		if recordedFor == nil || recordedFor[p.Source] {
+			refuted[dbutil.DeterministicID(p.Target, p.Source)] = true
+			sources[p.Source] = true
+		}
+	}
+	var principals []asset.Asset
+	for _, a := range all {
+		if sources[a.ID] {
+			principals = append(principals, a)
+		}
+	}
+	reconcileResolvedFindings(ctx, ciemOnly{findingLifecycler: svc, only: refuted}, registry, principals, emitted, false)
+}
+
+// ciemOnly narrows the reconcile's stored-finding read to CIEM privesc
+// findings, and to the ids in only when it is set.
+type ciemOnly struct {
+	findingLifecycler
+	only map[string]bool
+}
+
+func (c ciemOnly) keep(f finding.Finding) bool {
+	return f.Type == "ciem_privesc" && (c.only == nil || c.only[f.ID])
+}
+
+func (c ciemOnly) ByResourceIDs(ctx context.Context, ids []string) ([]finding.Finding, error) {
+	stored, err := c.findingLifecycler.ByResourceIDs(ctx, ids)
+	if err != nil {
+		return nil, fmt.Errorf("ciemOnly: %w", err)
+	}
+	return slices.DeleteFunc(stored, func(f finding.Finding) bool { return !c.keep(f) }), nil
+}
+
+func (c ciemOnly) ResolutionCandidatesByResourceIDs(ctx context.Context, ids []string) ([]finding.ResolutionCandidate, error) {
+	rows, err := resolutionCandidates(ctx, c.findingLifecycler, ids)
+	if err != nil {
+		return nil, fmt.Errorf("ciemOnly: %w", err)
+	}
+	var out []finding.ResolutionCandidate
+	for _, f := range rows {
+		if c.keep(f) {
+			out = append(out, finding.ResolutionCandidate{ID: f.ID, Source: f.Source, Type: f.Type,
+				ResourceID: f.ResourceID, CheckID: f.CheckID, ResolvedAt: f.ResolvedAt})
+		}
+	}
+	return out, nil
 }
 
 // escalationSetComplete reports a sweep whose CIEM analysis saw every

@@ -23,7 +23,7 @@ type DecisionReader interface {
 
 // ReviewQueueReader reads the decisions awaiting a person. *govern.Service implements it.
 type ReviewQueueReader interface {
-	Queue(ctx context.Context, actionClass string) (govern.Queue, error)
+	QueueFrom(ctx context.Context, actionClass, scanCursor string) (govern.Queue, error)
 }
 
 // reviewQueueResult is a GET /api/queue page with the verdict count of GET
@@ -129,8 +129,9 @@ func (h *Handler) WithDecisions(d DecisionReader, q ReviewQueueReader) *Handler 
 		Description: "The decisions awaiting a person's verdict, as GET /api/queue: clusters of findings with the proposed action class, outcome, worst score, " +
 			"blast radius (blast_radius_known false means not measured, never small; blast_radius_lower_bound true means it is a floor, at least that many) and confidence with its confidence_reason. " + coldStartNote +
 			" One page at a time: limit clusters (1-" + fmt.Sprint(govern.MaxQueuePage) + ", default " + fmt.Sprint(defaultQueueLimit) + ") after cursor (next_cursor of the previous page, present while more remain; a cluster that moved meanwhile is read again rather than skipped; cursor_stale true means the cursor could not be placed and the page started over); total counts the clusters over all pages. " +
-			"The queue is built from a capped scan of the pending decisions, ranked isolate, destroy, remediate, modify, then observe, so the cap cuts observe first: " +
-			"truncated true (decisions_read below decisions_total) means clusters of the lowest-ranked classes may be missing or short, and action_class narrows the scan ahead of its cap, so call once per class to read them. " +
+			"The queue is built from a capped scan of the pending decisions, ranked isolate, destroy, remediate, modify, then observe, and within a class must-fix first, then by score band and score, then oldest first, so the cap cuts the least urgent observe decisions first. " +
+			"Decisions a verdict already covers or whose finding closed are dropped before the cap, not after it. " +
+			"truncated true (decisions_read below decisions_total) means clusters of the lowest-ranked classes or least urgent decisions may be missing or short; action_class narrows the scan ahead of its cap, and next_scan_cursor (present when the scan stopped at its cap) passed as scan_cursor builds the queue from the decisions past it, so every pending decision is readable. " +
 			"verdicts counts the decisions a person makes over all pages (of action_class alone when given), grouped as the Decisions page groups them: Home's verdict card count. " +
 			"Both total and verdicts cover only the decisions the scan read: when truncated is true they are floors (total_lower_bound and verdicts_lower_bound true, at least that many), never the whole queue. " +
 			"A decision on a finding that has since been resolved, or is no longer stored, is left out: it counts toward no cluster, worst score or verdict. " +
@@ -140,6 +141,7 @@ func (h *Handler) WithDecisions(d DecisionReader, q ReviewQueueReader) *Handler 
 			"action_class": strProp("optional: only clusters of this action class (observe, remediate, modify, isolate or destroy)"),
 			"limit":        intProp(fmt.Sprintf("clusters per page (1-%d, default %d)", govern.MaxQueuePage, defaultQueueLimit)),
 			"cursor":       strProp("next_cursor of the previous page"),
+			"scan_cursor":  strProp("next_scan_cursor of a previous response, with the same action_class: the queue of the decisions past that scan's cap"),
 		}),
 		handler: func(ctx context.Context, args map[string]any) (any, error) {
 			class, err := optionalString(args, "action_class")
@@ -163,7 +165,14 @@ func (h *Handler) WithDecisions(d DecisionReader, q ReviewQueueReader) *Handler 
 			if err != nil {
 				return nil, fmt.Errorf("get_review_queue: %w", err)
 			}
-			queue, err := q.Queue(ctx, class)
+			scanCursor, err := optionalString(args, "scan_cursor")
+			if err != nil {
+				return nil, fmt.Errorf("get_review_queue: %w", err)
+			}
+			queue, err := q.QueueFrom(ctx, class, scanCursor)
+			if errors.Is(err, govern.ErrInvalidQueuePage) {
+				return nil, fmt.Errorf("get_review_queue: %w: scan_cursor is not one this queue issued for this action_class", errInvalidParams)
+			}
 			if err != nil {
 				return nil, fmt.Errorf("get_review_queue: %w", err)
 			}

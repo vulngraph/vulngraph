@@ -6347,6 +6347,7 @@
         "module:internal/app/govern/queue_order.go",
         "module:internal/app/govern/notifier.go",
         "module:internal/app/govern/queue_reads.go",
+        "module:internal/app/govern/queue_scan.go",
         "module:internal/app/govern/repo.go",
         "module:internal/app/govern/resolve_targets.go",
         "module:internal/app/govern/service.go",
@@ -7085,7 +7086,8 @@
         "module:internal/migrate/scanner.go",
         "module:internal/migrate/status.go",
         "migration:migrations/postgres/00073_drift_mutes.sql",
-        "migration:migrations/postgres/00074_reasoning_cache_reuse_fingerprint.sql"
+        "migration:migrations/postgres/00074_reasoning_cache_reuse_fingerprint.sql",
+        "migration:migrations/postgres/00076_reasoning_cache_queue_priority.sql"
       ],
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
     },

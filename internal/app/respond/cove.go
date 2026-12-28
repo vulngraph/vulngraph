@@ -120,6 +120,19 @@ func verify(plan Plan, f finding.Finding, br asset.BlastRadius, blastKnown bool,
 	return coveResult{escalate: len(concerns) > 0, concerns: concerns}
 }
 
+// QueuePriority is how urgent f is for the review queue's scan order, highest
+// first: must-fix ahead of everything, then the score band (page, high,
+// pipeline, monitor, unenriched), then the score within it. The scan ranks
+// pending decisions by it within an action class (reasoncache.ScanKey), so
+// its cap drops the least urgent decisions, never an old must-fix one.
+func QueuePriority(f finding.Finding) int {
+	p := peerBandRank(f.ScoreBand)*1000 + int(f.Score)
+	if f.MustFixClass == enrich.MustFix {
+		p += 10000
+	}
+	return p
+}
+
 // UrgentEvidence names the enrich verdict that makes a finding urgent
 // regardless of the plan ("" when none does). An urgent finding always
 // reaches a person: CoVe escalates an observe plan for it, a denied pattern

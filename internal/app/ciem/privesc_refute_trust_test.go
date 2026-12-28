@@ -50,6 +50,41 @@ func TestAnalyze_RefusingTrustWritesNoEscalationEdge(t *testing.T) {
 	require.Contains(t, res.EdgeSources, serve.ID)
 	require.NotContains(t, res.EdgeSources, locked.ID)
 	require.NotContains(t, res.EdgeSources, open.ID)
+
+	// The refusal is named, so a sweep that could not retire serve's edges
+	// in full still retires that one; the path is not refuted by trust
+	// alone, as one target admits serve.
+	require.Equal(t, []EscalationPair{{Source: serve.ID, Target: arn("graph-read-only")}}, res.Refused)
+	require.Empty(t, res.RefusedByTrust)
+	// A change to either target re-evaluates serve, whose paths reach both.
+	require.Equal(t, []string{serve.ID}, res.SourcesReaching(map[string]bool{arn("graph-read-only"): true}))
+	require.Empty(t, res.SourcesReaching(map[string]bool{serve.ID: true}))
+}
+
+// A path every target of which refuses the holder raises no finding and is
+// refuted by what was read (RefusedByTrust), so its standing finding may close
+// on a sweep that missed something else.
+func TestAnalyze_PathEveryTargetRefusesIsRefutedByTrust(t *testing.T) {
+	const acct = "111111111111"
+	arn := func(name string) string { return "arn:aws:iam::" + acct + ":role/" + name }
+	locked := roleAsset(arn("graph-read-only"), trustNaming(arn("worker"), ""), "")
+	serve := roleAsset(arn("serve"), nil, identityPolicy(
+		`{\"Effect\":\"Allow\",\"Action\":\"sts:AssumeRole\",\"Resource\":\"`+arn("graph-read-only")+`\"}`))
+	in := []asset.Asset{locked, serve}
+	for i := range in {
+		in[i].AccountID = acct
+		in[i].Metadata["permission_boundary_complete"] = "true"
+		in[i].Metadata[MetaAWSRoleListingComplete] = "true"
+	}
+	in = append(in, orgAsset(t, AWSOrganizationEvidence{AccountID: acct, Applicability: "exempt", Reason: "standalone", Complete: true}))
+
+	res := AnalyzeIAMAssets(t.Context(), in)
+	for _, f := range res.Findings {
+		require.False(t, f.PrincipalID == serve.ID && f.RuleID == "aws-privesc-15", "a refused path raises no finding")
+	}
+	require.Contains(t, res.Refused, EscalationPair{Source: serve.ID, Target: arn("graph-read-only")})
+	require.Contains(t, res.RefusedByTrust, EscalationPair{Source: serve.ID, Target: "aws-privesc-15"})
+	require.Equal(t, []string{serve.ID}, res.SourcesReaching(map[string]bool{arn("graph-read-only"): true}))
 }
 
 // An sts:AssumeRole path into another connector's role is refuted by that

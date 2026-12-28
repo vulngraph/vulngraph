@@ -49,6 +49,10 @@ type fakePending struct {
 	entries []reasoncache.Entry
 	total   map[string]int
 	scan    int
+	// reads, when set, collects how many rows each window returned.
+	reads *[]int
+	// stamped, when set, collects the queue priorities the queue recorded.
+	stamped map[string]int
 }
 
 func (f fakePending) CountPending(context.Context) (map[string]int, error) {
@@ -102,17 +106,44 @@ func queueResponseOf(items []QueueItem) QueueResponse {
 // a plain in-memory return of f.entries, which would silently defeat any test
 // asserting the filter is applied at the store/query level rather than on an
 // already-fetched slice).
-func (f fakePending) ListPending(_ context.Context, _ int, actionClass string) ([]reasoncache.Entry, error) {
+// Like the store it reads in entries order from after q.After, at most
+// q.Limit.
+func (f fakePending) ListPending(_ context.Context, q reasoncache.PendingQuery) ([]reasoncache.Entry, error) {
 	if f.scan < 0 {
 		return nil, nil
 	}
+	entries := f.entries
+	if q.After.FindingID != "" {
+		for i, e := range entries {
+			if e.FindingID == q.After.FindingID {
+				entries = entries[i+1:]
+				break
+			}
+		}
+	}
 	var out []reasoncache.Entry
-	for _, e := range f.entries {
-		if actionClass == "" || e.ActionClass == actionClass {
+	for _, e := range entries {
+		if len(out) == q.Limit {
+			break
+		}
+		if q.ActionClass == "" || e.ActionClass == q.ActionClass {
 			out = append(out, versioned(e))
 		}
 	}
+	if f.reads != nil {
+		*f.reads = append(*f.reads, len(out))
+	}
 	return out, nil
+}
+
+// SetQueuePriorities records what the queue stamped, when the test asks.
+func (f fakePending) SetQueuePriorities(_ context.Context, p map[string]int) error {
+	if f.stamped != nil {
+		for id, v := range p {
+			f.stamped[id] = v
+		}
+	}
+	return nil
 }
 
 type fakeFindings struct{ byID map[string]finding.Finding }

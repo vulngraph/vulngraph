@@ -135,6 +135,46 @@ func TestGroundingConcerns_UnmeasuredClaims(t *testing.T) {
 	}
 }
 
+// A concern names the dependents as the context read them: measured as some
+// (a contradiction, which calling them unmeasured does not excuse), a floor,
+// or not measured. It never says "not measured as zero: 8" of a measured 8.
+func TestGroundingConcerns_DependentsNamedAsMeasured(t *testing.T) {
+	const claim = "Nothing depends on it, so tightening it is low risk."
+	pack := func(imp ImpactAssessment) ContextPack {
+		return ContextPack{Blast: BlastSummary{Known: true}, Impact: imp}
+	}
+	tests := []struct {
+		name, text string
+		imp        ImpactAssessment
+		want       string
+	}{
+		{"measured eight", claim, ImpactAssessment{Dependents: 8, DependentsKnown: true},
+			"rationale says nothing depends on the resource, but its dependents were measured: 8"},
+		{"measured one", claim, ImpactAssessment{Dependents: 1, DependentsKnown: true},
+			"rationale says nothing depends on the resource, but its dependents were measured: 1"},
+		{"measured eight, called unmeasured", "Nothing depends on it, as dependents are not measured.", ImpactAssessment{Dependents: 8, DependentsKnown: true},
+			"rationale says nothing depends on the resource, but its dependents were measured: 8"},
+		{"a floor", claim, ImpactAssessment{Dependents: 4, DependentsKnown: true, DependentsLowerBound: true},
+			"rationale says nothing depends on the resource, but its dependents are only a floor: at least 4, and more may depend on it than were read"},
+		{"unknown with a reason", claim, ImpactAssessment{DependentsUnknownReason: "DNS outside the connected zones"},
+			"rationale says nothing depends on the resource, but its dependents were not measured (DNS outside the connected zones)"},
+		{"unknown", claim, ImpactAssessment{}, "rationale says nothing depends on the resource, but its dependents were not measured"},
+		{"measured zero", claim, ImpactAssessment{DependentsKnown: true}, ""},
+		{"measured eight, a hedged claim", "Verify nothing depends on it before removing it.", ImpactAssessment{Dependents: 8, DependentsKnown: true}, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := groundingConcerns(Plan{Summary: "observe it", Rationale: tt.text}, pack(tt.imp))
+			if tt.want == "" {
+				require.Empty(t, got)
+				return
+			}
+			require.Equal(t, []string{tt.want}, got)
+			require.NotContains(t, got[0], "not measured as zero")
+		})
+	}
+}
+
 // The review probe of #420: every sentence that states nothing depends on the
 // resource fires, whatever hedge or unmeasured phrase sits elsewhere in it; a
 // hedge that governs the claim, or a clause saying the dependents were not

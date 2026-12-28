@@ -103,11 +103,16 @@ type QueueResponse struct {
 	// Truncated is true when the scan read fewer pending decisions than
 	// exist (DecisionsRead < DecisionsTotal): clusters of the lowest-ranked
 	// action classes may be missing or short. The scan ranks isolate,
-	// destroy, remediate and modify ahead of observe, and action_class
-	// narrows it ahead of its cap.
+	// destroy, remediate and modify ahead of observe, then the most urgent
+	// decisions (must-fix, then score band and score) ahead of the rest, then
+	// the oldest first; action_class narrows it ahead of its cap.
 	Truncated      bool `json:"truncated"`
 	DecisionsTotal int  `json:"decisions_total"`
 	DecisionsRead  int  `json:"decisions_read"`
+	// NextScanCursor is present when the scan stopped at its cap with
+	// decisions left: passed as scan_cursor, it builds the queue from the
+	// decisions after the ones this scan read.
+	NextScanCursor string `json:"next_scan_cursor,omitempty"`
 }
 
 // Queue returns the decisions awaiting a human governor. Route:
@@ -118,6 +123,8 @@ type QueueResponse struct {
 // filtering an already-fetched, capped slice client-side silently hides
 // matches beyond the cap instead of narrowing the query that produces it).
 // Without limit every cluster is returned; with it, one page from cursor.
+// scan_cursor (a previous response's next_scan_cursor) builds the queue from
+// the pending decisions past the scan cap.
 func (h *Handler) Queue(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	actionClass := q.Get("action_class")
@@ -134,7 +141,11 @@ func (h *Handler) Queue(w http.ResponseWriter, r *http.Request) {
 		}
 		limit = n
 	}
-	queue, err := h.svc.Queue(r.Context(), actionClass)
+	queue, err := h.svc.QueueFrom(r.Context(), actionClass, q.Get("scan_cursor"))
+	if errors.Is(err, ErrInvalidQueuePage) {
+		errs.WriteHTTPError(w, errs.InvalidInput("scan_cursor is not one this queue issued for this action_class"))
+		return
+	}
 	if err != nil {
 		log.FromContext(r.Context()).Error().Err(err).Msg("governor queue failed")
 		errs.WriteHTTPError(w, errs.Internal("failed to load the decision queue"))
@@ -172,7 +183,7 @@ func NewQueueResponse(q Queue, cursor string, limit int) (QueueResponse, error) 
 		end = start + limit
 	}
 	out := QueueResponse{Total: len(q.Items), TotalLowerBound: q.Truncated(), Truncated: q.Truncated(), CursorStale: stale,
-		DecisionsTotal: q.DecisionsTotal, DecisionsRead: q.DecisionsRead}
+		DecisionsTotal: q.DecisionsTotal, DecisionsRead: q.DecisionsRead, NextScanCursor: q.NextScanCursor}
 	if end < len(q.Items) && end > start {
 		out.NextCursor = encodeQueueCursor(end, rankOf(q.Items[end-1], q.teaching))
 	}

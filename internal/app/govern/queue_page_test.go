@@ -10,11 +10,13 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/vulngraph/vulngraph/internal/app/finding"
 	"github.com/vulngraph/vulngraph/internal/app/reasoncache"
+	"github.com/vulngraph/vulngraph/internal/app/respond"
 )
 
 // threeClusters is a pending store of three single-finding clusters.
@@ -167,19 +169,138 @@ func TestNewQueueResponse_ABoundaryClusterThatMovesDownSkipsNothing(t *testing.T
 	require.Equal(t, []string{"c"}, keysOf(page.Items))
 }
 
+// openDecisions is n pending observe decisions on open findings, f0 first.
+func openDecisions(n int) (fakePending, fakeFindings) {
+	entries := make([]reasoncache.Entry, n)
+	finds := fakeFindings{byID: map[string]finding.Finding{}}
+	for i := range entries {
+		id := fmt.Sprintf("f%d", i)
+		entries[i] = reasoncache.Entry{FindingID: id, ActionClass: "observe", Outcome: "escalated"}
+		finds.byID[id] = finding.Finding{ID: id, CheckID: "aws-ec2-public-ip", Score: 30}
+	}
+	return fakePending{entries: entries}, finds
+}
+
 // One row past the cap marks the queue truncated even when the count, read
 // apart from the scan, says nothing more is pending.
 func TestQueue_AnOverfullScanIsTruncatedWhateverTheCount(t *testing.T) {
-	entries := make([]reasoncache.Entry, pendingScanLimit+1)
-	for i := range entries {
-		entries[i] = reasoncache.Entry{FindingID: fmt.Sprintf("f%d", i), ActionClass: "observe", Outcome: "escalated"}
-	}
-	pending := fakePending{entries: entries, total: map[string]int{"observe": pendingScanLimit}}
-	q, err := svc(&fakeVerdicts{}, pending, fakeFindings{}, &fakeOutcomes{}, &fakeAudit{}).Queue(context.Background(), "")
+	pending, finds := openDecisions(pendingScanLimit + 1)
+	pending.total = map[string]int{"observe": pendingScanLimit}
+	q, err := svc(&fakeVerdicts{}, pending, finds, &fakeOutcomes{}, &fakeAudit{}).Queue(context.Background(), "")
 	require.NoError(t, err)
 	require.Equal(t, pendingScanLimit, q.DecisionsRead)
 	require.True(t, q.Truncated())
 	require.Greater(t, q.DecisionsTotal, q.DecisionsRead)
+	require.NotEmpty(t, q.NextScanCursor, "a cut scan says where to resume")
+}
+
+// Decisions a verdict covers or whose finding closed are dropped before the
+// cap, not after it: a window spent on them reads on until the page holds
+// pendingScanLimit open decisions, so an older open one is not lost behind
+// them, and a queue whose only open decisions lie past a window of closed
+// ones is not empty.
+func TestQueue_DropsClosedDecisionsBeforeTheCap(t *testing.T) {
+	pending, finds := openDecisions(pendingScanLimit + 2)
+	for i := range pendingScanLimit {
+		f := finds.byID[fmt.Sprintf("f%d", i)]
+		f.ResolvedAt = time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+		finds.byID[f.ID] = f
+	}
+	var reads []int
+	pending.reads = &reads
+	q, err := svc(&fakeVerdicts{}, pending, finds, &fakeOutcomes{}, &fakeAudit{}).Queue(context.Background(), "")
+	require.NoError(t, err)
+	require.Len(t, q.Items, 1)
+	require.Equal(t, []string{fmt.Sprintf("f%d", pendingScanLimit), fmt.Sprintf("f%d", pendingScanLimit+1)}, q.Items[0].FindingIDs)
+	require.Equal(t, pendingScanLimit+2, q.DecisionsRead)
+	require.False(t, q.Truncated(), "every pending decision was read")
+	require.Empty(t, q.NextScanCursor)
+	require.Len(t, reads, 2, "the second window was read because the first kept nothing")
+}
+
+// The scan stops after maxScanWindows windows that keep nothing, and still
+// says it was cut and where to resume, so Home never reads it as empty.
+func TestQueue_ABoundedScanOfClosedDecisionsIsCut(t *testing.T) {
+	n := maxScanWindows*pendingScanLimit + 1
+	pending, finds := openDecisions(n)
+	for id, f := range finds.byID {
+		if id != fmt.Sprintf("f%d", n-1) {
+			f.ResolvedAt = time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+			finds.byID[id] = f
+		}
+	}
+	s := svc(&fakeVerdicts{}, pending, finds, &fakeOutcomes{}, &fakeAudit{})
+	q, err := s.Queue(context.Background(), "")
+	require.NoError(t, err)
+	require.Empty(t, q.Items)
+	require.True(t, q.Truncated())
+	require.Equal(t, maxScanWindows*pendingScanLimit, q.DecisionsRead)
+	sum := SummarizeQueue(q.Items)
+	require.Zero(t, sum.Verdicts)
+
+	// The cursor reads the decision past the bound.
+	next, err := s.QueueFrom(context.Background(), "", q.NextScanCursor)
+	require.NoError(t, err)
+	require.Len(t, next.Items, 1)
+	require.Equal(t, []string{fmt.Sprintf("f%d", n-1)}, next.Items[0].FindingIDs)
+	require.Empty(t, next.NextScanCursor)
+}
+
+// Paging by scan cursor reads every pending decision exactly once, and a
+// cursor issued for another action class, or garbled, is refused.
+func TestQueueFrom_PagesPastTheCap(t *testing.T) {
+	pending, finds := openDecisions(2*pendingScanLimit + 5)
+	s := svc(&fakeVerdicts{}, pending, finds, &fakeOutcomes{}, &fakeAudit{})
+	seen := map[string]int{}
+	cursor := ""
+	for range 4 {
+		q, err := s.QueueFrom(context.Background(), "", cursor)
+		require.NoError(t, err)
+		for _, it := range q.Items {
+			for _, id := range it.FindingIDs {
+				seen[id]++
+			}
+		}
+		if q.NextScanCursor == "" {
+			break
+		}
+		cursor = q.NextScanCursor
+	}
+	require.Len(t, seen, 2*pendingScanLimit+5)
+	for id, n := range seen {
+		require.Equal(t, 1, n, id)
+	}
+
+	q, err := s.Queue(context.Background(), "")
+	require.NoError(t, err)
+	_, err = s.QueueFrom(context.Background(), "isolate", q.NextScanCursor)
+	require.ErrorIs(t, err, ErrInvalidQueuePage)
+	_, err = s.QueueFrom(context.Background(), "", "!!")
+	require.ErrorIs(t, err, ErrInvalidQueuePage)
+
+	h := NewHandler(s)
+	rec := httptest.NewRecorder()
+	h.Queue(rec, httptest.NewRequest(http.MethodGet, "/api/queue?scan_cursor=garbled", nil))
+	require.Equal(t, http.StatusBadRequest, rec.Code)
+	rec = httptest.NewRecorder()
+	h.Queue(rec, httptest.NewRequest(http.MethodGet, "/api/queue", nil))
+	var resp QueueResponse
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+	require.Equal(t, q.NextScanCursor, resp.NextScanCursor)
+}
+
+// A decision whose queue priority was never recorded gets it from its
+// finding, so the next scan ranks it in place; a known one is left alone.
+func TestQueue_StampsUnknownQueuePriorities(t *testing.T) {
+	pending, finds := openDecisions(2)
+	pending.entries[1].QueuePriority, pending.entries[1].QueuePriorityKnown = 7, true
+	f := finds.byID["f0"]
+	f.MustFixClass, f.ScoreBand, f.Score = "must_fix", "high", 61
+	finds.byID["f0"] = f
+	pending.stamped = map[string]int{}
+	_, err := svc(&fakeVerdicts{}, pending, finds, &fakeOutcomes{}, &fakeAudit{}).Queue(context.Background(), "")
+	require.NoError(t, err)
+	require.Equal(t, map[string]int{"f0": respond.QueuePriority(f)}, pending.stamped)
 }
 
 // A verdict finds its targets whatever the queue's scan window holds: a
@@ -195,16 +316,26 @@ func TestResolve_FindsTargetsBeyondTheScanWindow(t *testing.T) {
 // The pending scan ranks containment ahead of observe BEFORE its limit, so a
 // full window cuts observe decisions first. Ranked after the limit, an
 // estate's observe noise filled the window and the only isolate cluster
-// vanished from the queue.
+// vanished from the queue. Within a class it ranks by urgency, then oldest
+// first: newest first, the cap dropped an old must-fix decision that no tool
+// could then read.
 func TestListPendingRanksByClassBeforeTheLimit(t *testing.T) {
 	src, err := os.ReadFile("../../db/queries/reasoncache.sql")
 	require.NoError(t, err)
 	_, q, ok := strings.Cut(string(src), "-- name: ListPendingReasoning :many")
 	require.True(t, ok)
 	q, _, _ = strings.Cut(q, "-- name:")
-	orderAt, limitAt := strings.Index(q, "ORDER BY CASE plan_action_class"), strings.Index(q, "LIMIT $1")
-	require.Positive(t, orderAt, "the scan orders by action class")
+	order := "ORDER BY scan_class_rank, COALESCE(queue_priority, 1000000) DESC, decided_at, finding_id"
+	orderAt, limitAt := strings.Index(q, order), strings.Index(q, "LIMIT sqlc.arg('row_limit')")
+	require.Positive(t, orderAt, "the scan orders by action class, then urgency, then age")
 	require.Less(t, orderAt, limitAt, "before the limit")
+	require.Contains(t, q, "(scan_class_rank, -COALESCE(queue_priority, 1000000), decided_at, finding_id) >",
+		"the cursor resumes in the order the scan reads")
+	require.Equal(t, 1_000_000, reasoncache.UnknownQueuePriority, "the sentinel the query and the scan key share")
+
+	mig, err := os.ReadFile("../../../migrations/postgres/00076_reasoning_cache_queue_priority.sql")
+	require.NoError(t, err)
+	q = string(mig)
 	rank := func(class string) int { return strings.Index(q, "WHEN '"+class+"' THEN") }
 	for _, class := range []string{"isolate", "destroy", "remediate", "modify", "observe"} {
 		require.Positivef(t, rank(class), "%s is ranked", class)

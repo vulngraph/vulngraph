@@ -3,22 +3,33 @@ SELECT * FROM reasoning_cache WHERE finding_id = $1;
 
 -- name: ListPendingReasoning :many
 -- Decisions awaiting a human governor: parked-for-approval or escalated,
--- ranked by action class before the limit (isolate, destroy, remediate,
--- modify, any other class, then observe) and newest first within a class, so
--- a full scan window cuts observe decisions before any containment or fix.
--- The govern queue composes these with finding context and excludes any
--- finding that already has a verdict. action_class narrows the scan to a
--- single action class (NULL means unfiltered) — filtered server-side, ahead of
--- the limit, so a narrow filter can't be starved by unrelated rows filling the
--- capped scan window (mirrors respond.ListDecisions' filter-before-cap).
+-- ranked before the limit by action class (scan_class_rank: isolate, destroy,
+-- remediate, modify, any other class, then observe), then by how urgent the
+-- finding is (queue_priority, highest first; an unknown one, NULL, ahead of
+-- every known one), then oldest first, so a full scan window cuts the least
+-- urgent decisions of the lowest class, never an old must-fix one. The
+-- after_* arguments are a keyset cursor: the sort key of the last row a
+-- previous window read (all NULL for the first window), so a caller can read
+-- past the cap. The COALESCE sentinel is reasoncache.UnknownQueuePriority.
+-- action_class narrows the scan to a single action class (NULL means
+-- unfiltered) — filtered server-side, ahead of the limit, so a narrow filter
+-- can't be starved by unrelated rows filling the capped scan window.
 SELECT * FROM reasoning_cache
 WHERE outcome IN ('parked_for_approval', 'escalated')
   AND (sqlc.narg('action_class')::text IS NULL OR plan_action_class = sqlc.narg('action_class'))
-ORDER BY CASE plan_action_class
-    WHEN 'isolate' THEN 0 WHEN 'destroy' THEN 1 WHEN 'remediate' THEN 2 WHEN 'modify' THEN 3
-    WHEN 'observe' THEN 5 ELSE 4 END,
-  decided_at DESC
-LIMIT $1;
+  AND (sqlc.narg('after_finding_id')::text IS NULL OR
+       (scan_class_rank, -COALESCE(queue_priority, 1000000), decided_at, finding_id) >
+       (sqlc.narg('after_class_rank')::smallint, -sqlc.narg('after_priority')::integer,
+        sqlc.narg('after_decided_at')::timestamptz, sqlc.narg('after_finding_id')::text))
+ORDER BY scan_class_rank, COALESCE(queue_priority, 1000000) DESC, decided_at, finding_id
+LIMIT sqlc.arg('row_limit');
+
+-- name: SetReasoningQueuePriorities :exec
+-- Stamps the queue priority of decisions written before it was recorded
+-- (queue_priority NULL). A known one is left as Decide wrote it.
+UPDATE reasoning_cache r SET queue_priority = v.priority
+FROM (SELECT unnest(@finding_ids::text[]) AS finding_id, unnest(@priorities::integer[]) AS priority) v
+WHERE r.finding_id = v.finding_id AND r.queue_priority IS NULL;
 
 -- name: CountPendingReasoning :many
 -- How many decisions await a governor, per action class: what the queue's
@@ -39,9 +50,9 @@ INSERT INTO reasoning_cache (
     finding_id, fingerprint, plan_action_class, plan_summary, plan_rationale, outcome,
     confidence_band, confidence_score, effective_n, sample_count, blast_radius, blast_radius_known,
     cove_concerns, decided_at, safety_band, escalation_reason, context_fingerprint,
-    blast_radius_lower_bound, logic_version, evidence_fingerprint, reuse_fingerprint
+    blast_radius_lower_bound, logic_version, evidence_fingerprint, reuse_fingerprint, queue_priority
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22)
 ON CONFLICT (finding_id) DO UPDATE SET
     fingerprint        = EXCLUDED.fingerprint,
     context_fingerprint = EXCLUDED.context_fingerprint,
@@ -62,7 +73,8 @@ ON CONFLICT (finding_id) DO UPDATE SET
     decided_at         = EXCLUDED.decided_at,
     safety_band        = EXCLUDED.safety_band,
     escalation_reason  = EXCLUDED.escalation_reason,
-    logic_version      = EXCLUDED.logic_version;
+    logic_version      = EXCLUDED.logic_version,
+    queue_priority     = EXCLUDED.queue_priority;
 
 -- name: ListStaleReasoning :many
 -- Findings whose cached plan was decided under another reasoning logic

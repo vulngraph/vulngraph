@@ -6107,6 +6107,22 @@
    "Type": "number"
   },
   {
+   "Path": "org_accounts",
+   "Type": "array"
+  },
+  {
+   "Path": "org_accounts_discovered_at",
+   "Type": "string"
+  },
+  {
+   "Path": "org_accounts_known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "org_accounts_reason",
+   "Type": "string"
+  },
+  {
    "Path": "uncovered_clusters",
    "Type": "array"
   },

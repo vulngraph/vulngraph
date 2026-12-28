@@ -15,12 +15,10 @@ import (
 // Carry-over of human state across the distro re-key (ADR 057): a package
 // keyed before its release joined the purl raises the same check again on the
 // release-scoped purl, under a new finding id (finding.Predecessor maps it
-// back). Before a producer records such a finding, and so before its
-// enrichment can alert, each owning domain copies the old finding's
-// suppression, verdict, notes, alert mark, reasoning and code-fix links to it,
-// the pair is recorded last (supersede.Service), and the new finding's first
-// detection is seeded from the old one's, so its age, SLA and sort order
-// continue.
+// back). Before a producer records such a finding, its first detection is
+// seeded from the old one's. After the record succeeds and before enrichment
+// is enqueued, each owning domain copies the old finding's human state and
+// the pair is recorded last (supersede.Service).
 //
 // A failed carry never blocks the record: the pair stays unrecorded, is
 // counted (graph_rekey_carries_total{outcome="failed"}), and is retried by the
@@ -47,8 +45,8 @@ type rekeyObserver interface {
 	ObserveRekeyCarry(outcome string, n int)
 }
 
-// rekeyCarry is the carry-over a producer runs before it records. A zero
-// value carries nothing.
+// rekeyCarry prepares a carry-over before recording and applies it afterwards.
+// A zero value carries nothing.
 type rekeyCarry struct {
 	carrier  supersessionCarrier
 	findings findingsByID
@@ -109,13 +107,12 @@ func seed(findings []finding.Finding, firstSeen map[string]time.Time) {
 	}
 }
 
-// carry runs before a producer records findings: it seeds each re-keyed
-// finding's first detection from its predecessor's, and carries the human
-// state of every pair not yet carried. It never fails the record; what it
-// could not do is logged, counted, and retried.
-func (c rekeyCarry) carry(ctx context.Context, findings []finding.Finding) {
+// carry seeds first detection before the record and returns the state transfer
+// to run only after the record succeeds. Failures are logged and retried.
+func (c rekeyCarry) carry(ctx context.Context, findings []finding.Finding) func() {
+	noop := func() {}
 	if c.carrier == nil {
-		return
+		return noop
 	}
 	logger := log.FromContext(ctx)
 	pairs := pairsOf(findings)
@@ -123,17 +120,17 @@ func (c rekeyCarry) carry(ctx context.Context, findings []finding.Finding) {
 	if err != nil {
 		logger.Warn().Err(err).Int("findings", len(pairs)).Msg("rekey: supersessions unreadable; carry retried on the next record")
 		c.observe(obs.RekeyFailed, len(pairs))
-		return
+		return noop
 	}
 	seed(findings, firstSeen)
 	if len(pending) == 0 {
-		return
+		return noop
 	}
 	stored, err := c.predecessors(ctx, pending)
 	if err != nil {
 		logger.Warn().Err(err).Int("findings", len(pending)).Msg("rekey: predecessors unreadable; carry retried on the next record")
 		c.observe(obs.RekeyFailed, len(pending))
-		return
+		return noop
 	}
 	var known []supersede.Pair
 	var orphans []string
@@ -150,11 +147,13 @@ func (c rekeyCarry) carry(ctx context.Context, findings []finding.Finding) {
 		newFirstSeen[p.NewID] = firstSeenOf(old)
 	}
 	seed(findings, newFirstSeen)
-	if err := c.carrier.MarkNoPredecessor(ctx, orphans); err != nil {
-		logger.Warn().Err(err).Msg("rekey: no-predecessor marks not written; looked up again on the next record")
+	return func() {
+		if err := c.carrier.MarkNoPredecessor(ctx, orphans); err != nil {
+			logger.Warn().Err(err).Msg("rekey: no-predecessor marks not written; looked up again on the next record")
+		}
+		c.observe(obs.RekeyNoPredecessor, len(orphans))
+		c.carryPairs(ctx, known, oldFirstSeen)
 	}
-	c.observe(obs.RekeyNoPredecessor, len(orphans))
-	c.carryPairs(ctx, known, oldFirstSeen)
 }
 
 // predecessors reads the predecessors the pairs name, by id.

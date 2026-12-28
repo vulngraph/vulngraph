@@ -278,7 +278,7 @@ func buildCensus(in censusInput, now time.Time) Census {
 		AccountsUnread: unreadRoleAccounts(in.Roles, in.AccountSweeps, now)}
 	c.Roles.RolesKnown = len(c.Roles.AccountsUnread) == 0
 	if !c.Roles.RolesKnown {
-		c.Roles.RolesUnknownReason = fmt.Sprintf("the IAM role listing of %d swept AWS account(s) was not read in full by their recent sweeps (accounts_unread), "+
+		c.Roles.RolesUnknownReason = fmt.Sprintf("the IAM role listing of %d enabled or swept AWS account(s) was not read in full by their recent sweeps (accounts_unread), "+
 			"so their roles are missing or from an older listing: the role and workload counts are a lower bound", len(c.Roles.AccountsUnread))
 	}
 	c.Admins = buildAdmins(in.Principals, in.Roles)

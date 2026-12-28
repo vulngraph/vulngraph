@@ -70,6 +70,7 @@ type CollectStatus struct {
 	Fetched         int // snapshots returned by the API on the last attempt
 	SnapshotsStored int // rows currently in cost_snapshots for this connector
 	LastCollectedAt time.Time
+	LatestPeriod    time.Time
 	// UsageOutcome is the outcome of this attempt's security usage query
 	// (stored apart, in cost_usage_status), "" when it was not run. Collect
 	// sets it; it is not read back with the status.
@@ -247,6 +248,7 @@ func (s *Service) Statuses(ctx context.Context) ([]CollectStatus, error) {
 		st.ConnectorID = id
 		st.SnapshotsStored = c.Rows
 		st.LastCollectedAt = c.LastCollectedAt
+		st.LatestPeriod = c.LatestPeriod
 		merged[id] = st
 	}
 

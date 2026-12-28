@@ -153,10 +153,10 @@ var (
 		GROUP BY account_id
 		HAVING max(last_seen) < now() - INTERVAL %d DAY`
 
-	// identityAccountSweeps is each AWS account's newest global-service sweep.
+	// The account anchor and regional settings identify sweeps whose global-services unit did not report.
 	identityAccountSweeps = `SELECT account_id, max(last_seen)
 		FROM assets FINAL
-		WHERE type = 'aws_account_settings' AND account_id != ''
+		WHERE type IN ('aws_account_settings', 'aws_region_settings', 'cloud_account') AND provider = 'aws' AND account_id != ''
 		  AND ` + asset.InventoryReadCond + `
 		GROUP BY account_id`
 
@@ -234,7 +234,7 @@ type censusInput struct {
 	SSOUserAssignments          int
 	RolesReferencedNotCollected int
 	StaleAccounts               []StaleAccount
-	// AccountSweeps is each AWS account's newest sweep (identityAccountSweeps).
+	// AccountSweeps is each AWS account's newest observed sweep (identityAccountSweeps).
 	AccountSweeps map[string]time.Time
 	// StaleByType / TotalByType carry staleness for types buildCensus does not
 	// hold rows for (GCP/K8s/Azure workload identities, directory identities).

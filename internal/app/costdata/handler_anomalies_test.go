@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 )
@@ -25,7 +26,7 @@ func TestAnomalies_CollectionCoverage(t *testing.T) {
 		{"collected", RunState{Known: true, Enabled: true}, OutcomeOK, 1, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			repo := &fakeRepo{run: tc.run, statuses: map[string]CollectStatus{"c1": {ConnectorID: "c1", Outcome: tc.outcome}}, counts: map[string]SnapshotCount{"c1": {Rows: tc.stored}}}
+			repo := &fakeRepo{run: tc.run, statuses: map[string]CollectStatus{"c1": {ConnectorID: "c1", Outcome: tc.outcome}}, counts: map[string]SnapshotCount{"c1": {Rows: tc.stored, LastCollectedAt: time.Now(), LatestPeriod: time.Now().Add(-24 * time.Hour)}}}
 			rec := httptest.NewRecorder()
 			NewHandler(NewService(repo)).Anomalies(rec, httptest.NewRequest(http.MethodGet, "/api/cost/anomalies?connector_id=c1", nil))
 			require.Equal(t, http.StatusOK, rec.Code)

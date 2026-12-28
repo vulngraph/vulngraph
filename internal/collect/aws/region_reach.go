@@ -441,9 +441,11 @@ func (u unreachableRegions) apply(ctx context.Context, result *collect.Result) {
 		noun = "region"
 	}
 	result.Partial = true
-	budgetReason(ctx, result, fmt.Sprintf(
+	reason := fmt.Sprintf(
 		"%d %s not fully read, unreachable from the collector's network: %s; %s",
-		len(regions), noun, strings.Join(named, ", "), egressAdvice))
+		len(regions), noun, strings.Join(named, ", "), egressAdvice)
+	budgetReason(ctx, result, reason)
+	result.UnreachableReasons = append(result.UnreachableReasons, reason)
 }
 
 // credentialsUnreachable is the note for a sweep that stopped because its

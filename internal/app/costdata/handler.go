@@ -58,7 +58,9 @@ func NewAnomaliesPage(anomalies []CostAnomaly, report StatusReport, connectorID 
 	out := AnomaliesResponse{Items: NewAnomaliesResponse(anomalies), UncoveredConnectors: []string{}}
 	if report.Run.Known && report.Run.Enabled {
 		for _, s := range report.Connectors {
-			if s.ConnectorID == connectorID && s.Outcome == OutcomeOK && s.SnapshotsStored > 0 {
+			if s.ConnectorID == connectorID && s.Outcome == OutcomeOK && s.SnapshotsStored > 0 &&
+				!s.LastCollectedAt.IsZero() && time.Since(s.LastCollectedAt) <= usageStaleAfter &&
+				!s.LatestPeriod.IsZero() && time.Since(s.LatestPeriod) <= usageStaleAfter {
 				out.CollectionKnown = true
 				break
 			}

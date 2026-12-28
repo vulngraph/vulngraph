@@ -1287,6 +1287,7 @@ surfaces:
     "connectors[*].scope_reads": {class: flagged, companion: "connectors[*].scope_reads_unknown", mode: "inverted_bool", dimension: "collection"}
     "connectors[*].scope_reads_total": {class: flagged, companion: "connectors[*].scope_reads_unknown", mode: "inverted_bool", dimension: "collection"}
     "count": {class: exact, dimension: "collection"}
+    "org_accounts": {class: flagged, companion: "org_accounts_known", mode: "known", dimension: "collection"}
     "uncovered_clusters": {class: flagged, companion: "uncovered_clusters_known", mode: "known", dimension: "collection"}
   "mcp list_correctness_reports":
     "items": {class: flagged, companion: "truncated", mode: "lower_bound", dimension: "collection"}

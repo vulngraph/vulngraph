@@ -12,6 +12,7 @@ package jobs
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 
@@ -34,7 +35,7 @@ const guardDutyThreatType = "threat"
 
 // deliveredProviderScopes checks finding claims before their payloads are released.
 // GuardDuty is regional; Defender's listing covers the whole subscription.
-func deliveredProviderScopes(ctx context.Context, metrics *obs.Metrics, connectorID string, res collect.Result) []collect.ScopeEnumeration {
+func deliveredProviderScopes(ctx context.Context, metrics *obs.Metrics, connectorID string, res *collect.Result) []collect.ScopeEnumeration {
 	guardDuty := map[string]map[string]bool{}
 	defender := map[string]bool{}
 	for _, f := range res.Findings {
@@ -52,6 +53,7 @@ func deliveredProviderScopes(ctx context.Context, metrics *obs.Metrics, connecto
 		}
 	}
 	var out []collect.ScopeEnumeration
+	var unread []string
 	for _, se := range res.CompletedEnumerations {
 		scope, family, ok := strings.Cut(se.Scope, "/")
 		if !ok || scope == "" {
@@ -77,10 +79,18 @@ func deliveredProviderScopes(ctx context.Context, metrics *obs.Metrics, connecto
 				Int("declared", se.Count).Int("delivered", delivered).
 				Msg("sync: provider finding scope declared complete but its findings did not all reach the result; nothing is closed")
 			metrics.ObserveProviderFindingDeliveryMismatch()
+			res.Partial, res.BudgetOnly = true, false
+			res.PartialReasons = append(res.PartialReasons, fmt.Sprintf("%s: delivered %d of %d provider findings", se.Scope, delivered, se.Count))
+			res.ReadScopes = slices.DeleteFunc(res.ReadScopes, func(s string) bool { return s == scope || s == se.Scope })
+			if !slices.Contains(res.UnreadScopes, scope) {
+				res.UnreadScopes = append(res.UnreadScopes, scope)
+			}
+			unread = append(unread, scope)
 			continue
 		}
 		out = append(out, se)
 	}
+	res.DropCompleteIn(unread)
 	return out
 }
 

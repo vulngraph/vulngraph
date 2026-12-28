@@ -30,9 +30,10 @@ var (
 // unreachableRegionSweep is a sweep that read every region but me-south-1,
 // whose endpoints the collector's network cannot reach.
 func unreachableRegionSweep() collect.Result {
+	reason := "1 region not fully read, unreachable from the collector's network: me-south-1 (EC2 endpoint: connection timed out)"
 	return collect.Result{Partial: true, BudgetOnly: true, ReadScopes: []string{"eu-west-1", "global"},
 		UnreadScopes: []string{"me-south-1"}, UnreachableScopes: []string{"me-south-1"},
-		PartialReasons: []string{"1 region not fully read, unreachable from the collector's network: me-south-1 (EC2 endpoint: connection timed out)"}}
+		PartialReasons: []string{reason}, UnreachableReasons: []string{reason}}
 }
 
 func TestUnreachableGap(t *testing.T) {
@@ -57,9 +58,10 @@ func TestUnreachableGap(t *testing.T) {
 // can act on, not a partial streak that never ends; and since no scope
 // proves it complete, what was read there is kept as last known.
 func TestObserveCoverageGap_RegionReadOnceThenUnreachableIsANamedGap(t *testing.T) {
+	reason := "1 region not fully read, unreachable from the collector's network: af-south-1 (EC2 endpoint: connection timed out)"
 	res := collect.Result{Partial: true, BudgetOnly: true, ReadScopes: []string{"eu-west-1", "global"},
 		UnreadScopes: []string{"af-south-1"}, UnreachableScopes: []string{"af-south-1"},
-		PartialReasons: []string{"1 region not fully read, unreachable from the collector's network: af-south-1 (EC2 endpoint: connection timed out)"}}
+		PartialReasons: []string{reason}, UnreachableReasons: []string{reason}}
 	require.Contains(t, gapReads.at, "af-south-1", "the region was read in full before")
 	gap := observeCoverageGap(context.Background(), &fakeRunStore{since: gapRuns.since}, "conn", res, "", "", gapNow)
 	assert.True(t, gap.only)
@@ -130,6 +132,11 @@ func TestObserveCoverageGap_AnyOtherShortfallStaysPartial(t *testing.T) {
 		"another region unread": {res: func() collect.Result {
 			r := unreachableRegionSweep()
 			r.UnreadScopes = append(r.UnreadScopes, "us-east-2")
+			return r
+		}},
+		"throttled read outside the gap": {res: func() collect.Result {
+			r := unreachableRegionSweep()
+			r.PartialReasons = append(r.PartialReasons, "RDS not fully read (eu-west-1): throttled by AWS (Throttling)")
 			return r
 		}},
 	} {

@@ -87,8 +87,9 @@ type EscalationPair struct{ Source, Target string }
 // whose read trust policy refuses the holder (Refused), and the assume-chain
 // paths every target of which refuses it, with no grant left unresolved
 // (RefusedByTrust). A target role's trust policy changing changes what its
-// holders' paths conclude though the holders did not change.
-func (r *AnalysisResult) noteReach(d detectedPaths) {
+// holders' paths conclude though the holders did not change. observed: the
+// holder is an EdgeSource (its own permissions were read in full).
+func (r *AnalysisResult) noteReach(d detectedPaths, observed bool) {
 	idx, src := r.proof, d.asset.ID
 	for _, p := range d.paths {
 		targets := slices.Clone(p.TargetPrincipals)
@@ -100,7 +101,10 @@ func (r *AnalysisResult) noteReach(d detectedPaths) {
 		slices.Sort(targets)
 		targets = slices.Compact(targets)
 		r.reaches[src] = append(r.reaches[src], targets...)
-		if !needsTrust[p.Rule.ID] {
+		// A refusal is a verdict only for a holder whose own permissions were
+		// read in full (EdgeSources): an unread group or inline policy may hold
+		// another grant into the same target, or into one that admits it.
+		if !needsTrust[p.Rule.ID] || !observed {
 			continue
 		}
 		refused := 0

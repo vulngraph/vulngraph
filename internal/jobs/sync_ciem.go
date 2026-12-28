@@ -254,7 +254,7 @@ func writeEscalationEdges(ctx context.Context, store escalationEdgeStore, connec
 		}
 		logger.Debug().Int("edges", len(edges)).Msg("ciem: escalation edges written")
 	}
-	if n, err := retireRefusedEscalations(ctx, store, edges, result.Refused, before); err != nil {
+	if n, err := retireRefusedEscalations(ctx, store, edges, result, before); err != nil {
 		logger.Warn().Err(err).Str("connector_id", connectorID).Msg("ciem: escalation edges into refusing roles not retired; the next sweep retries")
 	} else if n > 0 {
 		logger.Info().Str("connector_id", connectorID).Int("edges", n).Msg("ciem: retired escalation edges into roles whose trust refuses the holder")
@@ -283,16 +283,25 @@ func writeEscalationEdges(ctx context.Context, store escalationEdgeStore, connec
 // holds on any sweep, a partial one included: writeEscalationEdges' full
 // retirement waits for a complete one, and a large account is partial on
 // most sweeps, which left such an edge traversable for good. Only versions
-// older than before are removed, and an instance-targeted rule's edge never.
-func retireRefusedEscalations(ctx context.Context, store edgeSetStore, built []asset.Edge, refused []ciem.EscalationPair, before time.Time) (int, error) {
+// older than before are removed. Only a holder whose own permissions were
+// read in full (EdgeSources) and only an edge stored under a rule that needs
+// the target's trust (ciem.TrustGatedRule) are retired: an unread group
+// policy's iam:UpdateAssumeRolePolicy grant needs no trust, so its edge is
+// real whatever the trust policy says. An instance-targeted rule's edge is
+// never retired.
+func retireRefusedEscalations(ctx context.Context, store edgeSetStore, built []asset.Edge, result ciem.AnalysisResult, before time.Time) (int, error) {
+	observed := make(map[string]bool, len(result.EdgeSources))
+	for _, src := range result.EdgeSources {
+		observed[src] = true
+	}
 	rebuilt := make(map[ciem.EscalationPair]bool, len(built))
 	for _, e := range built {
 		rebuilt[ciem.EscalationPair{Source: e.SrcID, Target: e.DstID}] = true
 	}
 	stale := map[ciem.EscalationPair]bool{}
 	var srcs []string
-	for _, p := range refused {
-		if rebuilt[p] || stale[p] {
+	for _, p := range result.Refused {
+		if rebuilt[p] || stale[p] || !observed[p.Source] {
 			continue
 		}
 		if !slices.ContainsFunc(srcs, func(s string) bool { return s == p.Source }) {
@@ -307,7 +316,7 @@ func retireRefusedEscalations(ctx context.Context, store edgeSetStore, built []a
 			return 0, fmt.Errorf("retireRefusedEscalations: %w", err)
 		}
 		for _, e := range stored {
-			if stale[ciem.EscalationPair{Source: e.SrcID, Target: e.DstID}] {
+			if stale[ciem.EscalationPair{Source: e.SrcID, Target: e.DstID}] && ciem.TrustGatedRule(e.Properties["rule"]) {
 				retire = append(retire, e)
 			}
 		}
@@ -368,6 +377,9 @@ func reconcileCIEMFindings(ctx context.Context, svc findingLifecycler, registry 
 	if !partial || len(result.RefusedByTrust) == 0 {
 		return
 	}
+	// RefusedByTrust names only holders whose own permissions were read in
+	// full (ciem's noteReach): an unread group or inline policy may hold the
+	// grant that keeps the path.
 	refuted := map[string]bool{}
 	sources := map[string]bool{}
 	for _, p := range result.RefusedByTrust {

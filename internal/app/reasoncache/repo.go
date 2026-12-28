@@ -58,6 +58,16 @@ func (r *PGRepo) ListPending(ctx context.Context, q PendingQuery) ([]Entry, erro
 	return out, nil
 }
 
+// ListUnprioritized returns at most limit pending decisions' finding ids
+// whose queue priority was never recorded.
+func (r *PGRepo) ListUnprioritized(ctx context.Context, limit int) ([]string, error) {
+	ids, err := r.q.ListUnprioritizedPending(ctx, int32(limit))
+	if err != nil {
+		return nil, fmt.Errorf("ListUnprioritized: %w", err)
+	}
+	return ids, nil
+}
+
 // SetQueuePriorities records the queue priority of the given findings'
 // decisions where none is recorded yet.
 func (r *PGRepo) SetQueuePriorities(ctx context.Context, priorities map[string]int) error {

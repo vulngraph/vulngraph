@@ -40,8 +40,10 @@ type Pending interface {
 	// others, observe), then queue priority, then oldest first, before the
 	// cap. The action class narrows the scan server-side, ahead of the cap.
 	ListPending(ctx context.Context, q reasoncache.PendingQuery) ([]reasoncache.Entry, error)
-	// SetQueuePriorities records the queue priority of decisions written
-	// before it was recorded.
+	// ListUnprioritized and SetQueuePriorities find and record the queue
+	// priority of decisions written before it was recorded
+	// (BackfillQueuePriorities).
+	ListUnprioritized(ctx context.Context, limit int) ([]string, error)
 	SetQueuePriorities(ctx context.Context, priorities map[string]int) error
 	// CountPending counts the decisions awaiting a governor per action class.
 	CountPending(ctx context.Context) (map[string]int, error)

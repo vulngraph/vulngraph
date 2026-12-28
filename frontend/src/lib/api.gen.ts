@@ -11205,7 +11205,7 @@ export interface operations {
                 limit?: number;
                 /** @description next_cursor of the previous page. It holds the sort values of the page's last cluster, and the next page starts at the first cluster that sorts after them, so a cluster that moved meanwhile is read again rather than any skipped. A cursor the queue cannot place (garbled, or from the other order) starts over with cursor_stale true. */
                 cursor?: string;
-                /** @description next_scan_cursor of a previous response for the same action_class: the queue is built from the pending decisions after the ones that scan read, so decisions past the scan cap are readable. One the queue did not issue, or issued for another action_class, 400s. */
+                /** @description next_scan_cursor of a previous response for the same action_class: the queue is built from the pending decisions after the ones that scan read, so decisions past the scan cap are readable. The cursor is a position in the scan order, not a snapshot: a decision re-decided between two reads (a new priority or decision time) can move across it and be read again, or not again, by the next page. One the queue did not issue, or issued for another action_class, 400s. */
                 scan_cursor?: string;
             };
             header?: never;

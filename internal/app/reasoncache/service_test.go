@@ -42,6 +42,8 @@ func (f *fakeRepo) ListPending(context.Context, PendingQuery) ([]Entry, error) {
 
 func (f *fakeRepo) SetQueuePriorities(context.Context, map[string]int) error { return nil }
 
+func (f *fakeRepo) ListUnprioritized(context.Context, int) ([]string, error) { return nil, nil }
+
 func (f *fakeRepo) CountPending(context.Context) (map[string]int, error) { return nil, nil }
 
 func (f *fakeRepo) PendingFor(context.Context, []string) ([]Entry, error) { return nil, nil }

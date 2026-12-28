@@ -100,12 +100,12 @@ func TestFingerprint_MustFixClassReasonsAgainNotRecorded(t *testing.T) {
 	require.Len(t, audit.events, 1, "the same conclusion is no new decision")
 }
 
-// The finding's routed environment reaches the prompt, and the reasoning
-// fingerprint, only where it differs from the resource's classified one: a
-// finding whose environment the prompt states as before keeps its
-// fingerprint (no global re-reason), while a prod finding on a resource the
-// classifier calls unknown is reasoned again, once, as no new decision.
-func TestFingerprint_RoutedEnvironmentReasonsAgainNotRecorded(t *testing.T) {
+// The finding's routed environment reaches the prompt where it differs from
+// the resource's classified one, but never the fingerprint: routing that
+// could not read where the resource runs leaves it "" or unknown, and a part
+// that came and went with the read would re-reason the plan, and re-record it,
+// every time the read recovered.
+func TestFingerprint_RoutedEnvironmentIsPromptOnly(t *testing.T) {
 	unstamped, unknown, prod := aFinding, aFinding, aFinding
 	unknown.Environment, prod.Environment = "unknown", "prod"
 	br := asset.BlastRadius{Assets: []asset.Asset{{ID: aFinding.ResourceID}}}
@@ -115,19 +115,20 @@ func TestFingerprint_RoutedEnvironmentReasonsAgainNotRecorded(t *testing.T) {
 	require.Empty(t, sweepPack(unknown, br, nil, nil).Provenance.RoutedEnvironment, "an unknown routed environment adds nothing")
 
 	fullUnstamped, evUnstamped := evidenceAndFull(unstamped)
-	fullUnknown, _ := evidenceAndFull(unknown)
+	fullUnknown, evUnknown := evidenceAndFull(unknown)
 	fullProd, evProd := evidenceAndFull(prod)
-	require.Equal(t, fullUnstamped, fullUnknown, "a routed environment that matches the classified one moves nothing")
-	require.NotEqual(t, fullUnstamped, fullProd)
-	require.Equal(t, evUnstamped, evProd, "routing derives from evidence the other parts carry")
+	require.Equal(t, fullProd, fullUnstamped, "a routing read that failed (\"\") does not move the fingerprint")
+	require.Equal(t, fullProd, fullUnknown, "nor one that read unknown")
+	require.Equal(t, evProd, evUnstamped)
+	require.Equal(t, evProd, evUnknown)
 
 	cache, audit, rsn := newFakeCache(), &fakeAudit{}, &countingReasoner{}
-	for _, f := range []finding.Finding{unknown, prod, prod} {
+	for _, f := range []finding.Finding{prod, unstamped, prod, unknown} {
 		_, err := escalatingSvc(rsn, cache, pods("pod-a"), audit, nil).Decide(context.Background(), f)
 		require.NoError(t, err)
 	}
-	require.Equal(t, 2, rsn.n, "the routed environment is reasoned once")
-	require.Len(t, audit.events, 1, "the same conclusion is no new decision")
+	require.Equal(t, 1, rsn.n, "a flapping routing read is not reasoned again")
+	require.Len(t, audit.events, 1)
 }
 
 // A host's high-band GuardDuty detection is kept among the peers however

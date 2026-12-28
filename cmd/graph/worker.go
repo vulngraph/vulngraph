@@ -692,6 +692,19 @@ func worker(ctx context.Context, getenv func(string) string) error {
 	log.FromContext(ctx).Info().Msg("graph worker started")
 	// A quiet worker still logs a run's folded finding_scored tail.
 	safego(ctx, "scored-lines", func() { scoredLines.Run(ctx) })
+	// Pending decisions recorded before their queue priority (migration 00076)
+	// sort first in the review queue until stamped; idempotent, so every
+	// worker start may run it.
+	safego(ctx, "queue-priority-backfill", func() {
+		n, err := governSvc.BackfillQueuePriorities(ctx)
+		if err != nil {
+			log.FromContext(ctx).Warn().Err(err).Int("stamped", n).Msg("govern: queue priority backfill stopped; the next worker start resumes it")
+			return
+		}
+		if n > 0 {
+			log.FromContext(ctx).Info().Int("stamped", n).Msg("govern: queue priorities backfilled")
+		}
+	})
 
 	// Turn the partial-correlate invalidations sync completions record in
 	// Postgres into a few CorrelateArgs jobs per burst — see

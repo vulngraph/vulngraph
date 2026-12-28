@@ -11,6 +11,9 @@ type Repo interface {
 	// then oldest first. The action class is filtered server side, ahead of
 	// the cap.
 	ListPending(ctx context.Context, q PendingQuery) ([]Entry, error)
+	// ListUnprioritized returns at most limit pending decisions' finding ids
+	// whose queue priority was never recorded.
+	ListUnprioritized(ctx context.Context, limit int) ([]string, error)
 	// SetQueuePriorities records the queue priority of the given findings'
 	// decisions where none is recorded yet.
 	SetQueuePriorities(ctx context.Context, priorities map[string]int) error
@@ -63,6 +66,12 @@ func (s *Service) Put(ctx context.Context, e Entry) error {
 // governor (Repo.ListPending).
 func (s *Service) ListPending(ctx context.Context, q PendingQuery) ([]Entry, error) {
 	return s.repo.ListPending(ctx, q)
+}
+
+// ListUnprioritized returns pending decisions' finding ids whose queue
+// priority was never recorded (Repo.ListUnprioritized).
+func (s *Service) ListUnprioritized(ctx context.Context, limit int) ([]string, error) {
+	return s.repo.ListUnprioritized(ctx, limit)
 }
 
 // SetQueuePriorities records the queue priority of decisions written before

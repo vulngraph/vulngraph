@@ -265,6 +265,36 @@ func (q *Queries) ListStaleReasoning(ctx context.Context, arg ListStaleReasoning
 	return items, nil
 }
 
+const listUnprioritizedPending = `-- name: ListUnprioritizedPending :many
+SELECT finding_id FROM reasoning_cache
+WHERE outcome IN ('parked_for_approval', 'escalated') AND queue_priority IS NULL
+ORDER BY finding_id
+LIMIT $1
+`
+
+// Pending decisions written before their queue priority was recorded, for
+// the one-time backfill (govern.Service.BackfillQueuePriorities). Decide
+// writes it on every decision since, so the set only shrinks.
+func (q *Queries) ListUnprioritizedPending(ctx context.Context, limit int32) ([]string, error) {
+	rows, err := q.db.Query(ctx, listUnprioritizedPending, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var finding_id string
+		if err := rows.Scan(&finding_id); err != nil {
+			return nil, err
+		}
+		items = append(items, finding_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const setReasoningQueuePriorities = `-- name: SetReasoningQueuePriorities :exec
 UPDATE reasoning_cache r SET queue_priority = v.priority
 FROM (SELECT unnest($1::text[]) AS finding_id, unnest($2::integer[]) AS priority) v

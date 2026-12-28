@@ -6,6 +6,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/vulngraph/vulngraph/internal/app/finding"
+	"github.com/vulngraph/vulngraph/internal/app/reasoncache"
 )
 
 func TestGroundingConcerns(t *testing.T) {
@@ -173,6 +174,23 @@ func TestGroundingConcerns_DependentsNamedAsMeasured(t *testing.T) {
 			require.NotContains(t, got[0], "not measured as zero")
 		})
 	}
+}
+
+// Rewording the dependents concern moves no decision's binding: the digest
+// keys it by its lead, so a decision recorded under the old wording ("not
+// measured as zero: 8") keeps its standing verdict and is not notified again.
+func TestConcernDigest_DependentsWordingIsNotTheIdentity(t *testing.T) {
+	const old = "rationale says nothing depends on the resource, but its dependents were not measured as zero: 8"
+	got := groundingConcerns(Plan{Summary: "observe it", Rationale: "Nothing depends on it."},
+		ContextPack{Blast: BlastSummary{Known: true}, Impact: ImpactAssessment{Dependents: 8, DependentsKnown: true}})
+	require.Len(t, got, 1)
+	require.NotEqual(t, old, got[0])
+	other := "action on an internet-facing asset"
+	require.Equal(t, concernDigest([]string{other, old}), concernDigest([]string{got[0], other}))
+	require.Equal(t, reasoncache.Binding("ev", "escalated", "modify", "low", "safe", []string{old}),
+		reasoncache.Binding("ev", "escalated", "modify", "low", "safe", got))
+	require.NotEqual(t, concernDigest([]string{old}), concernDigest([]string{"rationale calls the identity unprivileged, but its privilege tier is high"}),
+		"another guardrail is still another digest")
 }
 
 // The review probe of #420: every sentence that states nothing depends on the

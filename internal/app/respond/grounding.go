@@ -17,6 +17,8 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+
+	"github.com/vulngraph/vulngraph/internal/app/reasoncache"
 )
 
 // assetIDRe matches unambiguous cloud resource identifiers — AWS type-prefixed
@@ -195,7 +197,7 @@ func unmeasuredClaims(text string, pack ContextPack) []string {
 //
 // Only a measured zero supports the claim.
 func noDependentsConcern(text string, imp ImpactAssessment) string {
-	const lead = "rationale says nothing depends on the resource, but "
+	const lead = reasoncache.NoDependentsConcern
 	switch {
 	case imp.DependentsKnown && !imp.DependentsLowerBound && imp.Dependents == 0:
 		return ""

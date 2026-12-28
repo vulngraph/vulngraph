@@ -146,8 +146,10 @@ type Provenance struct {
 	// workloads that run it) when it names one and differs from Environment,
 	// the classifier's verdict on the resource alone; "" otherwise. The
 	// prompt leads with it and says where it came from, so a rationale never
-	// calls a prod finding's environment unknown. Only then is it a plan
-	// input (prov:env_routed), so no other finding's fingerprint moves.
+	// calls a prod finding's environment unknown. It is prompt text only,
+	// never a fingerprint part: routing that could not read where the
+	// resource runs leaves it "" or unknown, and a part that drops out on a
+	// degraded read would re-reason the plan every time the read recovers.
 	RoutedEnvironment string
 	// Routed is the owner enrichment resolved for the finding (tag, CODEOWNERS
 	// or the declaring repository), the one the finding page shows. Owner is

@@ -51,7 +51,7 @@ type fakePending struct {
 	scan    int
 	// reads, when set, collects how many rows each window returned.
 	reads *[]int
-	// stamped, when set, collects the queue priorities the queue recorded.
+	// stamped, when set, collects every queue priority written.
 	stamped map[string]int
 }
 
@@ -136,7 +136,7 @@ func (f fakePending) ListPending(_ context.Context, q reasoncache.PendingQuery) 
 	return out, nil
 }
 
-// SetQueuePriorities records what the queue stamped, when the test asks.
+// SetQueuePriorities records what was stamped, when the test asks.
 func (f fakePending) SetQueuePriorities(_ context.Context, p map[string]int) error {
 	if f.stamped != nil {
 		for id, v := range p {
@@ -145,6 +145,8 @@ func (f fakePending) SetQueuePriorities(_ context.Context, p map[string]int) err
 	}
 	return nil
 }
+
+func (f fakePending) ListUnprioritized(context.Context, int) ([]string, error) { return nil, nil }
 
 type fakeFindings struct{ byID map[string]finding.Finding }
 

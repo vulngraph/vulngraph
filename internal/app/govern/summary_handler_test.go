@@ -24,6 +24,10 @@ func (failingPending) SetQueuePriorities(context.Context, map[string]int) error 
 	return errors.New("clickhouse down")
 }
 
+func (failingPending) ListUnprioritized(context.Context, int) ([]string, error) {
+	return nil, errors.New("clickhouse down")
+}
+
 func (failingPending) CountPending(context.Context) (map[string]int, error) {
 	return nil, errors.New("clickhouse down")
 }

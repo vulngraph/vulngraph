@@ -289,18 +289,188 @@ func TestQueueFrom_PagesPastTheCap(t *testing.T) {
 	require.Equal(t, q.NextScanCursor, resp.NextScanCursor)
 }
 
-// A decision whose queue priority was never recorded gets it from its
-// finding, so the next scan ranks it in place; a known one is left alone.
-func TestQueue_StampsUnknownQueuePriorities(t *testing.T) {
-	pending, finds := openDecisions(2)
-	pending.entries[1].QueuePriority, pending.entries[1].QueuePriorityKnown = 7, true
-	f := finds.byID["f0"]
-	f.MustFixClass, f.ScoreBand, f.Score = "must_fix", "high", 61
-	finds.byID["f0"] = f
-	pending.stamped = map[string]int{}
-	_, err := svc(&fakeVerdicts{}, pending, finds, &fakeOutcomes{}, &fakeAudit{}).Queue(context.Background(), "")
+// sortingPending is a pending store that keeps the scan order as the real
+// one does: every read sorts by scan key (priority, unknown first, then
+// decision time, then finding id) and resumes strictly after the cursor's
+// key, and a recorded priority moves its row. between, when set, runs after
+// every window read: a writer the scan races.
+type sortingPending struct {
+	rows    map[string]reasoncache.Entry
+	between func()
+}
+
+func keyBefore(a, b reasoncache.ScanKey) bool {
+	switch {
+	case a.ClassRank != b.ClassRank:
+		return a.ClassRank < b.ClassRank
+	case a.Priority != b.Priority:
+		return a.Priority > b.Priority
+	case !a.DecidedAt.Equal(b.DecidedAt):
+		return a.DecidedAt.Before(b.DecidedAt)
+	}
+	return a.FindingID < b.FindingID
+}
+
+func (p *sortingPending) ListPending(_ context.Context, q reasoncache.PendingQuery) ([]reasoncache.Entry, error) {
+	var out []reasoncache.Entry
+	for _, e := range p.rows {
+		if q.After.FindingID == "" || keyBefore(q.After, e.ScanKey()) {
+			out = append(out, versioned(e))
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return keyBefore(out[i].ScanKey(), out[j].ScanKey()) })
+	if len(out) > q.Limit {
+		out = out[:q.Limit]
+	}
+	if p.between != nil {
+		p.between()
+	}
+	return out, nil
+}
+
+func (p *sortingPending) SetQueuePriorities(_ context.Context, priorities map[string]int) error {
+	for id, v := range priorities {
+		if e, ok := p.rows[id]; ok && !e.QueuePriorityKnown {
+			e.QueuePriority, e.QueuePriorityKnown = v, true
+			p.rows[id] = e
+		}
+	}
+	return nil
+}
+
+func (p *sortingPending) ListUnprioritized(_ context.Context, limit int) ([]string, error) {
+	var out []string
+	for id, e := range p.rows {
+		if !e.QueuePriorityKnown {
+			out = append(out, id)
+		}
+	}
+	sort.Strings(out)
+	return out[:min(limit, len(out))], nil
+}
+
+func (p *sortingPending) CountPending(context.Context) (map[string]int, error) {
+	return map[string]int{"observe": len(p.rows)}, nil
+}
+
+func (p *sortingPending) PendingFor(context.Context, []string) ([]reasoncache.Entry, error) {
+	return nil, nil
+}
+
+// sortedDecisions is n open observe decisions with no recorded priority, in
+// a store that re-sorts.
+func sortedDecisions(n int) (*sortingPending, fakeFindings) {
+	store := &sortingPending{rows: map[string]reasoncache.Entry{}}
+	finds := fakeFindings{byID: map[string]finding.Finding{}}
+	for i := range n {
+		id := fmt.Sprintf("f%05d", i)
+		store.rows[id] = reasoncache.Entry{FindingID: id, ActionClass: "observe", Outcome: "escalated"}
+		finds.byID[id] = finding.Finding{ID: id, CheckID: "aws-ec2-public-ip", Score: uint8(i % 90)}
+	}
+	return store, finds
+}
+
+// The queue writes no priority while it scans: a stamp moved the row behind
+// the scan's own cursor, so the next page read page 1 again, its clusters
+// doubled and its next_scan_cursor repeated. Over a store that re-sorts,
+// paging reads every decision exactly once.
+func TestQueueFrom_PagingDoesNotMoveRowsBehindTheCursor(t *testing.T) {
+	store, finds := sortedDecisions(2*pendingScanLimit + 5)
+	s := svc(&fakeVerdicts{}, store, finds, &fakeOutcomes{}, &fakeAudit{})
+	seen := map[string]int{}
+	var cursors []string
+	cursor := ""
+	for range 5 {
+		q, err := s.QueueFrom(context.Background(), "", cursor)
+		require.NoError(t, err)
+		for _, it := range q.Items {
+			for _, id := range it.FindingIDs {
+				seen[id]++
+			}
+		}
+		if q.NextScanCursor == "" {
+			break
+		}
+		require.NotContains(t, cursors, q.NextScanCursor, "a page's cursor never repeats an earlier one")
+		cursors = append(cursors, q.NextScanCursor)
+		cursor = q.NextScanCursor
+	}
+	require.Len(t, seen, 2*pendingScanLimit+5)
+	for id, n := range seen {
+		require.Equal(t, 1, n, id)
+	}
+	for _, e := range store.rows {
+		require.False(t, e.QueuePriorityKnown, "the scan recorded no priority")
+	}
+}
+
+// A writer that moves rows while one queue read walks its windows (a
+// re-decide writes a new priority) can put a row the scan already read
+// past the window boundary; the scan keeps it once.
+func TestQueue_KeepsADecisionOnceWhenItMovesMidScan(t *testing.T) {
+	store, finds := sortedDecisions(pendingScanLimit + 10)
+	for id, f := range finds.byID {
+		if id < fmt.Sprintf("f%05d", pendingScanLimit) {
+			f.ResolvedAt = time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC) // the first window keeps nothing, so a second is read
+			finds.byID[id] = f
+		}
+	}
+	finds.byID["f00000"] = finding.Finding{ID: "f00000", CheckID: "aws-ec2-public-ip"} // open, read in the first window
+	moved := false
+	store.between = func() {
+		if !moved {
+			moved = true
+			e := store.rows["f00000"]
+			e.QueuePriority, e.QueuePriorityKnown = -5, true // re-decided: now sorts after everything
+			store.rows["f00000"] = e
+		}
+	}
+	q, err := svc(&fakeVerdicts{}, store, finds, &fakeOutcomes{}, &fakeAudit{}).Queue(context.Background(), "")
 	require.NoError(t, err)
-	require.Equal(t, map[string]int{"f0": respond.QueuePriority(f)}, pending.stamped)
+	n := 0
+	for _, it := range q.Items {
+		for _, id := range it.FindingIDs {
+			if id == "f00000" {
+				n++
+			}
+		}
+	}
+	require.Equal(t, 1, n, "a decision read in two windows is one decision")
+}
+
+// The backfill stamps every decision recorded before its queue priority,
+// from its finding, and a decision whose finding is gone with the missing
+// sentinel, so it reads last rather than first forever; a second run stamps
+// nothing, and a known priority is left as Decide wrote it.
+func TestBackfillQueuePriorities(t *testing.T) {
+	store, finds := sortedDecisions(backfillBatch + 3)
+	ghost := "f00002"
+	delete(finds.byID, ghost)
+	known := store.rows["f00001"]
+	known.QueuePriority, known.QueuePriorityKnown = 7, true
+	store.rows["f00001"] = known
+	f := finds.byID["f00000"]
+	f.MustFixClass, f.ScoreBand, f.Score = "must_fix", "high", 61
+	finds.byID["f00000"] = f
+	s := svc(&fakeVerdicts{}, store, finds, &fakeOutcomes{}, &fakeAudit{})
+
+	n, err := s.BackfillQueuePriorities(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, backfillBatch+2, n)
+	require.Equal(t, respond.QueuePriority(f), store.rows["f00000"].QueuePriority)
+	require.Equal(t, 7, store.rows["f00001"].QueuePriority)
+	require.Equal(t, reasoncache.MissingFindingQueuePriority, store.rows[ghost].QueuePriority)
+	for id, e := range store.rows {
+		require.True(t, e.QueuePriorityKnown, id)
+	}
+	n, err = s.BackfillQueuePriorities(context.Background())
+	require.NoError(t, err)
+	require.Zero(t, n, "safe to run twice")
+
+	all, err := store.ListPending(context.Background(), reasoncache.PendingQuery{Limit: len(store.rows)})
+	require.NoError(t, err)
+	require.Equal(t, "f00000", all[0].FindingID, "the must-fix decision reads first")
+	require.Equal(t, ghost, all[len(all)-1].FindingID, "the decision whose finding is gone reads last")
 }
 
 // A verdict finds its targets whatever the queue's scan window holds: a

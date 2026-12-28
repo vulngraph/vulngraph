@@ -87,6 +87,40 @@ func TestAnalyze_PathEveryTargetRefusesIsRefutedByTrust(t *testing.T) {
 	require.Equal(t, []string{serve.ID}, res.SourcesReaching(map[string]bool{arn("graph-read-only"): true}))
 }
 
+// A holder whose own permissions were not read in full (an IAM user whose
+// group policies were not read) is no EdgeSource: an unread group policy may
+// grant iam:UpdateAssumeRolePolicy on the same role, which needs no trust,
+// or sts:AssumeRole on one that admits it. Its refused targets are not
+// named, and its path is not refuted by trust, so neither its edge nor its
+// finding is undone by what the trust policy says.
+func TestAnalyze_UnreadHolderPermissionsRefuteNothing(t *testing.T) {
+	const acct = "111111111111"
+	arn := func(name string) string { return "arn:aws:iam::" + acct + ":role/" + name }
+	locked := roleAsset(arn("graph-read-only"), trustNaming(arn("worker"), ""), "")
+	user := roleAsset("arn:aws:iam::"+acct+":user/deployer", nil, identityPolicy(
+		`{\"Effect\":\"Allow\",\"Action\":\"sts:AssumeRole\",\"Resource\":\"`+arn("graph-read-only")+`\"}`))
+	user.Type = "iam_user"
+	in := []asset.Asset{locked, user}
+	for i := range in {
+		in[i].AccountID = acct
+		in[i].Metadata["permission_boundary_complete"] = "true"
+		in[i].Metadata[MetaAWSRoleListingComplete] = "true"
+	}
+	in = append(in, orgAsset(t, AWSOrganizationEvidence{AccountID: acct, Applicability: "exempt", Reason: "standalone", Complete: true}))
+
+	unread := AnalyzeIAMAssets(t.Context(), in)
+	require.NotContains(t, unread.EdgeSources, user.ID, "its group policies were not read")
+	require.Empty(t, unread.Refused)
+	require.Empty(t, unread.RefusedByTrust)
+	require.Equal(t, []string{user.ID}, unread.SourcesReaching(map[string]bool{locked.ID: true}), "it is still evaluated again when the target changes")
+
+	in[1].Metadata[MetaGroupPoliciesComplete], in[1].Metadata[MetaGroupPolicies] = "true", "[]"
+	read := AnalyzeIAMAssets(t.Context(), in)
+	require.Contains(t, read.EdgeSources, user.ID)
+	require.Equal(t, []EscalationPair{{Source: user.ID, Target: locked.ID}}, read.Refused)
+	require.Equal(t, []EscalationPair{{Source: user.ID, Target: "aws-privesc-15"}}, read.RefusedByTrust)
+}
+
 // An sts:AssumeRole path into another connector's role is refuted by that
 // connector's recent read of its trust policy, as one in the sweep is: no
 // finding, no can_escalate_to edge. A read trust that does not refuse, one read

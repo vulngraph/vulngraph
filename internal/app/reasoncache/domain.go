@@ -98,6 +98,12 @@ type ScanKey struct {
 // entry is read first. ListPendingReasoning's COALESCE holds the same value.
 const UnknownQueuePriority = 1_000_000
 
+// MissingFindingQueuePriority is the queue priority the backfill records for a
+// decision whose finding is no longer stored: below every priority
+// respond.QueuePriority gives, so such a decision, which the queue drops
+// anyway, is read last rather than first forever.
+const MissingFindingQueuePriority = -1
+
 // ScanKey is e's place in the pending scan's order.
 func (e Entry) ScanKey() ScanKey {
 	p := UnknownQueuePriority

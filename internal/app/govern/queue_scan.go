@@ -10,7 +10,6 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/reasoncache"
 	"github.com/vulngraph/vulngraph/internal/app/respond"
 	"github.com/vulngraph/vulngraph/pkg/concurrent"
-	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
 // maxScanWindows bounds how many windows of pendingScanLimit decisions one
@@ -37,9 +36,12 @@ type pendingScan struct {
 // after after, in the store's scan order (action class, then urgency, then
 // oldest first), and keeps those still awaiting a verdict until
 // pendingScanLimit are kept, the decisions run out, or maxScanWindows windows
-// were examined.
+// were examined. A decision re-decided while the scan reads (Decide writes a
+// new queue priority and decision time) can move past the window boundary
+// and be read again; it is kept once.
 func (s *Service) scanPending(ctx context.Context, actionClass string, after reasoncache.ScanKey) (pendingScan, error) {
 	out := pendingScan{byID: map[string]finding.Finding{}}
+	seen := map[string]bool{}
 	for window := 1; ; window++ {
 		batch, err := s.pending.ListPending(ctx, reasoncache.PendingQuery{Limit: pendingScanLimit + 1, ActionClass: actionClass, After: after})
 		if err != nil {
@@ -61,7 +63,8 @@ func (s *Service) scanPending(ctx context.Context, actionClass string, after rea
 				return out, nil
 			}
 			out.read++
-			if keep[e.FindingID] {
+			if keep[e.FindingID] && !seen[e.FindingID] {
+				seen[e.FindingID] = true
 				out.entries = append(out.entries, e)
 			}
 		}
@@ -89,8 +92,8 @@ func (s *Service) scanPending(ctx context.Context, actionClass string, after rea
 // stays until a person gives a verdict (stillAsks): the detector archiving or
 // expiring it says nothing about whether the activity was dealt with.
 //
-// A decision whose queue priority was never recorded gets it stamped from its
-// finding, so the next scan ranks it where it belongs (best-effort).
+// It writes nothing: a queue priority stamped mid-scan would move the row
+// behind the scan's own cursor (BackfillQueuePriorities stamps them instead).
 func (s *Service) stillPending(ctx context.Context, batch []reasoncache.Entry, byID map[string]finding.Finding) (map[string]bool, error) {
 	if len(batch) == 0 {
 		return nil, nil
@@ -120,12 +123,8 @@ func (s *Service) stillPending(ctx context.Context, batch []reasoncache.Entry, b
 		found[f.ID] = f
 	}
 	keep := make(map[string]bool, len(batch))
-	priorities := map[string]int{}
 	for _, e := range batch {
 		f, ok := found[e.FindingID]
-		if ok && !e.QueuePriorityKnown {
-			priorities[e.FindingID] = respond.QueuePriority(f)
-		}
 		if fp, ok := resolved[e.FindingID]; ok && boundTo(fp, e) {
 			continue
 		}
@@ -135,11 +134,52 @@ func (s *Service) stillPending(ctx context.Context, batch []reasoncache.Entry, b
 		keep[e.FindingID] = true
 		byID[f.ID] = f
 	}
-	if err := s.pending.SetQueuePriorities(ctx, priorities); err != nil {
-		log.FromContext(ctx).Warn().Err(err).Int("decisions", len(priorities)).
-			Msg("govern: queue priorities not recorded; those decisions keep reading first")
-	}
 	return keep, nil
+}
+
+// backfillBatch is how many decisions BackfillQueuePriorities stamps per
+// round: one findings read each.
+const backfillBatch = 500
+
+// BackfillQueuePriorities records the queue priority of every pending
+// decision written before it was recorded (migration 00076), from its
+// finding, and MissingFindingQueuePriority for one whose finding is no longer
+// stored, so it reads last rather than first forever. It writes only a
+// priority that is not recorded yet, so it is safe to run twice or beside
+// Decide; the worker runs it at startup. It returns how many it stamped. A
+// decision it moves can be read again by a queue paged across the stamp,
+// as one a concurrent re-decide moves can.
+func (s *Service) BackfillQueuePriorities(ctx context.Context) (int, error) {
+	stamped := 0
+	for {
+		ids, err := s.pending.ListUnprioritized(ctx, backfillBatch)
+		if err != nil {
+			return stamped, fmt.Errorf("BackfillQueuePriorities: %w", err)
+		}
+		if len(ids) == 0 {
+			return stamped, nil
+		}
+		findings, err := s.findings.ByIDs(ctx, ids)
+		if err != nil {
+			return stamped, fmt.Errorf("BackfillQueuePriorities: %w", err)
+		}
+		priorities := make(map[string]int, len(ids))
+		for _, id := range ids {
+			priorities[id] = reasoncache.MissingFindingQueuePriority
+		}
+		for _, f := range findings {
+			if _, asked := priorities[f.ID]; asked {
+				priorities[f.ID] = respond.QueuePriority(f)
+			}
+		}
+		if err := s.pending.SetQueuePriorities(ctx, priorities); err != nil {
+			return stamped, fmt.Errorf("BackfillQueuePriorities: %w", err)
+		}
+		stamped += len(ids)
+		if len(ids) < backfillBatch {
+			return stamped, nil
+		}
+	}
 }
 
 // stillAsks reports whether a pending decision on f still asks a person for
@@ -149,6 +189,9 @@ func stillAsks(f finding.Finding) bool { return !f.Resolved() || f.Type == "thre
 
 // scanCursor is where a queue read past the scan cap resumes: the action
 // class it was read for and the scan key of the last decision it examined.
+// The key is a position in the order, not a snapshot: a decision re-decided
+// between two reads (a new priority or decision time) can move across it, and
+// is then read again, or not again, by the next page.
 type scanCursor struct {
 	Class string              `json:"c,omitempty"`
 	After reasoncache.ScanKey `json:"a"`

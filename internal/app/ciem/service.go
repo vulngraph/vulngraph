@@ -234,6 +234,10 @@ func AnalyzeIAMAssetsWithin(ctx context.Context, assets []asset.Asset, external 
 		return AnalysisResult{}, err
 	}
 	pathsByAsset := map[string][]PrivescResult{}
+	edgeSource := make(map[string]bool, len(result.EdgeSources))
+	for _, id := range result.EdgeSources {
+		edgeSource[id] = true
+	}
 	for _, d := range detected {
 		result.proof.escalates[d.asset.ID] = true
 		result.proof.identityAdmin[d.asset.ID] = d.identityAdmin
@@ -242,7 +246,7 @@ func AnalyzeIAMAssetsWithin(ctx context.Context, assets []asset.Asset, external 
 		if err := analysisStopped(ctx); err != nil {
 			return AnalysisResult{}, err
 		}
-		result.noteReach(d)
+		result.noteReach(d, edgeSource[d.asset.ID])
 		a, perms, paths := d.asset, d.perms, refuteAssumeChains(d, result.proof)
 		if len(paths) == 0 {
 			continue

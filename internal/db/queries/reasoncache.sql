@@ -24,6 +24,15 @@ WHERE outcome IN ('parked_for_approval', 'escalated')
 ORDER BY scan_class_rank, COALESCE(queue_priority, 1000000) DESC, decided_at, finding_id
 LIMIT sqlc.arg('row_limit');
 
+-- name: ListUnprioritizedPending :many
+-- Pending decisions written before their queue priority was recorded, for
+-- the one-time backfill (govern.Service.BackfillQueuePriorities). Decide
+-- writes it on every decision since, so the set only shrinks.
+SELECT finding_id FROM reasoning_cache
+WHERE outcome IN ('parked_for_approval', 'escalated') AND queue_priority IS NULL
+ORDER BY finding_id
+LIMIT $1;
+
 -- name: SetReasoningQueuePriorities :exec
 -- Stamps the queue priority of decisions written before it was recorded
 -- (queue_priority NULL). A known one is left as Decide wrote it.

@@ -40,6 +40,28 @@ func (e Entry) Binding() string {
 // exact number that tripped it, is the identity ConcernDigest compares.
 var concernDigestNumber = regexp.MustCompile(`\d+(\.\d+)?`)
 
+// NoDependentsConcern leads respond's concern that a rationale says nothing
+// depends on the resource when the context does not support it. The lead
+// names the guardrail; what follows says what the context read, in words
+// that may be reworded, so ConcernDigest keys the concern by the lead alone
+// and a rewording never moves a Binding (it would void a standing verdict
+// and notify again).
+const NoDependentsConcern = "rationale says nothing depends on the resource, but "
+
+// concernKinds are the concern leads ConcernDigest keys a concern by.
+var concernKinds = []string{NoDependentsConcern}
+
+// concernKey is c as ConcernDigest compares it: its lead when it has one of
+// concernKinds, else its text with the numbers taken out.
+func concernKey(c string) string {
+	for _, kind := range concernKinds {
+		if strings.HasPrefix(c, kind) {
+			return kind
+		}
+	}
+	return concernDigestNumber.ReplaceAllString(c, "#")
+}
+
 // ConcernDigest is an order-independent identity for a CoVe concern set, used
 // to tell "the same guardrails as last sweep" from "a guardrail just
 // tripped". Sorted before joining: the checks build the slice independently
@@ -64,7 +86,7 @@ func ConcernDigest(concerns []string) string {
 	}
 	normalized := make([]string, len(concerns))
 	for i, c := range concerns {
-		normalized[i] = concernDigestNumber.ReplaceAllString(c, "#")
+		normalized[i] = concernKey(c)
 	}
 	sort.Strings(normalized)
 	return strings.Join(normalized, "\x1f")

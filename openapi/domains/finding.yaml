@@ -322,7 +322,7 @@ components:
           type: string
           enum: [kev_feed_disabled, kev_catalog_not_fetched, kev_state_unread, kev_state_not_wired, kev_refresh_incomplete, kev_refresh_stale, kev_coverage_unmeasured]
           description: 'Why kev_known is false: the feed is switched off, the catalog has not been recorded, its state is unread or unwired, or coverage of the findings is unmeasured.'
-        kev_refreshed_at: { type: string, format: date-time, nullable: true, description: 'Last successful KEV refresh, if any; findings created afterward may not have been checked.' }
+        kev_refreshed_at: { type: [string, 'null'], format: date-time, description: 'Last successful KEV refresh, if any; findings created afterward may not have been checked.' }
         unscored_count: { type: integer, description: 'Open findings with missing or stale scores; max_score is then a stored, potentially incomplete maximum.' }
         max_score: { type: integer }
         max_score_band: { type: string }

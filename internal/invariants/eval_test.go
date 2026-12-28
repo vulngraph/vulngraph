@@ -229,6 +229,26 @@ func TestDiffAndSets(t *testing.T) {
 	require.False(t, LowerBound(doc(t, `{"truncated":false}`)))
 }
 
+func TestDiffScalarTypes(t *testing.T) {
+	for _, tc := range []struct {
+		a, b  any
+		equal bool
+	}{
+		{false, "false", false},
+		{nil, "<nil>", false},
+		{float64(1), "1", false},
+		{float64(1), 1, true},
+		{false, false, true},
+	} {
+		d := Diff(map[string]any{"value": tc.a}, map[string]any{"value": tc.b}, nil)
+		if tc.equal {
+			require.Empty(t, d)
+		} else {
+			require.Contains(t, d, "$.value")
+		}
+	}
+}
+
 func TestCombinations(t *testing.T) {
 	params := ParamsFromSchema(map[string]any{
 		"properties": map[string]any{

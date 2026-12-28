@@ -1,8 +1,10 @@
 package invariants
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"slices"
 	"sort"
 	"strings"
@@ -83,7 +85,9 @@ func diff(a, b any, at string) string {
 		}
 		return ""
 	}
-	if fmt.Sprint(a) != fmt.Sprint(b) {
+	aj, aerr := json.Marshal(a)
+	bj, berr := json.Marshal(b)
+	if (aerr == nil && berr == nil && !bytes.Equal(aj, bj)) || ((aerr != nil || berr != nil) && !reflect.DeepEqual(a, b)) {
 		return fmt.Sprintf("%s: %v vs %v", at, short(a), short(b))
 	}
 	return ""

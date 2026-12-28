@@ -76,7 +76,7 @@ func FoldPackageRisk(ctx context.Context, pr PackageRiskReader, a Asset, own Ass
 		return own
 	}
 	out := AssetRisk{Count: own.Count + pkg.Count, MaxScore: own.MaxScore, Band: own.Band, IncludesPackages: true,
-		Unscored: own.Unscored + pkg.Unscored}
+		Unscored: own.Unscored + pkg.Unscored, LowerBound: pkg.LowerBound}
 	if pkg.MaxScore > own.MaxScore || own.Count == 0 {
 		out.MaxScore, out.Band = pkg.MaxScore, pkg.Band
 	}

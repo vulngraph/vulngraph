@@ -176,6 +176,39 @@ func TestCollectGuardDutyFindings_CollapsesByResourceAndType(t *testing.T) {
 	require.NotContains(t, byRes["i-2"].Title, "×")
 }
 
+// Same-type, same-severity detections on one host collapse to the same
+// representative whatever order GuardDuty lists them in: its description is
+// what respond's evidence fingerprint hashes, so a representative that
+// followed listing order made the fingerprint cycle. The latest updated
+// wins, then the smallest GuardDuty id.
+func TestCollectGuardDutyFindings_RepresentativeIgnoresListingOrder(t *testing.T) {
+	gd := func(id, ip, updated string) gdtypes.Finding {
+		return gdtypes.Finding{Id: awssdk.String(id), Type: awssdk.String("UnauthorizedAccess:EC2/SSHBruteForce"),
+			Severity: awssdk.Float64(5.0), Title: awssdk.String("SSH brute force"),
+			Description: awssdk.String("Brute force from " + ip), UpdatedAt: awssdk.String(updated),
+			Resource: &gdtypes.Resource{InstanceDetails: &gdtypes.InstanceDetails{InstanceId: awssdk.String("i-1")}}}
+	}
+	detections := []gdtypes.Finding{
+		gd("c", "198.51.100.3", "2026-06-14T10:00:00Z"),
+		gd("a", "198.51.100.1", "2026-06-14T11:00:00Z"),
+		gd("b", "198.51.100.2", "2026-06-14T11:00:00Z"),
+		gd("d", "198.51.100.4", "2026-06-14T09:00:00Z"),
+	}
+	orders := [][]int{{0, 1, 2, 3}, {3, 2, 1, 0}, {2, 0, 3, 1}, {1, 3, 0, 2}}
+	for _, order := range orders {
+		client := &fakeGuardDuty{detectors: []string{"det-1"}}
+		for _, i := range order {
+			client.ids = append(client.ids, *detections[i].Id)
+			client.findings = append(client.findings, detections[i])
+		}
+		out, _, err := collectGuardDutyFindings(context.Background(), client, "eu-west-1", gdNow)
+		require.NoError(t, err)
+		require.Len(t, out, 1)
+		require.Equal(t, "Brute force from 198.51.100.1", out[0].Description, "order %v", order)
+		require.Equal(t, "2026-06-14T11:00:00Z", out[0].Metadata[finding.GuardDutyUpdatedAtKey])
+	}
+}
+
 func TestCollectGuardDutyFindings_NoDetectors(t *testing.T) {
 	out, complete, err := collectGuardDutyFindings(context.Background(), &fakeGuardDuty{}, "us-east-1", gdNow)
 	require.NoError(t, err)

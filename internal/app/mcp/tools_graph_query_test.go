@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/explore"
 )
 
@@ -260,4 +261,33 @@ func TestGraphQuery_AdminAnswerNamesUnconfirmedAdmins(t *testing.T) {
 	out = call(adminGraph{pathGraph: noSpec, unconfirmed: &explore.AdminUnconfirmed{}})
 	require.Len(t, out["warnings"], 1)
 	require.Contains(t, out["warnings"].([]any)[0], "could not be read")
+}
+
+type rdsSummary struct{}
+
+func (rdsSummary) Summary(context.Context) (asset.Summary, error) {
+	return asset.Summary{ByType: map[string]int{"rds_instance": 51, "rds_cluster": 20}}, nil
+}
+
+// A translation that answers with another type than the question names says
+// so, and compares the asked type with the inventory: 51 rds_instance nodes
+// are not the estate's rds clusters.
+func TestGraphQuery_SubstitutedTypeIsFlagged(t *testing.T) {
+	call := func(cypher string) map[string]any {
+		t.Helper()
+		cy := &perTypeCypher{loaded: map[string]int64{"rds_instance": 51, "rds_cluster": 0}}
+		h := NewHandler(fakeAssets{}, fakeFindings{}, fakeFindingCtx{}, fakeCompliance{}, pathGraph{specErr: explore.ErrNoSeed, cypher: cypher}, cy, nil, &fakeSuppress{}, nil, nil, nil).
+			WithLimits(unlimited{}, unlimited{}).WithAssetSummary(rdsSummary{})
+		return fencedBody(t, callTool(t, viewerCtx(), h, "graph_query", map[string]any{"question": "how many rds clusters are there"}))
+	}
+	out := call("MATCH (a:Asset {type: 'rds_instance'}) RETURN count(a) AS rds_count")
+	w := out["warnings"].([]any)
+	require.Len(t, w, 2)
+	require.Contains(t, w[0], "the question names rds_cluster, but the query filters on rds_instance instead")
+	require.Contains(t, w[1], "the graph holds 0 of the inventory's 20 rds_cluster assets")
+
+	out = call("MATCH (a:Asset {type: 'rds_cluster'}) RETURN count(a) AS c")
+	w = out["warnings"].([]any)
+	require.Len(t, w, 1, "the asked type kept: only the coverage caveat")
+	require.Contains(t, w[0], "the graph holds 0 of the inventory's 20 rds_cluster assets")
 }

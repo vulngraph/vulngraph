@@ -190,9 +190,11 @@ func (r *CHRepo) ProviderDimensionCounts(ctx context.Context) ([]ProviderDimensi
 const scopeStalenessByRegionType = `
 	SELECT reg, t, count() AS stored,
 	       countIf(ls < ?) AS absent,
-	       countIf(ls < ?) AS confirmed
+	       countIf(ls < ?) AS confirmed,
+	       groupUniqArrayIf(2)(acct, acct != '') AS accts
 	FROM (
-		SELECT id, type AS t, argMax(region, synced_at) AS reg, max(last_seen) AS ls
+		SELECT id, type AS t, argMax(region, synced_at) AS reg, max(last_seen) AS ls,
+		       argMax(account_id, synced_at) AS acct
 		FROM assets
 		WHERE type IN (%s)
 		  AND JSONExtractString(metadata, 'prov_connector_id') = ?
@@ -210,6 +212,10 @@ type ScopeStaleness struct {
 	Stored    int
 	Absent    int
 	Confirmed int
+	// Accounts is up to two of the accounts the rows are stored under: enough
+	// to tell one account's population from several accounts', even summed
+	// across regions.
+	Accounts []string
 }
 
 // ScopeStaleness reports, for one connector and one set of asset types, the
@@ -240,13 +246,14 @@ func (r *CHRepo) ScopeStaleness(ctx context.Context, connectorID string, types [
 			var (
 				region, assetType         string
 				stored, absent, confirmed uint64
+				accounts                  []string
 			)
-			if err := rows.Scan(&region, &assetType, &stored, &absent, &confirmed); err != nil {
+			if err := rows.Scan(&region, &assetType, &stored, &absent, &confirmed, &accounts); err != nil {
 				return fmt.Errorf("scan: %w", err)
 			}
 			out = append(out, ScopeStaleness{
 				Region: region, Type: assetType,
-				Stored: int(stored), Absent: int(absent), Confirmed: int(confirmed),
+				Stored: int(stored), Absent: int(absent), Confirmed: int(confirmed), Accounts: accounts,
 			})
 		}
 		return rows.Err()

@@ -24,12 +24,16 @@ type fakeClusters struct {
 	err       error
 	gotSource *string
 	gotPage   *finding.ClusterPage
+	gotFilter *finding.Filter
 	log       *reads
 }
 
 func (f fakeClusters) Clusters(_ context.Context, flt finding.Filter, page finding.ClusterPage) ([]finding.Cluster, int, error) {
 	f.log.add("Clusters")
 	*f.gotSource = flt.Source
+	if f.gotFilter != nil {
+		*f.gotFilter = flt
+	}
 	if f.gotPage != nil {
 		*f.gotPage = page
 	}
@@ -60,6 +64,41 @@ func TestListFindingClusters_MatchesRESTAndPassesTheSourceFilter(t *testing.T) {
 	got = fencedBody(t, callTool(t, viewerCtx(), h, "list_finding_clusters", nil))
 	require.Equal(t, "", source)
 	require.Len(t, got["items"], 2)
+}
+
+// The grouped Findings view narrows clusters by search, provider, type and
+// check set on the server; the tool takes the same filters, through the REST
+// endpoint's parser, so an agent can reproduce "1 issue matching brotli".
+func TestListFindingClusters_TakesTheGroupedViewsFilters(t *testing.T) {
+	var source string
+	var flt finding.Filter
+	f := fakeClusters{clusters: sampleClusters(), total: 2, gotSource: &source, gotFilter: &flt, log: &reads{}}
+	h := newHandler().WithFindingClusters(f)
+
+	fencedBody(t, callTool(t, viewerCtx(), h, "list_finding_clusters", map[string]any{
+		"q": " brotli ", "provider": "aws", "category": "vulnerability", "checks": []any{"c-1", "c-2"}, "limit": 5,
+	}))
+	want, _, err := finding.ParseClusterFilter(map[string][]string{
+		"q": {" brotli "}, "provider": {"aws"}, "category": {"vulnerability"}, "checks": {"c-1,c-2"},
+	})
+	require.NoError(t, err)
+	want.Limit = 5
+	require.Equal(t, want, flt, "the REST endpoint's filter, read the same way")
+	require.Equal(t, "brotli", flt.Search)
+	require.Equal(t, []string{"c-1", "c-2"}, flt.CheckIDIn)
+
+	for name, args := range map[string]map[string]any{
+		"short search":     {"q": "b"},
+		"blank search":     {"q": "   "},
+		"unknown provider": {"provider": "nosuch"},
+		"unknown category": {"category": "bogus"},
+		"empty check set":  {"checks": []any{}},
+		"checks not list":  {"checks": "c-1"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			requireRPCError(t, callTool(t, viewerCtx(), h, "list_finding_clusters", args), codeInvalidParams)
+		})
+	}
 }
 
 // The clusters page: the cursor is the offset the next page starts at, the
@@ -188,12 +227,13 @@ type fakeBeliefs struct {
 	err   error
 	gotID *string
 	log   *reads
+	state string
 }
 
-func (f fakeBeliefs) Get(_ context.Context, id string) (belief.Belief, error) {
+func (f fakeBeliefs) Current(_ context.Context, id string) (belief.Current, error) {
 	f.log.add("Get")
 	*f.gotID = id
-	return f.b, f.err
+	return belief.Current{Belief: f.b, FindingState: f.state}, f.err
 }
 
 func sampleBelief() belief.Belief {
@@ -210,10 +250,20 @@ func TestGetFindingBelief_MatchesRESTShape(t *testing.T) {
 	h := newHandler().WithBeliefs(f)
 
 	got := fencedBody(t, callTool(t, viewerCtx(), h, "get_finding_belief", map[string]any{"finding_id": "f1"}))
-	require.Equal(t, asMap(t, belief.NewResponse(f.b)), got)
+	require.Equal(t, asMap(t, belief.NewResponse(belief.Current{Belief: f.b})), got)
 	require.Equal(t, "f1", id)
 	require.Equal(t, "adjudicator", got["provenance"])
 	require.Contains(t, got, "evidence")
+	require.Equal(t, "unknown", got["finding_state"], "an unread finding is never read as open")
+}
+
+// A belief on a finding resolved since reads superseded, not a current claim.
+func TestGetFindingBelief_ResolvedFindingIsSuperseded(t *testing.T) {
+	var id string
+	h := newHandler().WithBeliefs(fakeBeliefs{b: sampleBelief(), gotID: &id, log: &reads{}, state: belief.FindingResolved})
+	got := fencedBody(t, callTool(t, viewerCtx(), h, "get_finding_belief", map[string]any{"finding_id": "f1"}))
+	require.Equal(t, "resolved", got["finding_state"])
+	require.Equal(t, true, got["superseded"])
 }
 
 func TestGetFindingBelief_InvalidArguments(t *testing.T) {

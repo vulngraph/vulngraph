@@ -50,13 +50,13 @@ func (h *Handler) WithDriftView(v DriftViewer) *Handler {
 			"has_findings keeps changes whose findings were not read (findings_known false). A group's members (group) are exactly the changes its count counts. " +
 			"A group's findings_count and max_score cover the members whose findings were read; findings_unknown and score_unknown count the others, so a non-zero unknown makes them lower bounds. " +
 			"view flat lists events instead of groups; group (a key from a grouped read) lists that group's members. Page with offset and limit (groups_total / events_total say how many). " +
-			"Filters: kind, provider, account, region and type (comma-separated, any of), has_findings, exposed (an exposure change or a public IP), q (substring of name, id, IPs, domain). " +
+			"Filters: kind, provider, account, region and type (comma-separated, any of; (none) matches a change with no value, the facets' empty value, e.g. account (none) is the GitHub changes), has_findings, exposed (an exposure change or a public IP), q (substring of name, id, IPs, domain). " +
 			"For a credential limited to some accounts, only changes of those accounts are counted.",
 		InputSchema: objSchema(map[string]any{
 			"since":        strProp("lookback as a Go duration, e.g. 24h or 168h (no d unit; default 24h, max 720h)"),
 			"kind":         strProp("optional: new_asset, new_exposure, removed_exposure or changed"),
 			"provider":     strProp("optional: comma-separated providers"),
-			"account":      strProp("optional: comma-separated account ids"),
+			"account":      strProp("optional: comma-separated account ids; (none) for changes with no account"),
 			"region":       strProp("optional: comma-separated regions"),
 			"type":         strProp("optional: comma-separated asset types"),
 			"q":            strProp("optional: substring of the name, id, IPs, domain or endpoint"),
@@ -80,7 +80,7 @@ func (h *Handler) WithDriftView(v DriftViewer) *Handler {
 			if err != nil {
 				return nil, fmt.Errorf("%s: %w: %s", toolSummarizeDrift, errInvalidParams, err.Error())
 			}
-			q.InScope = func(account string) bool { return inScope(ctx, account) }
+			q.InScope = scopeFilter(ctx)
 			out, err := v.View(ctx, q)
 			if err != nil {
 				return nil, fmt.Errorf("%s: %w", toolSummarizeDrift, err)
@@ -156,7 +156,7 @@ func (h *Handler) WithDriftView(v DriftViewer) *Handler {
 				by = user.ID
 			}
 			if dryRun {
-				p, err := v.PreviewMute(ctx, 24*time.Hour, req.Mute(), nil)
+				p, err := v.PreviewMute(ctx, 24*time.Hour, req.Mute(), scopeFilter(ctx))
 				if errors.Is(err, asset.ErrDriftMuteInvalid) {
 					return nil, fmt.Errorf("%s: %w: %s", toolMuteDrift, errInvalidParams, err.Error())
 				}

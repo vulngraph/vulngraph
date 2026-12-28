@@ -126,6 +126,24 @@ test("a facet filter is a server filter kept in the URL", async () => {
   await waitFor(() => expect(requests.some((sp) => sp.get("has_findings") === "true" && sp.get("type") === "ebs_volume")).toBe(true));
 });
 
+test("the (none) facet value selects the changes with no account", async () => {
+  const requests: URLSearchParams[] = [];
+  const facets = { ...view().facets, accounts: [{ value: "111111111111", count: 48 }, { value: "", count: 3 }] };
+  server.use(meHandler("viewer"), serveView(() => view({ facets }), requests));
+  const { router } = renderApp("/investigate/drift");
+
+  await screen.findByText("vol-#");
+  fireEvent.click(screen.getByRole("button", { name: /Account/ }));
+  const menu = screen.getByRole("listbox", { name: "Account" });
+  expect(menu).toHaveClass("vg-popover");
+  const none = within(menu).getByLabelText(/\(none\)/);
+  fireEvent.click(none);
+
+  await waitFor(() => expect(requests.some((sp) => sp.get("account") === "(none)")).toBe(true));
+  expect((router.state.location.search as Record<string, unknown>).account).toBe("(none)");
+  expect(within(screen.getByRole("listbox", { name: "Account" })).getByLabelText(/\(none\)/)).toBeChecked();
+});
+
 test("the URL's filters reach the server on load", async () => {
   const requests: URLSearchParams[] = [];
   server.use(meHandler("viewer"), serveView(() => view(), requests));

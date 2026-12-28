@@ -215,15 +215,15 @@ func (s *Service) assemblePack(f finding.Finding, br asset.BlastRadius, blastKno
 		}
 	}
 	if peers := in.peers; len(peers) > 0 {
-		// Collect all peers (excluding self), sort by score descending so the
-		// highest-risk co-located findings land in the capped slice.
+		// Collect all peers (excluding self) and keep the highest-risk ones in
+		// the capped slice (peerBefore), then list them by score.
 		all := make([]finding.Finding, 0, len(peers))
 		for _, p := range peers {
 			if p.ID != f.ID && p.ResourceID == f.ResourceID && f.ResourceID != "" && !p.Resolved() {
 				all = append(all, p)
 			}
 		}
-		sort.Slice(all, func(i, j int) bool { return all[i].Score > all[j].Score })
+		sort.Slice(all, func(i, j int) bool { return peerBefore(all[i], all[j]) })
 		for _, p := range all {
 			if len(pack.Peers) < maxPeers {
 				pack.Peers = append(pack.Peers, PeerSummary{
@@ -237,6 +237,7 @@ func (s *Service) assemblePack(f finding.Finding, br asset.BlastRadius, blastKno
 			}
 			pack.Exposure.applyPeerFlags(p, f.ResourceID)
 		}
+		sort.SliceStable(pack.Peers, func(i, j int) bool { return pack.Peers[i].Score > pack.Peers[j].Score })
 	}
 	pack.Exposure.PeersKnown = peersKnown
 
@@ -301,6 +302,81 @@ func (e *ExposureFlags) applyPeerFlags(p finding.Finding, resourceID string) {
 	case p.Type == "ciem_privesc" && p.ResourceID == resourceID:
 		e.PrivescPeer = true
 	}
+}
+
+// peerBefore is the order that picks the maxPeers peers a pack carries, on
+// fields that carry signal and that a sweep does not change: the higher score
+// band, then a threat detection, then any other finding before a package
+// advisory (a host's twenty CVEs must not push its GuardDuty detection out),
+// then the higher severity, then a known-exploited one, then check id, then
+// finding id. The picked peers are fingerprinted (fingerprintParts): ranked
+// by raw score, peers tied on it (a package's CVEs often are) were picked in
+// the order the store returned them, which is not stable, and a score that
+// drifts within its band reorders them across the cut, so the fingerprint
+// cycled through a few values and the finding was reasoned and recorded
+// again every sweep.
+func peerBefore(a, b finding.Finding) bool {
+	if ra, rb := peerBandRank(a.ScoreBand), peerBandRank(b.ScoreBand); ra != rb {
+		return ra > rb
+	}
+	if ka, kb := peerKindRank(a), peerKindRank(b); ka != kb {
+		return ka < kb
+	}
+	if sa, sb := peerSeverityRank(a.Severity), peerSeverityRank(b.Severity); sa != sb {
+		return sa > sb
+	}
+	if a.KnownExploited != b.KnownExploited {
+		return a.KnownExploited
+	}
+	if a.CheckID != b.CheckID {
+		return a.CheckID < b.CheckID
+	}
+	return a.ID < b.ID
+}
+
+// peerKindRank puts a threat detection first and a package advisory last.
+func peerKindRank(f finding.Finding) int {
+	switch {
+	case f.Type == "threat":
+		return 0
+	case f.Type == "vulnerable_dependency" || f.Type == "package" || f.Source == "vm_vuln":
+		return 2
+	}
+	return 1
+}
+
+// peerSeverityRank orders severities, critical highest; an unknown one ranks
+// below every severity.
+func peerSeverityRank(s finding.Severity) int {
+	switch s {
+	case finding.SeverityCritical:
+		return 5
+	case finding.SeverityHigh:
+		return 4
+	case finding.SeverityMedium:
+		return 3
+	case finding.SeverityLow:
+		return 2
+	case finding.SeverityInfo:
+		return 1
+	}
+	return 0
+}
+
+// peerBandRank orders score bands, page highest; an empty (unenriched) or
+// unrecognised band ranks below every band.
+func peerBandRank(band string) int {
+	switch enrich.Band(band) {
+	case enrich.BandPage:
+		return 4
+	case enrich.BandHigh:
+		return 3
+	case enrich.BandPipeline:
+		return 2
+	case enrich.BandMonitor:
+		return 1
+	}
+	return 0
 }
 
 // flagPeers reads the resource's CSPM findings, the only source of an exposure

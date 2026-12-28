@@ -137,6 +137,21 @@ test("an asset whose findings are all unscored reads not scored yet, never a ris
   expect(within(screen.getByText("app-image").closest("tr")!).getByText("see packages")).toBeInTheDocument();
 });
 
+// An image is ranked by its own findings, so its row shows that count, marked
+// as not including its packages, never "unknown" beside a ranking it drove.
+test("an image row shows its own finding count, not its packages'", async () => {
+  const img = { ...base, id: "image/sha256:bb", name: "app-image", type: "container_image", kind: "software", provider: "", region: "global",
+    risk_known: false, risk_unknown_reason: "an image's findings are keyed to the packages it ships", own_finding_count: 3 };
+  serve(() => ({ items: [img], sort: "last_seen" }));
+
+  renderApp("/investigate/assets?kind=all");
+
+  const row = within((await screen.findByText("app-image")).closest("tr")!);
+  expect(row.getByText("3 own, not packages")).toBeInTheDocument();
+  expect(row.getByText("see packages")).toBeInTheDocument();
+  expect(row.queryAllByText("unknown").filter((el) => el.getAttribute("title") === img.risk_unknown_reason)).toHaveLength(0);
+});
+
 // The counts sat under the badge in a narrow column, so "·" wrapped onto a
 // line of its own. Each unit is now unbreakable and owns its separator.
 test("the finding counts are their own column, each unit unbroken, with the floor marker", async () => {

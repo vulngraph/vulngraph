@@ -8,7 +8,7 @@ import (
 
 // prunedCoverage is explore.PrunedCoverage, the caveat the Explore page's
 // Cypher answer carries too, naming the tools that count the inventory.
-func (h *Handler) prunedCoverage(ctx context.Context, cypher GraphCypher, types []string) []string {
+func (h *Handler) prunedCoverage(ctx context.Context, cypher GraphCypher, types explore.TypeFilter) []string {
 	var inv explore.InventoryCounter
 	if h.assetSummary != nil {
 		inv = h.assetSummary

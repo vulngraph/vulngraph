@@ -41,13 +41,17 @@ func (f *fakePopulationReader) ScopeCandidateIDs(_ context.Context, _, assetType
 type fakeStore struct {
 	states           map[ScopeKey]ScopeState
 	tombstonesByType map[string]int
+	records          []Record
 }
 
 func (f *fakeStore) ScopeStates(context.Context, string) (map[ScopeKey]ScopeState, error) {
 	return f.states, nil
 }
 
-func (f *fakeStore) SaveRecords(context.Context, string, []Record) error { return nil }
+func (f *fakeStore) SaveRecords(_ context.Context, _ string, recs []Record) error {
+	f.records = append(f.records, recs...)
+	return nil
+}
 
 func (f *fakeStore) SaveTombstones(_ context.Context, _ string, ts []Tombstone) (int, error) {
 	if f.tombstonesByType == nil {
@@ -304,4 +308,90 @@ func TestEvaluate_ConfirmCutoffAllowsForStampLag(t *testing.T) {
 	require.Equal(t, want, pop.candidatesBefore, "the ids fetched for tombstones use the same cutoff as the count")
 	require.Equal(t, sweepAt.Add(-observationSkew), pop.absentBefore, "absence from this sweep is unaffected")
 	require.Equal(t, 1, store.tombstonesByType["security_group"])
+}
+
+// A family claimed type by type is one claim per type. Each type is decided
+// once, on its own claim's count: never on a sibling type's count, and never
+// once per sibling claim.
+func TestEvaluate_TypeByTypeClaimsDecideEachTypeOnItsOwnCount(t *testing.T) {
+	scope := "123/github:workflows"
+	store := &fakeStore{}
+	svc := NewService(ModeShadow, nil, &fakePopulationReader{}, store, fakeEdgeHealth{}, nil)
+	_, err := svc.Evaluate(context.Background(), Sweep{ConnectorID: "conn-1", At: time.Now(), Scope: []ScopeEnumeration{
+		{Scope: scope, Types: []string{"github_workflow"}, Count: 7},
+		{Scope: scope, Types: []string{"github_workflow_reference"}, Count: 2},
+		{Scope: scope, Types: []string{"declared_ci_access"}, Count: 1},
+	}})
+	require.NoError(t, err)
+	got := map[string]int{}
+	for _, r := range store.records {
+		_, dup := got[r.AssetType]
+		require.False(t, dup, "%s decided twice", r.AssetType)
+		got[r.AssetType] = r.Enumerated
+	}
+	require.Equal(t, map[string]int{"github_workflow": 7, "github_workflow_reference": 2, "declared_ci_access": 1}, got)
+}
+
+// The accounts of an organization connector share a region's scope key, but
+// the population is read per region and type: a decision over it cannot tell
+// one account's absent rows from another's. Each (scope, type) is decided
+// once, and refused when several accounts claimed it; two claims by one
+// account keep the smaller count.
+func TestEvaluate_ScopeClaimedByTwoAccountsIsDecidedOnceAndRefused(t *testing.T) {
+	scope := "eu-west-1/ec2:instances"
+	store := &fakeStore{}
+	svc := NewService(ModeShadow, nil, &fakePopulationReader{}, store, fakeEdgeHealth{}, nil)
+	_, err := svc.Evaluate(context.Background(), Sweep{ConnectorID: "conn-1", At: time.Now(), Scope: []ScopeEnumeration{
+		{Scope: scope, Types: []string{"ec2_instance"}, Count: 5, Account: "111111111111"},
+		{Scope: scope, Types: []string{"ec2_instance"}, Count: 7, Account: "222222222222"},
+		{Scope: "us-east-1/ec2:instances", Types: []string{"ec2_instance"}, Count: 9, Account: "111111111111"},
+		{Scope: "us-east-1/ec2:instances", Types: []string{"ec2_instance"}, Count: 4, Account: "111111111111"},
+	}})
+	require.NoError(t, err)
+	require.Len(t, store.records, 2, "one decision per (scope, type)")
+	require.Equal(t, scope, store.records[0].Scope)
+	require.Equal(t, RefusalAccountsShareScope, store.records[0].Refusal)
+	require.Equal(t, 12, store.records[0].Enumerated)
+	require.NotEqual(t, RefusalAccountsShareScope, store.records[1].Refusal, "one account's claims are its own decision")
+	require.Equal(t, 4, store.records[1].Enumerated, "the smaller of one account's two counts")
+}
+
+// One account of an organization connector claims a scope whose stored rows
+// are several accounts' (another account's listing failed this sweep): the
+// population cannot tell that account's rows from the claimant's, so the
+// claim is refused like a scope several accounts claimed. A claim with no
+// account, and an account's claim on its own rows alone, are still decided.
+func TestEvaluate_OneAccountsClaimOnSeveralAccountsRowsIsRefused(t *testing.T) {
+	scope := "eu-west-1/ec2:instances"
+	refusal := func(accounts []string, claimAccount string) string {
+		store := &fakeStore{}
+		pop := &fakePopulationReader{staleness: []StoredCount{{Region: "eu-west-1", Type: "ec2_instance", Stored: 40, Absent: 20, Confirmed: 20, Accounts: accounts}}}
+		svc := NewService(ModeShadow, nil, pop, store, fakeEdgeHealth{}, nil)
+		_, err := svc.Evaluate(context.Background(), Sweep{ConnectorID: "conn-1", At: time.Now(), Scope: []ScopeEnumeration{
+			{Scope: scope, Types: []string{"ec2_instance"}, Count: 20, Account: claimAccount},
+		}})
+		require.NoError(t, err)
+		require.Len(t, store.records, 1)
+		return store.records[0].Refusal
+	}
+	require.Equal(t, RefusalAccountsShareScope, refusal([]string{"111111111111", "222222222222"}, "111111111111"))
+	require.NotEqual(t, RefusalAccountsShareScope, refusal([]string{"111111111111"}, "111111111111"))
+	require.NotEqual(t, RefusalAccountsShareScope, refusal([]string{"111111111111", "222222222222"}, ""))
+	require.NotEqual(t, RefusalAccountsShareScope, refusal(nil, "111111111111"))
+}
+
+// The distinct accounts of a non-region-scoped population are the union of
+// each region's: one account per region, in two regions, is two accounts.
+func TestIndexCounts_AccountsUnionAcrossRegions(t *testing.T) {
+	idx := indexCounts([]StoredCount{
+		{Region: "eu-west-1", Type: "s3_bucket", Stored: 1, Accounts: []string{"111111111111"}},
+		{Region: "us-east-1", Type: "s3_bucket", Stored: 1, Accounts: []string{"222222222222", ""}},
+		{Region: "us-west-2", Type: "s3_bucket", Stored: 1, Accounts: []string{"111111111111"}},
+	})
+	sc, ok := ParseScope("global/s3:buckets")
+	require.True(t, ok)
+	require.Equal(t, 2, idx.lookup(sc, "s3_bucket").Accounts)
+	regional, ok := ParseScope("eu-west-1/ec2:instances")
+	require.True(t, ok)
+	require.Zero(t, idx.lookup(regional, "ec2_instance").Accounts)
 }

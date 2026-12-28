@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
+	"github.com/vulngraph/vulngraph/internal/graphschema"
 )
 
 // noPodsWhy is why a workload with no pod in the inventory has an unmeasured
@@ -46,7 +47,7 @@ func (w *WorkloadReach) WorkloadReach(ctx context.Context, seed asset.Asset, dep
 		// is unmeasured, never a reach of 0.
 		return asset.BlastRadius{}, 0, true, fmt.Errorf("WorkloadReach: %w: %w", asset.ErrWorkloadNoPods, &asset.BlastUnwalkableError{Type: seed.Type, Why: noPodsWhy})
 	}
-	reach, truncated, edges, err := w.reader.reach(ctx, list, func(ctx context.Context, id string) (asset.BlastRadius, error) {
+	reach, truncated, edges, podFloor, err := w.reader.reach(ctx, list, func(ctx context.Context, id string) (asset.BlastRadius, error) {
 		return w.reader.graph.BlastRadiusDir(ctx, id, depth, dir)
 	})
 	if err != nil {
@@ -60,6 +61,8 @@ func (w *WorkloadReach) WorkloadReach(ctx context.Context, seed asset.Asset, dep
 		br.Via = append(br.Via, p.ID)
 	}
 	br.Edges = append(br.Edges, edges...)
-	br.LowerBound = asset.BlastLowerBoundOfWalk(br.Assets, br.Edges)
+	// The pods' own floors (a pod running as a role the inventory does not
+	// hold) are named beside what the union's assets show.
+	br.LowerBound = graphschema.BlastLowerBoundJoin(asset.BlastLowerBoundOfWalk(br.Assets, br.Edges), podFloor)
 	return br, len(list), true, nil
 }

@@ -117,6 +117,19 @@ describe("presentMetadata", () => {
   });
 });
 
+// An EC2 instance's image_id is its AMI, not a digest: the label follows the
+// asset's type.
+describe("image_id label", () => {
+  test("is the AMI on an instance, the digest on an image, neutral otherwise", () => {
+    const label = (type?: string) => presentMetadata({ image_id: "x" }, new Set(), type).rows[0].label;
+    expect(label("ec2_instance")).toBe("AMI");
+    expect(label("container_image")).toBe("Image digest");
+    expect(label("ecs_task_definition")).toBe("Image ID");
+    expect(label()).toBe("Image ID");
+    expect(changeFieldLabel("meta:image_id")).toBe("Image ID");
+  });
+});
+
 // "Created at ∅ → 2026-10-07" on an instance created in October read as a
 // change: the collector had only begun to gather the field.
 describe("first-recorded fields", () => {

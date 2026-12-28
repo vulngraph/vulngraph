@@ -85,7 +85,7 @@ func (s *Service) addWorkloadBlast(ctx context.Context, out map[string]any, a as
 		return "blast radius unmeasured (" + noPodsWhy + "), " + exposureClause(info)
 	}
 
-	reach, truncated, edges, err := w.reach(ctx, pods, func(ctx context.Context, id string) (asset.BlastRadius, error) {
+	reach, truncated, edges, podFloor, err := w.reach(ctx, pods, func(ctx context.Context, id string) (asset.BlastRadius, error) {
 		return w.graph.BlastRadius(ctx, id, graphschema.BlastDepthBySeed)
 	})
 	if err != nil {
@@ -94,7 +94,8 @@ func (s *Service) addWorkloadBlast(ctx context.Context, out map[string]any, a as
 		return "blast radius unavailable, " + exposureClause(info)
 	}
 	partial := truncated || podsCut
-	part := s.setBlast(ctx, out, reach, partial, asset.BlastLowerBoundOfWalk(reach, edges), edges, maxBR)
+	floor := graphschema.BlastLowerBoundJoin(asset.BlastLowerBoundOfWalk(reach, edges), podFloor)
+	part := s.setBlast(ctx, out, reach, partial, floor, edges, ids, maxBR)
 	s.imageFindings(ctx, reach, partial, info)
 	return part + ", " + exposureClause(info)
 }
@@ -107,8 +108,13 @@ var errNoPodWalked = errors.New("none of the workload's pods could be walked")
 type podWalk func(ctx context.Context, podID string) (asset.BlastRadius, error)
 
 // reach is the union of what each pod can reach (as walk measures it), identity
-// and permissions before packages, which are the bulk of an image.
-func (w *workloadReader) reach(ctx context.Context, pods []asset.Asset, walk podWalk) (assets []asset.Asset, truncated bool, edges []asset.Edge, err error) {
+// and permissions before packages, which are the bulk of an image. floor
+// joins the pods' own lower-bound reasons (a pod running as a role the
+// inventory does not hold), which the union's assets alone cannot show; the
+// pods' walks share one read of their declared identities.
+func (w *workloadReader) reach(ctx context.Context, pods []asset.Asset, walk podWalk) (assets []asset.Asset, truncated bool, edges []asset.Edge, floor string, err error) {
+	ctx = asset.WithExecRoleMemo(ctx)
+	var floors []string
 	seen := map[string]bool{}
 	for _, p := range pods {
 		seen[p.ID] = true
@@ -120,10 +126,11 @@ func (w *workloadReader) reach(ctx context.Context, pods []asset.Asset, walk pod
 			continue // the pod left the inventory between the two reads
 		}
 		if err != nil {
-			return nil, false, nil, fmt.Errorf("reach of %s: %w", p.ID, err)
+			return nil, false, nil, "", fmt.Errorf("reach of %s: %w", p.ID, err)
 		}
 		walked++
 		truncated = truncated || br.Truncated
+		floors = append(floors, br.LowerBound)
 		edges = append(edges, br.Edges...)
 		for _, x := range ReachableFrom(br, p.ID) {
 			if !seen[x.ID] {
@@ -133,10 +140,10 @@ func (w *workloadReader) reach(ctx context.Context, pods []asset.Asset, walk pod
 		}
 	}
 	if len(pods) > 0 && walked == 0 {
-		return nil, false, nil, errNoPodWalked
+		return nil, false, nil, "", errNoPodWalked
 	}
 	sort.SliceStable(assets, func(i, j int) bool { return assets[i].Type != "package" && assets[j].Type == "package" })
-	return assets, truncated, edges, nil
+	return assets, truncated, edges, graphschema.BlastLowerBoundJoin(floors...), nil
 }
 
 // imageFindings summarises the findings on the packages in reach. partial

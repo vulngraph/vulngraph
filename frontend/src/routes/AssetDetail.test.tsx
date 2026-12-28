@@ -309,6 +309,35 @@ test("an image page hides the raw registry verdict, which may have expired, but 
   expect(screen.queryByText("In registry as of")).not.toBeInTheDocument();
 });
 
+// An image's risk with its packages is a floor when some packages were not
+// judged: the page and the assistant say "at least", never an exact count.
+test("an image's package risk floor reads at least, on the page and to the assistant", async () => {
+  const image = {
+    ...asset, id: "img-3", name: "api", type: "container_image",
+    risk_known: true, risk_includes_packages: true, finding_count: 13, max_score: 52,
+    risk_lower_bound: true, risk_lower_bound_reasons: ["coverage_gap"],
+  };
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/assets/img-3", () => HttpResponse.json(image)),
+    http.get("/api/assets/img-3/blast-radius", () =>
+      HttpResponse.json({ seed_id: "img-3", max_depth: 2, reachable: 0, truncated: false, sentinels: [], assets: [image], edges: [] }),
+    ),
+    http.get("/api/findings", () => HttpResponse.json({ items: [], next_cursor: "" })),
+  );
+  const messages: string[] = [];
+  const onOpen = (e: Event) => messages.push((e as CustomEvent<{ message: string }>).detail.message);
+  window.addEventListener("graph:chat-open", onOpen);
+  renderApp("/investigate/assets/img-3");
+
+  expect(await screen.findByText(/at least 13 with its packages, worst score at least 52/)).toBeInTheDocument();
+  expect(screen.getByText(/a lower bound: coverage_gap/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: /Ask AI/ }));
+  window.removeEventListener("graph:chat-open", onOpen);
+  expect(messages[0]).toContain("risk score: at least 52 (a lower bound: coverage_gap)");
+  expect(messages[0]).toContain("at least 13 findings with its packages");
+});
+
 test("context shows labelled facts and keeps bookkeeping behind the raw metadata disclosure", async () => {
   const role = {
     ...asset,

@@ -45,7 +45,7 @@ func (s *Service) WithCapacityElsewhere() *Service {
 func (s *Service) workerCapacity() *worklimit.Status {
 	switch {
 	case s.capacityElsewhere:
-		return &worklimit.Status{State: WorkerCapacityUnknown, Reason: capacityElsewhereReason, ObservedAt: time.Now()}
+		return &worklimit.Status{State: WorkerCapacityUnknown, Reason: capacityElsewhereReason, ObservedAt: time.Now(), MeasuredElsewhere: true}
 	case s.capacity != nil:
 		status := s.capacity.Status()
 		return &status

@@ -47,6 +47,8 @@ type fakeGraph struct {
 	outReach   []asset.Asset   // what a plain outward walk of a pod finds
 	outErr     error
 	outTrunc   bool
+	outFloor   string             // each pod walk's own lower bound
+	walkCtxs   *[]context.Context // the context each outward pod walk ran under
 	// unswept makes ExposureTier answer unknown (no completed sweep covered the
 	// asset); tierErr fails it. By default the asset's tier is none.
 	unswept bool
@@ -63,17 +65,20 @@ func (f fakeGraph) ExposureTier(context.Context, asset.Asset) (string, error) {
 	return asset.PublicAccessNone, nil
 }
 
-func (f fakeGraph) BlastRadius(_ context.Context, seed string, _ int) (asset.BlastRadius, error) {
+func (f fakeGraph) BlastRadius(ctx context.Context, seed string, _ int) (asset.BlastRadius, error) {
+	if f.walkCtxs != nil {
+		*f.walkCtxs = append(*f.walkCtxs, ctx)
+	}
 	if f.gone[seed] {
 		return asset.BlastRadius{}, fmt.Errorf("BlastRadius: seed: %w", asset.ErrNotFound)
 	}
 	if f.reachErr != nil {
 		return asset.BlastRadius{}, f.reachErr
 	}
-	return asset.BlastRadius{SeedID: seed, Assets: append([]asset.Asset{{ID: seed}}, f.reach...), Truncated: f.reachTrunc}, nil
+	return asset.BlastRadius{SeedID: seed, Assets: append([]asset.Asset{{ID: seed}}, f.reach...), Truncated: f.reachTrunc, LowerBound: f.outFloor}, nil
 }
 
-func (f fakeGraph) BlastRadiusDir(_ context.Context, seed string, _ int, dir asset.Direction) (asset.BlastRadius, error) {
+func (f fakeGraph) BlastRadiusDir(ctx context.Context, seed string, _ int, dir asset.Direction) (asset.BlastRadius, error) {
 	if dir == asset.DirIn {
 		if f.inErr != nil {
 			return asset.BlastRadius{}, f.inErr
@@ -83,7 +88,10 @@ func (f fakeGraph) BlastRadiusDir(_ context.Context, seed string, _ int, dir ass
 	if f.outErr != nil {
 		return asset.BlastRadius{}, f.outErr
 	}
-	br := asset.BlastRadius{SeedID: seed, Assets: []asset.Asset{{ID: seed}}, Truncated: f.outTrunc}
+	if f.walkCtxs != nil {
+		*f.walkCtxs = append(*f.walkCtxs, ctx)
+	}
+	br := asset.BlastRadius{SeedID: seed, Assets: []asset.Asset{{ID: seed}}, Truncated: f.outTrunc, LowerBound: f.outFloor}
 	if seed == podID {
 		br.Assets = append(br.Assets, f.outReach...)
 		for _, x := range f.outReach {

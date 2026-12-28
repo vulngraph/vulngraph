@@ -248,7 +248,7 @@ func (s *Service) accountsFloor(ctx context.Context, held []AccountType, ids []s
 		assets[i] = Asset{ID: ids[i], Type: h.Type}
 		gated := forwardsTraffic(h.Type)
 		forwards = forwards || gated
-		if h.Type != "github_workflow" && !gated {
+		if h.Type != "github_workflow" && !gated && !graphschema.DeclaresExecRole(h.Type) {
 			continue
 		}
 		if row, ok := CurrentRow(ctx, ids[i]); ok {
@@ -260,7 +260,7 @@ func (s *Service) accountsFloor(ctx context.Context, held []AccountType, ids []s
 	if len(unread) > 0 {
 		rows, err := s.repo.ByIDs(ctx, unread)
 		if err != nil {
-			return "", fmt.Errorf("accountsFloor: %d workflows, balancers and target groups: %w", len(unread), err)
+			return "", fmt.Errorf("accountsFloor: %d workflows, balancers, target groups and workloads: %w", len(unread), err)
 		}
 		for _, r := range rows {
 			assets[at[r.ID]] = r
@@ -270,7 +270,17 @@ func (s *Service) accountsFloor(ctx context.Context, held []AccountType, ids []s
 	if unconfirmed {
 		why = blastReasons([]string{why}, true)
 	}
-	if why == "" && forwards {
+	// A workload running as an identity the inventory does not hold is the
+	// floor the full walk names too (blastLowerBound), so the account summary
+	// enrichment scores from agrees with investigate_resource.
+	missingRole, err := s.missingExecRoleFloor(ctx, assets)
+	if err != nil {
+		return "", fmt.Errorf("accountsFloor: %w", err)
+	}
+	if why != "" || missingRole != "" {
+		return graphschema.BlastLowerBoundJoin(why, missingRole), nil
+	}
+	if forwards {
 		return s.unresolvedTargetFloor(ctx, assets)
 	}
 	return why, nil

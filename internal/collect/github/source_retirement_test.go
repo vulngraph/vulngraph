@@ -293,6 +293,7 @@ func TestDeclaredCountMatchesWhatIsDelivered(t *testing.T) {
 			continue
 		}
 		claimed++
+		require.Len(t, se.Types, 1, "%s: the sync checks each type against the count, so a claim names one", se.Scope)
 		delivered := 0
 		for _, a := range res.Assets {
 			if a.Region == sc.Region && slices.Contains(se.Types, a.Type) {
@@ -301,8 +302,8 @@ func TestDeclaredCountMatchesWhatIsDelivered(t *testing.T) {
 		}
 		require.Equal(t, delivered, se.Count, se.Scope)
 	}
-	// Each repository claims every declared kind and its own workflows.
-	require.Equal(t, 2*(len(declaredKinds)+1), claimed)
+	// Each repository claims every declared kind and each of its workflow types.
+	require.Equal(t, 2*(len(declaredKinds)+len(repoWorkflowTypes)), claimed)
 }
 
 func envTF(key string) string {

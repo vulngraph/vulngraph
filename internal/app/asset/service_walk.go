@@ -58,6 +58,13 @@ func attackFollowsIn(edgeType string) bool {
 	return graphschema.BlastWalked(edgeType) && (d == graphschema.DirReverse || d == graphschema.DirBoth)
 }
 
+// AttackFollows reports which ways the attacker walk (DirAttack) steps along
+// an edge type: out, source to destination; in, destination to source. A
+// reader that retraces the walk's paths steps only these ways.
+func AttackFollows(edgeType string) (out, in bool) {
+	return attackFollowsOut(edgeType), attackFollowsIn(edgeType)
+}
+
 type endpoint struct{ id, typ string }
 
 // farEndpoints returns the not-yet-seen endpoints of e that lie on the far side

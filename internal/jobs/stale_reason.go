@@ -10,15 +10,26 @@ import (
 	"github.com/riverqueue/river/rivertype"
 
 	"github.com/vulngraph/vulngraph/internal/app/llmusage"
+	"github.com/vulngraph/vulngraph/internal/app/reasoncache"
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
 const (
 	// staleReasonInterval paces the re-decide of plans decided under an older
 	// reasoning logic version.
-	staleReasonInterval = time.Hour
-	// staleReasonMaxPerRun bounds the decisions one run queues.
-	staleReasonMaxPerRun = 200
+	staleReasonInterval = 15 * time.Minute
+	// staleReasonMaxPerRun bounds the decisions one run queues for plans no
+	// governor is waiting on (200 an hour).
+	staleReasonMaxPerRun = 50
+	// staleReasonPendingMaxPerRun bounds the queue cards one run queues (800
+	// an hour). A card cannot be approved until it is decided again
+	// (govern.ErrStalePlan), so after a LogicVersion bump the queue's cards
+	// are decided first, within hours, not over a day.
+	staleReasonPendingMaxPerRun = 200
+	// staleReasonQueueShare is the share of the respond queue the sweep may
+	// fill: live decides (enqueueDecide) are dropped once the queue reaches
+	// respondQueueMax, so the sweep leaves them the other half.
+	staleReasonQueueShare = respondQueueMax / 2
 	// staleReasonScan is how many stale plans one run reads, oldest first. It
 	// is wider than staleReasonMaxPerRun so plans the worker would refuse
 	// (resolved, suppressed, below the threshold), which stay stale, do not
@@ -41,10 +52,11 @@ func (StaleReasonSweepArgs) InsertOpts() river.InsertOpts {
 	return periodicSingletonOpts(queueRespond, 2)
 }
 
-// StaleReasoning lists the findings whose cached plan is stale, oldest
-// decision first. *reasoncache.Service implements it.
+// StaleReasoning lists the findings whose cached plan is stale, those
+// awaiting a governor first, then oldest decision first.
+// *reasoncache.Service implements it.
 type StaleReasoning interface {
-	ListStale(ctx context.Context, limit int) ([]string, error)
+	ListStale(ctx context.Context, limit int) ([]reasoncache.StalePlan, error)
 }
 
 // LLMBudget says whether a call for a purpose would be admitted now.
@@ -59,11 +71,17 @@ type decideQueue interface {
 	Insert(ctx context.Context, args river.JobArgs, opts *river.InsertOpts) (*rivertype.JobInsertResult, error)
 }
 
-// StaleReasonSweepWorker queues DecideArgs for at most staleReasonMaxPerRun
-// stale plans per run, oldest first, only for findings the decide worker
-// would accept (RespondWorker.current: not resolved, suppressed, alert-only
-// or below the reasoning threshold), only with an LLM configured, only while
-// the reasoning budget has headroom, and never past respondQueueMax.
+// StaleReasonSweepWorker queues DecideArgs for stale plans: at most
+// staleReasonPendingMaxPerRun awaiting a governor first, then at most
+// staleReasonMaxPerRun others, oldest first, and never past half the respond
+// queue (staleReasonQueueShare), so a live decide still fits. Only for
+// findings the decide worker would accept (RespondWorker.current: not
+// resolved unless a threat, suppressed, alert-only or below the reasoning
+// threshold), only with an LLM configured, and only while the reasoning
+// budget has headroom; each decide's model call reserves against the budget
+// again when it runs (llmusage.Service.Client). A run twice over queues
+// nothing twice: a decided plan is no longer stale, and DecideArgs is unique
+// while queued.
 type StaleReasonSweepWorker struct {
 	river.WorkerDefaults[StaleReasonSweepArgs]
 	stale     StaleReasoning
@@ -96,21 +114,24 @@ func (w *StaleReasonSweepWorker) Work(ctx context.Context, _ *river.Job[StaleRea
 	if err != nil {
 		return fmt.Errorf("stale_reason_sweep: %w", err)
 	}
-	room := min(staleReasonMaxPerRun, respondQueueMax-depth)
+	room := staleReasonQueueShare - depth
 	if room <= 0 {
-		logger.Info().Int("queue_depth", depth).Msg("stale_reason_sweep: respond queue full; nothing queued")
+		logger.Info().Int("queue_depth", depth).Msg("stale_reason_sweep: respond queue's share for the sweep is full; nothing queued")
 		return nil
 	}
-	ids, err := w.stale.ListStale(ctx, staleReasonScan)
+	plans, err := w.stale.ListStale(ctx, staleReasonScan)
 	if err != nil {
 		return fmt.Errorf("stale_reason_sweep: %w", err)
 	}
-	queued, skipped := 0, 0
-	for _, id := range ids {
-		if queued >= room {
-			break
+	pending, others, skipped := 0, 0, 0
+	for _, p := range plans {
+		if pending+others >= room || !p.Pending && others >= staleReasonMaxPerRun {
+			break // the scan lists every pending plan before any other
 		}
-		f, skip, err := w.decide.current(ctx, id)
+		if p.Pending && pending >= staleReasonPendingMaxPerRun {
+			continue
+		}
+		f, skip, err := w.decide.current(ctx, p.FindingID, p.Pending)
 		if err != nil {
 			return fmt.Errorf("stale_reason_sweep: %w", err)
 		}
@@ -118,13 +139,18 @@ func (w *StaleReasonSweepWorker) Work(ctx context.Context, _ *river.Job[StaleRea
 			skipped++
 			continue
 		}
-		if _, err := q.Insert(ctx, DecideArgs{Finding: f}, nil); err != nil {
-			return fmt.Errorf("stale_reason_sweep: queue %s: %w", id, err)
+		args := DecideArgs{Finding: f, PendingThreat: p.Pending && f.Type == "threat"}
+		if _, err := q.Insert(ctx, args, nil); err != nil {
+			return fmt.Errorf("stale_reason_sweep: queue %s: %w", p.FindingID, err)
 		}
-		queued++
+		if p.Pending {
+			pending++
+		} else {
+			others++
+		}
 	}
-	logger.Info().Int("stale_read", len(ids)).Int("queued", queued).Int("not_decidable", skipped).
-		Msg("stale_reason_sweep: queued fresh decisions for stale plans")
+	logger.Info().Int("stale_read", len(plans)).Int("queued_pending", pending).Int("queued_other", others).
+		Int("not_decidable", skipped).Msg("stale_reason_sweep: queued fresh decisions for stale plans")
 	return nil
 }
 

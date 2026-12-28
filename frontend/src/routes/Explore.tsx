@@ -292,6 +292,7 @@ export function Explore() {
       <NLQBar
         className="mb-3"
         onQuery={handleNLQ}
+        warningsShownByCaller
         placeholder="Ask in plain English — e.g. certs expiring in 30 days, repos that deploy to internet-exposed assets, IAM roles that can escalate…"
       />
 

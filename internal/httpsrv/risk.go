@@ -91,7 +91,10 @@ func (a packageRiskAdapter) PackageRisk(ctx context.Context, img asset.Asset) (a
 	if r.Unmeasured() {
 		return asset.AssetRisk{}, fmt.Errorf("PackageRisk: %w (%s)", errPackagesUnjudged, strings.Join(r.LowerBounds(), ", "))
 	}
-	return asset.AssetRisk{Count: r.Total, MaxScore: r.MaxScore, Band: r.MaxScoreBand, IncludesPackages: true, Unscored: r.Unscored}, nil
+	// A rollup with packages it could not judge is a floor: a KEV on an
+	// unmatched package could sit above its max score.
+	return asset.AssetRisk{Count: r.Total, MaxScore: r.MaxScore, Band: r.MaxScoreBand, IncludesPackages: true, Unscored: r.Unscored,
+		LowerBound: r.LowerBounds()}, nil
 }
 
 // findingRanker is the slice of finding.Service the Assets page's ranked

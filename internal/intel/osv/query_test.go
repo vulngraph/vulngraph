@@ -202,8 +202,13 @@ func TestQueryEach_HoldsOnlyInFlightDecodes(t *testing.T) {
 		if first {
 			first = false
 			require.Equal(t, "small", a.Package.Name)
+			// Results arrive out of order, so records of the big package may
+			// already have been read (and held as its pending answer) before
+			// this one; what must hold is that reading stalls while fn is busy:
+			// only the pool's in-flight fetches and its output channel fill.
+			before := fetches.all.Load()
 			time.Sleep(200 * time.Millisecond)
-			require.LessOrEqual(t, fetches.all.Load(), int64(1+2*hydrateConcurrency+1),
+			require.LessOrEqual(t, fetches.all.Load()-before, int64(2*hydrateConcurrency+1),
 				"records decoded while fn is busy: the pool and its channel, not the pass")
 		}
 		return nil

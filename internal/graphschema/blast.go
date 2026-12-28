@@ -105,7 +105,7 @@ func loadedRels(e EdgeType) []Rel {
 // this set to the producer triples.
 var blastSinkTypes = map[string]string{
 	"package":                   "a package has no blast radius of its own; its reach is that of the workloads running it",
-	"elastic_ip":                "an Elastic IP has no blast radius of its own, and the instance or network interface it is attached to is not recorded",
+	"elastic_ip":                "an Elastic IP has no blast radius of its own; its reach is that of the instance or network interface it is attached to (its metadata records their ids), which the walk does not follow from the address",
 	"iam_policy":                "a policy has no blast radius of its own; its reach is that of the users and roles holding it",
 	"dns_zone":                  "a DNS zone has no blast radius of its own; it only groups its records",
 	"vpc":                       "a network has no blast radius of its own; it only contains resources, and peering is not a step an attacker takes",
@@ -218,9 +218,10 @@ var blastLowerBoundTypes = map[string]string{
 // every job runs on a GitHub-hosted one. Absent, the workflow was not linted.
 const WorkflowSelfHostedJobsKey = "lint_self_hosted_jobs"
 
-// BlastLowerBoundMetadataKeys are the metadata keys BlastLowerBoundReasonOf
-// reads: a reader that builds a walk's floor must project them.
-func BlastLowerBoundMetadataKeys() []string { return []string{WorkflowSelfHostedJobsKey} }
+// BlastLowerBoundMetadataKeys are the metadata keys a walk's floor reads
+// (BlastLowerBoundReasonOf, and ExecRoleKey for BlastExecRoleMissingReason):
+// a reader that builds a walk's floor must project them.
+func BlastLowerBoundMetadataKeys() []string { return []string{WorkflowSelfHostedJobsKey, ExecRoleKey} }
 
 // BlastLowerBoundReasonOf is BlastLowerBoundReason for an asset whose
 // metadata is in hand. A GitHub workflow with a job on a self-hosted runner,

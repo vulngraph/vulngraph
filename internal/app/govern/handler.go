@@ -89,8 +89,11 @@ const MaxQueuePage = 200
 // QueueResponse is the governor queue, or one page of it.
 type QueueResponse struct {
 	Items []QueueItemResponse `json:"items"`
-	// Total is the clusters in the whole queue, every page included.
-	Total int `json:"total"`
+	// Total is the clusters in the whole queue, every page included. When
+	// the scan was cut (Truncated) it counts only the clusters the scan
+	// built, so it is a floor, and TotalLowerBound says so.
+	Total           int  `json:"total"`
+	TotalLowerBound bool `json:"total_lower_bound"`
 	// NextCursor is present while clusters remain after this page.
 	NextCursor string `json:"next_cursor,omitempty"`
 	// CursorStale is true when the queue could not place the cursor (garbled,
@@ -168,7 +171,7 @@ func NewQueueResponse(q Queue, cursor string, limit int) (QueueResponse, error) 
 	if limit > 0 && start+limit < end {
 		end = start + limit
 	}
-	out := QueueResponse{Total: len(q.Items), Truncated: q.Truncated(), CursorStale: stale,
+	out := QueueResponse{Total: len(q.Items), TotalLowerBound: q.Truncated(), Truncated: q.Truncated(), CursorStale: stale,
 		DecisionsTotal: q.DecisionsTotal, DecisionsRead: q.DecisionsRead}
 	if end < len(q.Items) && end > start {
 		out.NextCursor = encodeQueueCursor(end, rankOf(q.Items[end-1], q.teaching))

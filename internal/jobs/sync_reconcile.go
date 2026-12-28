@@ -179,7 +179,7 @@ func reconcilableScopes(ctx context.Context, connectorID string, res collect.Res
 		if res.Partial && !sc.Family.PartialSweepSafe && !sc.Family.PerRepository {
 			continue
 		}
-		if !scopeDelivered(sc, se, delivered) {
+		if !checkDelivered(se, delivered) {
 			log.FromContext(ctx).Warn().Str("connector_id", connectorID).Str("scope", se.Scope).Int("declared", se.Count).
 				Msg("sync: scope declared complete but its assets did not all reach the result; it retires nothing this sweep")
 			continue
@@ -187,17 +187,4 @@ func reconcilableScopes(ctx context.Context, connectorID string, res collect.Res
 		out = append(out, se)
 	}
 	return out
-}
-
-// scopeDelivered reports whether a claimed scope's rows reached res.Assets at
-// least its declared count. Count is the claim's rows across all its types
-// (a repository's workflows claim three), so the types are summed; the AWS
-// catalogue claims each type of a family separately, so there a short type
-// cannot hide behind a sibling's surplus.
-func scopeDelivered(sc forget.Scope, se collect.ScopeEnumeration, delivered map[deliveredKey]int) bool {
-	n := 0
-	for _, t := range se.Types {
-		n += delivered[deliveredKey{region: sc.Region, typ: t}]
-	}
-	return n >= se.Count
 }

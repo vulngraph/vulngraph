@@ -27,9 +27,11 @@ type ReviewQueueReader interface {
 }
 
 // reviewQueueResult is a GET /api/queue page with the verdict count of GET
-// /api/queue/summary, over the whole queue the page is cut from.
+// /api/queue/summary, over the whole queue the page is cut from. Like total,
+// it is a floor when the scan was cut (VerdictsLowerBound).
 type reviewQueueResult struct {
-	Verdicts int `json:"verdicts"`
+	Verdicts           int  `json:"verdicts"`
+	VerdictsLowerBound bool `json:"verdicts_lower_bound"`
 	govern.QueueResponse
 }
 
@@ -126,10 +128,13 @@ func (h *Handler) WithDecisions(d DecisionReader, q ReviewQueueReader) *Handler 
 		pages:       "items",
 		Description: "The decisions awaiting a person's verdict, as GET /api/queue: clusters of findings with the proposed action class, outcome, worst score, " +
 			"blast radius (blast_radius_known false means not measured, never small; blast_radius_lower_bound true means it is a floor, at least that many) and confidence with its confidence_reason. " + coldStartNote +
-			" One page at a time: limit clusters (1-" + fmt.Sprint(govern.MaxQueuePage) + ", default " + fmt.Sprint(defaultQueueLimit) + ") after cursor (next_cursor of the previous page, present while more remain; a cluster that moved meanwhile is read again rather than skipped; cursor_stale true means the cursor could not be placed and the page started over); total counts every cluster. " +
+			" One page at a time: limit clusters (1-" + fmt.Sprint(govern.MaxQueuePage) + ", default " + fmt.Sprint(defaultQueueLimit) + ") after cursor (next_cursor of the previous page, present while more remain; a cluster that moved meanwhile is read again rather than skipped; cursor_stale true means the cursor could not be placed and the page started over); total counts the clusters over all pages. " +
 			"The queue is built from a capped scan of the pending decisions, ranked isolate, destroy, remediate, modify, then observe, so the cap cuts observe first: " +
 			"truncated true (decisions_read below decisions_total) means clusters of the lowest-ranked classes may be missing or short, and action_class narrows the scan ahead of its cap, so call once per class to read them. " +
-			"verdicts counts the decisions a person makes over the whole queue (all pages; of action_class alone when given), grouped as the Decisions page groups them: Home's verdict card count. " +
+			"verdicts counts the decisions a person makes over all pages (of action_class alone when given), grouped as the Decisions page groups them: Home's verdict card count. " +
+			"Both total and verdicts cover only the decisions the scan read: when truncated is true they are floors (total_lower_bound and verdicts_lower_bound true, at least that many), never the whole queue. " +
+			"A decision on a finding that has since been resolved, or is no longer stored, is left out: it counts toward no cluster, worst score or verdict. " +
+			"A threat detection is the exception: it stays until a person gives a verdict, even once its detector resolved (archived) it. " +
 			"READ ONLY: this tool cannot approve, deny or resolve anything; only a signed-in person does that.",
 		InputSchema: objSchema(map[string]any{
 			"action_class": strProp("optional: only clusters of this action class (observe, remediate, modify, isolate or destroy)"),
@@ -169,7 +174,7 @@ func (h *Handler) WithDecisions(d DecisionReader, q ReviewQueueReader) *Handler 
 			if err != nil {
 				return nil, fmt.Errorf("get_review_queue: %w", err)
 			}
-			return reviewQueueResult{Verdicts: govern.SummarizeQueue(queue.Items).Verdicts, QueueResponse: page}, nil
+			return reviewQueueResult{Verdicts: govern.SummarizeQueue(queue.Items).Verdicts, VerdictsLowerBound: queue.Truncated(), QueueResponse: page}, nil
 		},
 	})
 	return h

@@ -60,6 +60,9 @@ type Collector struct {
 	// it: instances then carry no package_inventory key, which reads as unknown.
 	newSSM    func(ctx context.Context, cfg map[string]string) (ssmInventoryAPI, error)
 	inventory *inventoryCache
+	// priorGaps reads the stored package_inventory_gap of instances this
+	// process has not read (SetPriorInventoryGaps). Nil keeps them pending.
+	priorGaps PriorInventoryGaps
 	// advisory is the advisory sources this deployment queries: a VM whose
 	// distribution's source is switched off is stamped unmatchable.
 	advisory distro.Sources

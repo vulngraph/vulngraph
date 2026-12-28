@@ -2,6 +2,9 @@ package respond
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"maps"
 	"slices"
 	"strings"
 
@@ -95,7 +98,73 @@ func fingerprintInput(f finding.Finding, br asset.BlastRadius, pack ContextPack,
 	}
 	in.Extra, in.SweepExtra = pack.fingerprintParts()
 	in.Members, in.MemberKinds = pack.fingerprintMembers(), workloadKinds(pack, facts)
+	if f.MustFixClass != "" {
+		in.PlanInputs = append(in.PlanInputs, "mustfix:class="+f.MustFixClass)
+	}
+	in.MemberNames = memberNames(br)
 	return in
+}
+
+// memberNames are the names of every asset the walk reaches, but for pods
+// and tasks, which a rollout replaces. A plan may name one ("payments-db"),
+// and a swapped one of the same kind is the same evidence, so the plan is not
+// reused across it (reasoncache.ReuseFingerprint); a rescheduled pod still
+// is. Every member counts, not the ones the prompt ranks first: that ranking
+// follows risk scores that drift every sweep. An asset with no name counts by
+// id. A truncated walk's members are where it stopped, so they are left out,
+// as their kinds are (EvidenceFingerprint). The supply-chain workloads carry
+// ids alone, which citesAbsentMember holds a plan to.
+func memberNames(br asset.BlastRadius) []string {
+	if br.Truncated {
+		return nil
+	}
+	set := map[string]bool{}
+	for _, a := range reachableAssets(br) {
+		if a.Type == "k8s_pod" || a.Type == "ecs_task" {
+			continue
+		}
+		name := a.Name
+		if name == "" {
+			name = a.ID
+		}
+		set["name:"+a.Type+"="+name] = true
+	}
+	// A set: instances sharing a name (an autoscaling group's) are one
+	// name however many run.
+	names := slices.Collect(maps.Keys(set))
+	slices.Sort(names)
+	return names
+}
+
+// findingEvidenceParts are the finding's own observations the reasoner is
+// shown and that change without its band, check, KEV or must-fix class
+// moving. Each is added only where it carries information, so no other
+// finding's fingerprint moves:
+//   - a leaked secret's validity (finding.SecretValidityKey), only when GitHub
+//     reported one: GitHub finding a key revoked is a new plan ("confirm
+//     revoked, purge from history"), not a live credential's;
+//   - a GuardDuty detection's description: GuardDuty rewrites a finding in
+//     place when the activity recurs, with a new source IP in it, and a plan
+//     naming the old IP is stale. Its update time is not evidence: a
+//     recurrence that changes nothing else would re-record, re-notify and
+//     void a person's verdict (Binding). The enrich change gate hashes it, so
+//     a recurrence is evaluated again (jobs.threatEvidence). Defender and SCC
+//     descriptions are fixed text and stay out.
+func findingEvidenceParts(f finding.Finding) []string {
+	var parts []string
+	if v := f.Metadata[finding.SecretValidityKey]; f.Source == "ghas_secrets" && v != "" {
+		parts = append(parts, "secret:validity="+v)
+	}
+	if f.Source == "aws_guardduty" && f.Type == "threat" {
+		sum := sha256.Sum256([]byte(f.Description))
+		parts = append(parts, "threat:description="+hex.EncodeToString(sum[:8]))
+	}
+	if f.Type == "threat" && f.Resolved() {
+		// The detector archived or expired it while its card waits for a
+		// verdict (govern.stillAsks): the prompt says so, and so does this.
+		parts = append(parts, "threat:resolved_by_detector")
+	}
+	return parts
 }
 
 // blastKinds describes each reachable asset without its id: its type, its

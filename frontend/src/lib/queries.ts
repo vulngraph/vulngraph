@@ -1808,10 +1808,13 @@ export function useQueue(actionClass?: string) {
 
 // QueueSummary mirrors GET /api/queue/summary: the open queue counted the way
 // queueVerdicts counts it, without sending the queue, and whether the queue's
-// capped scan read every pending decision.
+// capped scan read every pending decision. When it did not, both counts are
+// floors (the *_lower_bound flags).
 export type QueueSummary = {
   proposals: number;
+  proposals_lower_bound: boolean;
   verdicts: number;
+  verdicts_lower_bound: boolean;
   truncated: boolean;
   decisions_total: number;
   decisions_read: number;

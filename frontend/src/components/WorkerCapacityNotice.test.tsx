@@ -22,6 +22,32 @@ test("unknown resource readings do not say idle or ready", () => {
   render(<WorkerCapacityNotice status={{ ...status, worker_capacity: { ...status.worker_capacity!, state: "unknown" } }} />);
   expect(screen.getByText("Worker capacity cannot be measured")).toBeInTheDocument();
 });
+// A split deployment's graph engine runs no sync or enrich work, so it cannot
+// read those lanes' capacity by design: Home and Graph raised a permanent,
+// unactionable banner on every load. It raises no alarm now, but never shows
+// nothing either: a quiet note says the capacity is not read here, so the
+// gap never reads as pools keeping up.
+test("an engine whose capacity is measured elsewhere says so quietly, never nothing", () => {
+  const elsewhere = { ...status.worker_capacity!, state: "unknown" as const, measured_elsewhere: true, deferred: 0, waiting: 0 };
+  render(<WorkerCapacityNotice status={{ ...status, worker_capacity: elsewhere }} />);
+  expect(screen.getByRole("note")).toHaveTextContent("measured on the sync and enrich worker pools and is not read here");
+  expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  expect(screen.queryByText("Worker capacity cannot be measured")).not.toBeInTheDocument();
+  expect(screen.queryByText(/Queued work/)).not.toBeInTheDocument();
+});
+// Pending work is said only when the reading counts some.
+test("queued work is claimed only when the reading shows it", () => {
+  const unknown = { ...status.worker_capacity!, state: "unknown" as const, deferred: 0, waiting: 0 };
+  const { unmount } = render(<WorkerCapacityNotice status={{ ...status, worker_capacity: unknown }} />);
+  expect(screen.queryByText(/Queued work/)).not.toBeInTheDocument();
+  unmount();
+  const idleThrottle = { ...status.worker_capacity!, state: "throttled" as const, reason: "CPU pressure", deferred: 0, waiting: 0 };
+  const r = render(<WorkerCapacityNotice status={{ ...status, worker_capacity: idleThrottle }} />);
+  expect(screen.queryByText(/Queued work/)).not.toBeInTheDocument();
+  r.unmount();
+  render(<WorkerCapacityNotice status={status} />);
+  expect(screen.getByText(/Queued work is pending \(3 returned to the queue\)/)).toBeInTheDocument();
+});
 test("missing capacity is not presented as a capacity measurement", () => {
   const { container } = render(<WorkerCapacityNotice status={{ ready: true, state: "ready" }} />);
   expect(container).toBeEmptyDOMElement();

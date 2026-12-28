@@ -46,7 +46,7 @@ func (q *Queries) CountPendingReasoning(ctx context.Context) ([]CountPendingReas
 }
 
 const getReasoningCache = `-- name: GetReasoningCache :one
-SELECT finding_id, fingerprint, plan_action_class, plan_summary, plan_rationale, outcome, decided_at, confidence_band, confidence_score, effective_n, sample_count, blast_radius, cove_concerns, safety_band, repeat_count, last_repeated_at, escalation_reason, blast_radius_known, context_fingerprint, blast_radius_lower_bound, logic_version, evidence_fingerprint FROM reasoning_cache WHERE finding_id = $1
+SELECT finding_id, fingerprint, plan_action_class, plan_summary, plan_rationale, outcome, decided_at, confidence_band, confidence_score, effective_n, sample_count, blast_radius, cove_concerns, safety_band, repeat_count, last_repeated_at, escalation_reason, blast_radius_known, context_fingerprint, blast_radius_lower_bound, logic_version, evidence_fingerprint, reuse_fingerprint FROM reasoning_cache WHERE finding_id = $1
 `
 
 func (q *Queries) GetReasoningCache(ctx context.Context, findingID string) (ReasoningCache, error) {
@@ -75,12 +75,13 @@ func (q *Queries) GetReasoningCache(ctx context.Context, findingID string) (Reas
 		&i.BlastRadiusLowerBound,
 		&i.LogicVersion,
 		&i.EvidenceFingerprint,
+		&i.ReuseFingerprint,
 	)
 	return i, err
 }
 
 const listPendingReasoning = `-- name: ListPendingReasoning :many
-SELECT finding_id, fingerprint, plan_action_class, plan_summary, plan_rationale, outcome, decided_at, confidence_band, confidence_score, effective_n, sample_count, blast_radius, cove_concerns, safety_band, repeat_count, last_repeated_at, escalation_reason, blast_radius_known, context_fingerprint, blast_radius_lower_bound, logic_version, evidence_fingerprint FROM reasoning_cache
+SELECT finding_id, fingerprint, plan_action_class, plan_summary, plan_rationale, outcome, decided_at, confidence_band, confidence_score, effective_n, sample_count, blast_radius, cove_concerns, safety_band, repeat_count, last_repeated_at, escalation_reason, blast_radius_known, context_fingerprint, blast_radius_lower_bound, logic_version, evidence_fingerprint, reuse_fingerprint FROM reasoning_cache
 WHERE outcome IN ('parked_for_approval', 'escalated')
   AND ($2::text IS NULL OR plan_action_class = $2)
 ORDER BY CASE plan_action_class
@@ -136,6 +137,7 @@ func (q *Queries) ListPendingReasoning(ctx context.Context, arg ListPendingReaso
 			&i.BlastRadiusLowerBound,
 			&i.LogicVersion,
 			&i.EvidenceFingerprint,
+			&i.ReuseFingerprint,
 		); err != nil {
 			return nil, err
 		}
@@ -148,7 +150,7 @@ func (q *Queries) ListPendingReasoning(ctx context.Context, arg ListPendingReaso
 }
 
 const listPendingReasoningFor = `-- name: ListPendingReasoningFor :many
-SELECT finding_id, fingerprint, plan_action_class, plan_summary, plan_rationale, outcome, decided_at, confidence_band, confidence_score, effective_n, sample_count, blast_radius, cove_concerns, safety_band, repeat_count, last_repeated_at, escalation_reason, blast_radius_known, context_fingerprint, blast_radius_lower_bound, logic_version, evidence_fingerprint FROM reasoning_cache
+SELECT finding_id, fingerprint, plan_action_class, plan_summary, plan_rationale, outcome, decided_at, confidence_band, confidence_score, effective_n, sample_count, blast_radius, cove_concerns, safety_band, repeat_count, last_repeated_at, escalation_reason, blast_radius_known, context_fingerprint, blast_radius_lower_bound, logic_version, evidence_fingerprint, reuse_fingerprint FROM reasoning_cache
 WHERE outcome IN ('parked_for_approval', 'escalated')
   AND finding_id = ANY($1::text[])
 `
@@ -187,6 +189,7 @@ func (q *Queries) ListPendingReasoningFor(ctx context.Context, findingIds []stri
 			&i.BlastRadiusLowerBound,
 			&i.LogicVersion,
 			&i.EvidenceFingerprint,
+			&i.ReuseFingerprint,
 		); err != nil {
 			return nil, err
 		}
@@ -199,9 +202,10 @@ func (q *Queries) ListPendingReasoningFor(ctx context.Context, findingIds []stri
 }
 
 const listStaleReasoning = `-- name: ListStaleReasoning :many
-SELECT finding_id FROM reasoning_cache
+SELECT finding_id, (outcome IN ('parked_for_approval', 'escalated'))::boolean AS pending
+FROM reasoning_cache
 WHERE logic_version <> $1
-ORDER BY decided_at
+ORDER BY pending DESC, decided_at
 LIMIT $2
 `
 
@@ -210,22 +214,29 @@ type ListStaleReasoningParams struct {
 	Limit        int32
 }
 
+type ListStaleReasoningRow struct {
+	FindingID string
+	Pending   bool
+}
+
 // Findings whose cached plan was decided under another reasoning logic
-// version than the current one, oldest decision first: what the stale-reason
-// sweep re-decides, a bounded window per run.
-func (q *Queries) ListStaleReasoning(ctx context.Context, arg ListStaleReasoningParams) ([]string, error) {
+// version than the current one: what the stale-reason sweep re-decides, a
+// bounded window per run. Decisions awaiting a governor come first (a stale
+// card cannot be approved until it is decided again), then oldest decision
+// first.
+func (q *Queries) ListStaleReasoning(ctx context.Context, arg ListStaleReasoningParams) ([]ListStaleReasoningRow, error) {
 	rows, err := q.db.Query(ctx, listStaleReasoning, arg.LogicVersion, arg.Limit)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []string
+	var items []ListStaleReasoningRow
 	for rows.Next() {
-		var finding_id string
-		if err := rows.Scan(&finding_id); err != nil {
+		var i ListStaleReasoningRow
+		if err := rows.Scan(&i.FindingID, &i.Pending); err != nil {
 			return nil, err
 		}
-		items = append(items, finding_id)
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -238,12 +249,13 @@ INSERT INTO reasoning_cache (
     finding_id, fingerprint, plan_action_class, plan_summary, plan_rationale, outcome,
     confidence_band, confidence_score, effective_n, sample_count, blast_radius, blast_radius_known,
     cove_concerns, decided_at, safety_band, escalation_reason, context_fingerprint,
-    blast_radius_lower_bound, logic_version, evidence_fingerprint
+    blast_radius_lower_bound, logic_version, evidence_fingerprint, reuse_fingerprint
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)
 ON CONFLICT (finding_id) DO UPDATE SET
     fingerprint        = EXCLUDED.fingerprint,
     context_fingerprint = EXCLUDED.context_fingerprint,
+    reuse_fingerprint  = EXCLUDED.reuse_fingerprint,
     evidence_fingerprint = EXCLUDED.evidence_fingerprint,
     plan_action_class  = EXCLUDED.plan_action_class,
     plan_summary       = EXCLUDED.plan_summary,
@@ -284,6 +296,7 @@ type UpsertReasoningCacheParams struct {
 	BlastRadiusLowerBound bool
 	LogicVersion          string
 	EvidenceFingerprint   string
+	ReuseFingerprint      string
 }
 
 func (q *Queries) UpsertReasoningCache(ctx context.Context, arg UpsertReasoningCacheParams) error {
@@ -308,6 +321,7 @@ func (q *Queries) UpsertReasoningCache(ctx context.Context, arg UpsertReasoningC
 		arg.BlastRadiusLowerBound,
 		arg.LogicVersion,
 		arg.EvidenceFingerprint,
+		arg.ReuseFingerprint,
 	)
 	return err
 }

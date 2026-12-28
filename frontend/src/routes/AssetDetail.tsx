@@ -85,11 +85,19 @@ export function AssetDetail() {
   // An image's rollup also counts what its packages carry, which this
   // asset's own findings list does not hold.
   const findingTotal = asset.data?.risk_known && !asset.data.risk_includes_packages ? asset.data.finding_count : findingItems.length;
+  // An image's rollup with its packages is a floor when some packages were
+  // not judged (risk_lower_bound): its count and worst score are "at least".
+  const packageRisk = asset.data?.risk_known && asset.data.risk_includes_packages ? asset.data : undefined;
+  const riskFloor = packageRisk?.risk_lower_bound ? "at least " : "";
+  const riskFloorWhy = packageRisk?.risk_lower_bound
+    ? `a lower bound: ${(packageRisk.risk_lower_bound_reasons ?? []).join(", ") || "some packages were not judged"}`
+    : "";
   const classification = useAssetClassification(id);
   const classes = (classification.data?.classes ?? []).filter(Boolean);
   const context = presentMetadata(
     asset.data?.metadata,
     isPackage ? PACKAGE_HIDDEN_METADATA : asset.data?.type === "container_image" ? IMAGE_HIDDEN_METADATA : undefined,
+    asset.data?.type,
   );
 
   function openChat() {
@@ -100,8 +108,10 @@ export function AssetDetail() {
     const facts: string[] = [];
     if (type) facts.push(`type: ${type}`);
     if (a?.provider) facts.push(`provider: ${a.provider}`);
-    if (score > 0) facts.push(`risk score: ${score}`);
-    if (findingTotal > 0) facts.push(`${findingTotal} findings`);
+    if (score > 0) facts.push(`risk score: ${riskFloor}${score}${riskFloorWhy ? ` (${riskFloorWhy})` : ""}`);
+    if (packageRisk) {
+      facts.push(`${riskFloor}${packageRisk.finding_count} findings with its packages${riskFloorWhy ? ` (${riskFloorWhy})` : ""}`);
+    } else if (findingTotal > 0) facts.push(`${findingTotal} findings`);
     facts.push(`asset ID: ${id}`);
     openAssistant({
       subject: `Investigate asset: ${name}`,
@@ -268,6 +278,12 @@ export function AssetDetail() {
               <span className="ml-2 text-[11px] text-text-3">
                 {findingTotal} on this asset
                 {findingItems.length < findingTotal && ` (showing top ${findingItems.length})`}
+              </span>
+            )}
+            {packageRisk && (
+              <span className="ml-2 text-[11px] text-text-3" title={riskFloorWhy || undefined}>
+                · {riskFloor}{packageRisk.finding_count.toLocaleString()} with its packages, worst score {riskFloor}{packageRisk.max_score}
+                {riskFloorWhy && <span className="text-amber"> ({riskFloorWhy})</span>}
               </span>
             )}
           </h2>

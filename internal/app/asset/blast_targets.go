@@ -139,14 +139,19 @@ func (s *Service) unresolvedTargetFloor(ctx context.Context, assets []Asset) (st
 // blastLowerBound is blastLowerBoundFor with the target-group floor of an
 // outward walk: an identity's unmodelled grants and a workload's unconfirmed
 // images first, both named when both hold (BlastLowerBoundOf: the walk holds
-// every source whose unconfirmed edge it left uncounted, with its metadata),
-// then a forward to an address the walk did not reach, then (both ways) the
-// inward floor.
+// every source whose unconfirmed edge it left uncounted, with its metadata)
+// and an execution role the inventory does not hold (missingExecRoleFloor),
+// all named when they hold, then a forward to an address the walk did not
+// reach, then (both ways) the inward floor.
 func (s *Service) blastLowerBound(ctx context.Context, dir Direction, seed Asset, assets []Asset) (string, error) {
 	switch dir {
 	case DirAttack, DirOut, DirBoth:
-		if why := BlastLowerBoundOf(assets); why != "" {
-			return why, nil
+		missingRole, err := s.missingExecRoleFloor(ctx, assets)
+		if err != nil {
+			return "", err
+		}
+		if why := BlastLowerBoundOf(assets); why != "" || missingRole != "" {
+			return graphschema.BlastLowerBoundJoin(why, missingRole), nil
 		}
 		why, err := s.unresolvedTargetFloor(ctx, assets)
 		if err != nil || why != "" {

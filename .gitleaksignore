@@ -4,3 +4,4 @@
 848fc01b202ca6bdc31915fa6b6b161617c0416e:internal/checks/absent_data_test.go:generic-api-key:1282
 50a050bae5ee625b8781456c4219f0ce39dc7b2f:cmd/graph/testdata/golden/graph_answers.json:generic-api-key:566
 a69eba265a78998d95b306c06c8bbfb96ffb0a14:internal/collect/aws/lambda_env_test.go:generic-api-key:34
+48e3d64f3388c710c50e4312c38a53cba2b92c33:internal/app/respond/fingerprint_stability_test.go:generic-api-key:170

@@ -3196,6 +3196,12 @@ export interface components {
             risk_unknown_reason?: string;
             /** @description On the single-asset read of a container image: finding_count and max_score include the findings on the packages it ships. */
             risk_includes_packages?: boolean;
+            /** @description With risk_includes_packages: the package findings rolled in are a floor (risk_lower_bound_reasons), so finding_count and max_score are at least, and a finding on a package not judged may score higher. */
+            risk_lower_bound?: boolean;
+            /** @description Why the package rollup is a floor: packages_truncated, inventory_unknown, cve_not_matchable, coverage_gap. */
+            risk_lower_bound_reasons?: string[];
+            /** @description On a container image whose package findings are not rolled in (risk_known false, every list row): the image's own open findings, the count the list ranks it by. It does not include the findings on the packages it ships. */
+            own_finding_count?: number;
             /** @description Number of open findings on this asset. Meaningful only when risk_known is true. */
             finding_count: number;
             /** @description The asset's risk: its highest enriched finding score (0 with finding_count 0 = no open findings). Meaningful only when risk_known is true. */
@@ -5122,6 +5128,20 @@ export interface components {
             }[];
         };
         Belief: {
+            /**
+             * @description Whether the finding the belief is about is still open. resolved: it was closed after the belief was formed, so the belief is superseded. unknown: the finding could not be read (the read failed or it is no longer stored), never read as open.
+             * @enum {string}
+             */
+            finding_state: "open" | "resolved" | "unknown";
+            /** @description True when the finding has resolved since the belief was formed: the claim and evidence describe the finding as it was, not now. */
+            superseded: boolean;
+            /**
+             * Format: date-time
+             * @description When the finding resolved. Present only when superseded.
+             */
+            finding_resolved_at?: string;
+            /** @description Why the finding resolved (fixed, resource deleted, ...). Present only when superseded and recorded. */
+            resolution_reason?: string;
             finding_id: string;
             resource_id: string;
             /** @description The true-severity verdict + optional re-frame. */
@@ -6176,11 +6196,13 @@ export interface components {
              */
             confidence_reason: "cold_start" | "thin_history" | "measured" | "unknown";
         };
-        /** @description Pending agent decisions awaiting human authorization, or one page of them. The queue is built from a capped scan of the pending decisions, ranked isolate, destroy, remediate, modify, then observe before the cap, so a full scan cuts observe decisions first. */
+        /** @description Pending agent decisions awaiting human authorization, or one page of them. The queue is built from a capped scan of the pending decisions, ranked isolate, destroy, remediate, modify, then observe before the cap, so a full scan cuts observe decisions first. A decision on a finding that is resolved, or no longer in the store, is not queued: it counts toward no cluster, worst score or verdict. A threat detection is the exception: it stays queued until a person gives a verdict, even once its detector resolved (archived) it. */
         Queue: {
             items: components["schemas"]["QueueItem"][];
-            /** @description Clusters in the whole queue, every page included. */
+            /** @description Clusters in the whole queue, every page included. A floor when total_lower_bound is true. */
             total: number;
+            /** @description The scan was cut (truncated), so total counts only the clusters built from the decisions it read: the queue holds at least that many. */
+            total_lower_bound: boolean;
             /** @description Present while clusters remain after this page. */
             next_cursor?: string;
             /** @description The queue could not place the cursor (garbled, or ranked by the other order), so this page resumed at its position or the start. */
@@ -6192,10 +6214,14 @@ export interface components {
             /** @description Pending decisions the scan read. */
             decisions_read: number;
         };
-        /** @description The decision queue's counts. verdicts <= proposals. truncated, decisions_total and decisions_read are the queue's: the counts cover the pending decisions its capped scan read. */
+        /** @description The decision queue's counts. verdicts <= proposals. truncated, decisions_total and decisions_read are the queue's: the counts cover the pending decisions its capped scan read, so when truncated is true both proposals and verdicts are floors (proposals_lower_bound, verdicts_lower_bound). */
         QueueSummary: {
             proposals: number;
+            /** @description proposals counts only the scanned decisions' clusters: at least that many. */
+            proposals_lower_bound: boolean;
             verdicts: number;
+            /** @description verdicts counts only the scanned decisions' clusters: at least that many. */
+            verdicts_lower_bound: boolean;
             truncated: boolean;
             decisions_total: number;
             decisions_read: number;
@@ -6647,6 +6673,8 @@ export interface components {
             }[];
             /** @description True when the question asks about internet exposure and the query filters on exposed, which is 1 only for CONFIRMED exposure: possible-tier assets are left out. */
             confirmed_only_exposure: boolean;
+            /** @description The graph-coverage caveat MCP graph_query gives the same answer: the graph holds fewer of a type the query reads than the inventory (the load rule leaves some out), a type filter the check cannot read (a 0 is then not 'none in the estate'), or a query that answers with another type than the question names. Empty when there is nothing to say; a comparison that could not be read is said, never left out. */
+            warnings: string[];
             /** @description Present on an admin question whose query applies the AWS role and user admin signal: the identity census's count (the numbers GET /api/identity/summary reports as admins.unconfirmed and admins.unknown) of the roles and users the answer cannot include. unconfirmed is principals whose own policies grant admin while their verdict is unknown (scps_unread, grant_unresolved); unknown is principals with no admin grant seen whose admin status is not established (not_evaluated, policies_unread, unevaluable). Neither is ever counted as admin. The counts are estate-wide, not narrowed to the question's own filters (an account, a name). known false means the census could not be read, so the answer may leave such principals out; it is never zero. */
             admin_unconfirmed?: {
                 known: boolean;
@@ -6709,6 +6737,8 @@ export interface components {
             deferred: number;
             /** @description Admissions waiting in process right now, for a slot, a turn or headroom. Not counted in deferred. */
             waiting: number;
+            /** @description With state unknown: unknown by design, since the answering graph engine runs no sync or enrich work and those lanes' capacity is measured by the processes that run them. It is no alarm, and never a reading that they keep up. */
+            measured_elsewhere?: boolean;
         };
         GraphStatus: {
             /** @description A graph engine is configured AND reports a completed build that loaded at least one node. A configured engine alone is not ready. */
@@ -8974,13 +9004,13 @@ export interface operations {
                 since?: string;
                 /** @description Only changes of this kind. */
                 kind?: "new_asset" | "new_exposure" | "removed_exposure" | "changed";
-                /** @description Comma-separated providers; any of them. */
+                /** @description Comma-separated providers; any of them. (none) matches a change with no provider (the facet value ""). */
                 provider?: string;
-                /** @description Comma-separated account ids; any of them. */
+                /** @description Comma-separated account ids; any of them. (none) matches a change with no account (the facet value ""), such as a GitHub change. */
                 account?: string;
-                /** @description Comma-separated regions; any of them. */
+                /** @description Comma-separated regions; any of them. (none) matches a change with no region (the facet value ""). */
                 region?: string;
-                /** @description Comma-separated asset types; any of them. */
+                /** @description Comma-separated asset types; any of them. (none) matches a change with no asset type (the facet value ""). */
                 type?: string;
                 /** @description Only changes to assets with open findings, and those whose findings were not read (findings_known false). */
                 has_findings?: "true" | "false";

@@ -35,6 +35,11 @@ type nlResponse struct {
 	// principals the identity census counts as unconfirmed admins or with
 	// admin not established. Absent otherwise.
 	AdminUnconfirmed *adminUnconfirmedResp `json:"admin_unconfirmed,omitempty"`
+	// Warnings is the graph-coverage caveat MCP graph_query gives the same
+	// answer (PrunedCoverage over NLCoverage): a type the load rule prunes,
+	// a type filter the check cannot read, and a query that answers with
+	// another type than the question names. Never null.
+	Warnings []string `json:"warnings"`
 }
 
 type adminUnconfirmedResp struct {
@@ -114,6 +119,8 @@ func (h *Handler) NL(w http.ResponseWriter, r *http.Request) {
 		UnappliedFilters:      filters,
 		ConfirmedOnlyExposure: tr.ConfirmedOnlyExposure,
 		AdminUnconfirmed:      unconfirmed,
+		Warnings: append([]string{},
+			PrunedCoverage(r.Context(), h.inventory, h.cypher, NLCoverage(req.Question, tr.Cypher), assetsPageCount)...),
 	})
 }
 

@@ -304,16 +304,19 @@ func buildPeriodicJobs(cfg PeriodicConfig) []*river.PeriodicJob {
 			},
 			&river.PeriodicJobOpts{RunOnStart: true},
 		),
-		// RunOnStart: false — a stale plan is withheld from every reader until it
-		// is decided again, so an hour's wait shows nothing wrong, and a restart
-		// storm must not queue LLM work on every boot. Bounded per run and by the
-		// respond queue and the reasoning budget (StaleReasonSweepWorker).
+		// RunOnStart: true — a deploy that bumps reasoncache.LogicVersion leaves
+		// every queue card stale, and a stale card cannot be approved until it
+		// is decided again, so the sweep starts at boot rather than a period
+		// later. A restart storm cannot pile LLM work up: the job is a
+		// singleton, each run queues only into the respond queue's room
+		// (half of respondQueueMax) while the reasoning budget has headroom, and a
+		// queued decide is unique by its args (StaleReasonSweepWorker).
 		river.NewPeriodicJob(
 			river.PeriodicInterval(staleReasonInterval),
 			func() (river.JobArgs, *river.InsertOpts) {
 				return StaleReasonSweepArgs{}, nil
 			},
-			&river.PeriodicJobOpts{RunOnStart: false},
+			&river.PeriodicJobOpts{RunOnStart: true},
 		),
 		// RunOnStart: true — a restart should not leave claims unchecked for up to
 		// an hour, and an unchecked claim reads "verify first". The recheck is

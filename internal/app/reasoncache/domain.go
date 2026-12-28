@@ -33,10 +33,14 @@ type Entry struct {
 	// EvidenceFingerprint). Empty for an entry written before it existed,
 	// which matches no evidence.
 	EvidenceFingerprint string
-	ActionClass         string
-	Summary             string
-	Rationale           string
-	Outcome             string
+	// ReuseFingerprint is what a plan may be reused on when only member ids
+	// churned (see ReuseFingerprint). Empty for an entry written before it
+	// existed, which matches nothing.
+	ReuseFingerprint string
+	ActionClass      string
+	Summary          string
+	Rationale        string
+	Outcome          string
 	// Confidence trace (step 4 — decaying memory).
 	ConfidenceBand  string
 	ConfidenceScore float64 // decayed weighted success rate, 0..1
@@ -73,5 +77,13 @@ type Entry struct {
 // (a role "not privileged" whose tier is unknown), so it is never served as
 // the current rationale, and it is re-decided.
 func (e Entry) Stale() bool { return e.LogicVersion != LogicVersion }
+
+// StalePlan is a finding whose cached plan is stale (Entry.Stale). Pending:
+// its decision awaits a governor, whose card cannot be approved until it is
+// decided again.
+type StalePlan struct {
+	FindingID string
+	Pending   bool
+}
 
 var ErrNotFound = errors.New("reasoncache: not found")

@@ -215,6 +215,10 @@ func worker(ctx context.Context, getenv func(string) string) error {
 		return out, nil
 	})
 
+	if err := wirePriorInventoryGaps(registry, assetSvc.ByIDs); err != nil {
+		return fmt.Errorf("worker: %w", err)
+	}
+
 	// Container images whose tags are commit-shaped are checked against the
 	// installation's commits, so a hand-pushed image tagged with its commit
 	// links to the repository it was built from.

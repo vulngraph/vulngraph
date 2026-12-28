@@ -36,4 +36,13 @@ func TestAssetPackageRisk(t *testing.T) {
 	unjudged := finding.PackageRollup{InventoryKnown: false, CVEMatchable: true}
 	_, err = AssetPackageRisk(stubRollup{r: unjudged}).PackageRisk(t.Context(), img)
 	require.ErrorIs(t, err, errPackagesUnjudged)
+
+	// Findings on the packages it judged, with some it could not: a floor,
+	// never read as the image's whole risk.
+	partial := judged
+	partial.CoverageGaps = []string{"sbom-coverage-gap"}
+	partial.PackagesTruncated = true
+	got, err = AssetPackageRisk(stubRollup{r: partial}).PackageRisk(t.Context(), img)
+	require.NoError(t, err)
+	assert.Equal(t, []string{finding.BoundPackagesTruncated, finding.BoundCoverageGap}, got.LowerBound)
 }

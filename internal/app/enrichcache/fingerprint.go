@@ -57,6 +57,13 @@ type FingerprintInput struct {
 	// escalation is exploitable) and lives in metadata the other inputs never
 	// see. Empty — and then not hashed — for every other finding.
 	Escalation string
+	// ThreatEvidence is a GuardDuty threat finding's last update
+	// (finding.GuardDutyUpdatedAtKey). GuardDuty rewrites a finding in place
+	// when the activity recurs, often with a new source IP in its
+	// description, and stamps the update, so without it the update was
+	// neither re-scored nor re-reasoned until the freshness backstop. Empty,
+	// and then not hashed, for every other finding.
+	ThreatEvidence string
 	// PeerInputs captures measured peer evidence used by the scorer.
 	PeerInputs string
 	// RepoSBOMCoverage is whether every repository SBOM was read ("full") or
@@ -168,6 +175,11 @@ func writeFingerprintBody(b *strings.Builder, in FingerprintInput) {
 	if in.Escalation != "" {
 		b.WriteString("escalation:")
 		b.WriteString(in.Escalation)
+		b.WriteByte('\n')
+	}
+	if in.ThreatEvidence != "" {
+		b.WriteString("threat:")
+		b.WriteString(in.ThreatEvidence)
 		b.WriteByte('\n')
 	}
 	if in.CorrelationStale {

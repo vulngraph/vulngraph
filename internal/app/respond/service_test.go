@@ -279,7 +279,13 @@ func (c *fakeCache) Get(_ context.Context, id string) (reasoncache.Entry, error)
 	}
 	return reasoncache.Entry{}, reasoncache.ErrNotFound
 }
+
+// Put records the current LogicVersion when the entry names none, as
+// reasoncache's Upsert does.
 func (c *fakeCache) Put(_ context.Context, e reasoncache.Entry) error {
+	if e.LogicVersion == "" {
+		e.LogicVersion = reasoncache.LogicVersion
+	}
 	c.entries[e.FindingID] = e
 	return nil
 }

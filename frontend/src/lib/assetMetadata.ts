@@ -21,7 +21,7 @@ const LABELS: Record<string, string> = {
   exec_role: "Execution role",
   group_policies: "Group policies",
   group_policies_complete: "Group policies read",
-  image_id: "Image digest",
+  image_id: "Image ID",
   ingress: "Ingress rules",
   last_used_days: "Last used (days ago)",
   network_interfaces: "Network interfaces",
@@ -114,9 +114,16 @@ export function structuredItems(key: string, value: string): string[] | null {
     .filter(Boolean);
 }
 
-// metaLabel names a metadata key ("mfa_required_to_assume" -> "MFA required to assume").
-export function metaLabel(key: string): string {
-  return LABELS[key] ?? humanize(key);
+// TYPE_LABELS name a key whose meaning depends on the asset type: an EC2
+// instance's image_id is its AMI, a container image's is its digest.
+const TYPE_LABELS: Record<string, Record<string, string>> = {
+  image_id: { ec2_instance: "AMI", container_image: "Image digest" },
+};
+
+// metaLabel names a metadata key ("mfa_required_to_assume" -> "MFA required
+// to assume"), by the asset's type where the key's meaning depends on it.
+export function metaLabel(key: string, assetType?: string): string {
+  return (assetType && TYPE_LABELS[key]?.[assetType]) || LABELS[key] || humanize(key);
 }
 
 // changeFieldLabel names a change-history field: "meta:package_type" is the
@@ -267,6 +274,7 @@ export function metaValue(key: string, value: string): string {
 export function presentMetadata(
   meta: Record<string, string> | undefined,
   hidden: ReadonlySet<string> = new Set(),
+  assetType?: string,
 ): { rows: MetaRow[]; raw: [string, string][] } {
   const rows: MetaRow[] = [];
   const raw: [string, string][] = [];
@@ -281,11 +289,11 @@ export function presentMetadata(
     const mono = key.split("_").some((w) => MONO_WORDS.has(w));
     const items = POLICY_LIST_KEYS.has(key) ? null : structuredItems(key, value);
     if (items) {
-      rows.push({ key, label: metaLabel(key), value: items.length === 0 ? "none" : "", mono, items });
+      rows.push({ key, label: metaLabel(key, assetType), value: items.length === 0 ? "none" : "", mono, items });
       continue;
     }
     const shown = noActiveKey && ACCESS_KEY_FIELDS.has(key) ? "no active key" : metaValue(key, value);
-    rows.push({ key, label: metaLabel(key), value: shown, mono });
+    rows.push({ key, label: metaLabel(key, assetType), value: shown, mono });
   }
   return { rows, raw };
 }

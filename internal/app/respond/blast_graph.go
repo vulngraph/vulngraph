@@ -240,8 +240,13 @@ func topReachable(assets []asset.Asset, n int, risk reachRisk) []AssetRef {
 	if len(candidates) == 0 {
 		return nil
 	}
+	// Ties break by id, not walk order, which is not stable: the same walk
+	// lists the same assets to the reasoner.
 	sort.SliceStable(candidates, func(i, j int) bool {
-		return risk.rank(candidates[i]) > risk.rank(candidates[j])
+		if ri, rj := risk.rank(candidates[i]), risk.rank(candidates[j]); ri != rj {
+			return ri > rj
+		}
+		return candidates[i].ID < candidates[j].ID
 	})
 	if len(candidates) > n {
 		candidates = candidates[:n]

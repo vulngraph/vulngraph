@@ -47,6 +47,7 @@ func TestQueue_ReportsTheScanCut(t *testing.T) {
 	resp, err := NewQueueResponse(q, "", 0)
 	require.NoError(t, err)
 	require.True(t, resp.Truncated)
+	require.True(t, resp.TotalLowerBound, "a cut scan's cluster count is a floor")
 	require.Equal(t, 1202, resp.DecisionsTotal)
 
 	// The class filter narrows the count as it narrows the scan.
@@ -59,6 +60,9 @@ func TestQueue_ReportsTheScanCut(t *testing.T) {
 	q, err = svc(&fakeVerdicts{}, pending, finds, &fakeOutcomes{}, &fakeAudit{}).Queue(context.Background(), "")
 	require.NoError(t, err)
 	require.False(t, q.Truncated(), "a scan that read every pending decision is complete")
+	resp, err = NewQueueResponse(q, "", 0)
+	require.NoError(t, err)
+	require.False(t, resp.TotalLowerBound, "a complete scan's cluster count is exact")
 }
 
 // Pages cover the queue once, in order, and the last page has no cursor.

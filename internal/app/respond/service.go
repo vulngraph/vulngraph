@@ -305,11 +305,12 @@ func (s *Service) Decide(ctx context.Context, f finding.Finding) (Decision, erro
 	// gate still runs on every Decide.
 	fpIn := fingerprintInput(f, br, pack, s.readMemberFacts(ctx, br, pack))
 	fp, evidence := reasoncache.Fingerprint(fpIn), reasoncache.EvidenceFingerprint(fpIn)
-	plan, reused, cachedEntry, err := s.planFor(ctx, &pack, fp, outageContext(br, fpIn))
+	fps := fingerprints{full: fp, evidence: evidence, reuse: reasoncache.ReuseFingerprint(fpIn)}
+	plan, reuse, cachedEntry, err := s.planFor(ctx, &pack, fps, outageContext(br, fpIn))
 	if err != nil {
 		return Decision{}, err
 	}
-	outage := freshnessOnly(reused, fp, cachedEntry)
+	reused, outage := reuse != reuseNone, freshnessOnly(reuse)
 
 	// Note when a remediate/modify plan targets a resource type the
 	// in-cluster executor has no wired action for — useful triage context on
@@ -350,7 +351,7 @@ func (s *Service) Decide(ctx context.Context, f finding.Finding) (Decision, erro
 		switch s.patternRulingFor(ctx, f, plan.ActionClass) {
 		case rulingDeniedAll:
 			if UrgentEvidence(f) == "" {
-				return s.decideSuppressedByVerdict(ctx, f, plan, planNotes, blastCount, pack, fingerprints{full: fp, evidence: evidence}, reused, cachedEntry)
+				return s.decideSuppressedByVerdict(ctx, f, plan, planNotes, blastCount, pack, fps, reused, cachedEntry)
 			}
 			// A denial must not silence a finding the evidence calls urgent
 			// for 90 days. It goes to a person, with the denial on record.
@@ -469,13 +470,15 @@ func (s *Service) Decide(ctx context.Context, f finding.Finding) (Decision, erro
 	// forced by maxCacheAge over an unchanged fingerprint is compared the
 	// same way as a reuse (sameEvidence): its evidence did not change, so
 	// reaching the same conclusion again is not a new decision either.
-	// The plan itself is never reused across a changed fingerprint: a pod a
-	// rollout replaced may be named in its text. Only the logging and the
-	// notification are skipped when the evidence and every conclusion repeat
-	// (sameEvidence); the cache below still takes the fresh plan. A change of
-	// the plan's wording alone is no new decision either: the plan is
-	// reasoned again on every rollout, so re-sending it would be the noise
-	// this exists to stop. An approval cannot approve the new text unseen:
+	// A changed fingerprint over the same evidence (a rollout replaced the
+	// pods the walk reaches) reuses the plan when it names no member the
+	// pack no longer holds (planFor, reuseEvidence): asked again, the model
+	// can flip its class on the same evidence, which would record a new
+	// decision every rollout. A plan that names a replaced member is reasoned
+	// again; only the logging and the notification are skipped then when the
+	// evidence and every conclusion repeat (sameEvidence), and the cache below
+	// takes the fresh plan. A change of the plan's wording alone is no new
+	// decision either. An approval cannot approve the new text unseen:
 	// an emailed link and a queue approval both carry the digest of the plan
 	// their approver read (reasoncache.PlanDigest), which the new text fails,
 	// and the queue shows the new text with its new digest.
@@ -520,7 +523,10 @@ func (s *Service) Decide(ctx context.Context, f finding.Finding) (Decision, erro
 	// refreshing it on every divergence would let a finding whose outcome
 	// flips frequently keep its original LLM plan text forever. Only a fresh
 	// reason moves it.
-	if s.cache != nil && !outage && (!reused || !skipRecord || cachedEntry.ContextFingerprint == "") {
+	// A plan reused on its evidence alone is written too: the entry then
+	// carries the current fingerprint and blast count, which the approver and
+	// the queue read.
+	if s.cache != nil && !outage && (!reused || !skipRecord || reuse == reuseEvidence || cachedEntry.ContextFingerprint == "") {
 		decidedAt := d.DecidedAt
 		if reused {
 			decidedAt = cachedEntry.DecidedAt
@@ -530,6 +536,7 @@ func (s *Service) Decide(ctx context.Context, f finding.Finding) (Decision, erro
 			Fingerprint:           fp,
 			ContextFingerprint:    reasoncache.ContextFingerprint(fpIn),
 			EvidenceFingerprint:   evidence,
+			ReuseFingerprint:      fps.reuse,
 			ActionClass:           string(plan.ActionClass),
 			Summary:               plan.Summary,
 			Rationale:             plan.Rationale,
@@ -636,14 +643,20 @@ func (s *Service) findingBlast(ctx context.Context, f finding.Finding) (asset.Bl
 // written before a rule existed ("x", "placeholder", "none.”}<br>") is
 // deleted and reasoned again, never replayed for up to maxCacheAge. During a
 // correlation outage, ctxFP (outageContext) also matches a plan whose context
-// fingerprint is unchanged: see freshnessOnly.
-
-func (s *Service) planFor(ctx context.Context, pack *ContextPack, fp, ctxFP string) (Plan, bool, reasoncache.Entry, error) {
+// fingerprint is unchanged: see freshnessOnly. A plan decided under the
+// current LogicVersion on the same reuse fingerprint is reused too
+// (reuseEvidence) when its text names nothing the pack no longer holds and
+// states no count it no longer has (planStands): the evidence did not
+// change, so asking the model again buys only a verdict that can flip with
+// sampling.
+func (s *Service) planFor(ctx context.Context, pack *ContextPack, fps fingerprints, ctxFP string) (Plan, planReuse, reasoncache.Entry, error) {
 	var prior reasoncache.Entry
 	if s.cache != nil {
 		if cached, err := s.cache.Get(ctx, pack.Finding.ID); err == nil {
 			prior = cached
 			summary, rationale := CleanPlanText(cached.Summary), CleanPlanText(cached.Rationale)
+			plan := Plan{ActionClass: ActionClass(cached.ActionClass), Summary: summary, Rationale: rationale}
+			fresh := s.now().Sub(cached.DecidedAt) < maxCacheAge
 			if textErr := CheckPlanText(summary, rationale); textErr != nil {
 				log.FromContext(ctx).Warn().Err(textErr).Str("finding_id", pack.Finding.ID).
 					Msg("respond: cached plan is unusable; invalidating it and reasoning again")
@@ -651,22 +664,51 @@ func (s *Service) planFor(ctx context.Context, pack *ContextPack, fp, ctxFP stri
 					log.FromContext(ctx).Warn().Err(delErr).Str("finding_id", pack.Finding.ID).
 						Msg("respond: invalidating the unusable cached plan failed; a fresh plan overwrites it")
 				}
-			} else if (cached.Fingerprint == fp || ctxFP != "" && cached.ContextFingerprint == ctxFP) && s.now().Sub(cached.DecidedAt) < maxCacheAge {
+			} else if reuse := reuseOf(cached, fps, ctxFP); fresh && reuse != reuseNone &&
+				(reuse != reuseEvidence || planStands(plan, *pack)) {
 				s.observeReasonCacheLookup(true)
-				return Plan{
-					ActionClass: ActionClass(cached.ActionClass),
-					Summary:     summary,
-					Rationale:   rationale,
-				}, true, cached, nil
+				return plan, reuse, cached, nil
 			}
 		}
 	}
 	s.observeReasonCacheLookup(false)
 	plan, err := s.reasoner.Reason(ctx, *pack)
 	if err != nil {
-		return Plan{}, false, reasoncache.Entry{}, fmt.Errorf("Decide: reason: %w", err)
+		return Plan{}, reuseNone, reasoncache.Entry{}, fmt.Errorf("Decide: reason: %w", err)
 	}
-	return plan, false, prior, nil
+	return plan, reuseNone, prior, nil
+}
+
+// planReuse is why planFor reused a cached plan, if it did.
+type planReuse int
+
+const (
+	reuseNone planReuse = iota
+	// reuseFingerprint: the full fingerprint is unchanged.
+	reuseFingerprint
+	// reuseOutage: only the parts a correlation outage changes moved
+	// (outageContext, freshnessOnly).
+	reuseOutage
+	// reuseEvidence: the reuse fingerprint (the evidence and the must-fix
+	// class, reasoncache.ReuseFingerprint) is unchanged and the plan was
+	// decided under the current LogicVersion; only member ids churned.
+	reuseEvidence
+)
+
+// reuseOf says which reuse, if any, cached allows for fps. A plan decided
+// under an older LogicVersion is never reused on its evidence alone: a bump
+// moves the full fingerprint and not the evidence one, so it would never be
+// reasoned again.
+func reuseOf(cached reasoncache.Entry, fps fingerprints, ctxFP string) planReuse {
+	switch {
+	case cached.Fingerprint == fps.full:
+		return reuseFingerprint
+	case ctxFP != "" && cached.ContextFingerprint == ctxFP:
+		return reuseOutage
+	case cached.ReuseFingerprint != "" && cached.ReuseFingerprint == fps.reuse && !cached.Stale():
+		return reuseEvidence
+	}
+	return reuseNone
 }
 
 // loadFactors fills pack.Factors and pack.FactorsKnown. A failed read, or no
@@ -720,7 +762,7 @@ func sameEvidence(fp, evidence string, prior reasoncache.Entry) bool {
 }
 
 // fingerprints are a decision's full and evidence fingerprints.
-type fingerprints struct{ full, evidence string }
+type fingerprints struct{ full, evidence, reuse string }
 
 // outcomeFor maps the gate's verdict to an outcome. AllowAuto is granted only
 // to read-only observe plans, so it maps to OutcomeObserved: there is nothing

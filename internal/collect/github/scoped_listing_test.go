@@ -2,6 +2,7 @@ package github
 
 import (
 	"context"
+	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
@@ -9,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/vulngraph/vulngraph/internal/app/forget"
 	"github.com/vulngraph/vulngraph/internal/collect"
 )
 
@@ -52,4 +54,131 @@ func TestJoin_ClaimsOnlyWhenThePartsReadEveryListedRepo(t *testing.T) {
 	assert.True(t, slices.ContainsFunc(complete.CompletedEnumerations, func(se collect.ScopeEnumeration) bool {
 		return se.Scope == testInstallation+"/github:workflows" || se.Scope == testInstallation+"/github:repos"
 	}), "with every listed repository read the claims stand")
+}
+
+// The sync checks a claim's count against each type it names, so every
+// audited claim names one type with that type's own row count. A count
+// summed over a family's types (a repository's workflows and the cloud
+// access they declare) read as undelivered for every repository holding
+// more than one of them.
+func TestSweep_EveryClaimCountsItsOwnType(t *testing.T) {
+	estate := newDerivationEstate(t, map[string]*derivationRepo{"org/app": newDerivationRepo("tree-1"), "org/other": newDerivationRepo("tree-o")})
+	res := derivationSync(t, estate, nil, derivationConfig(t), derivationState())
+	claimed := map[string]int{}
+	for _, se := range res.CompletedEnumerations {
+		sc, ok := forget.ParseScope(se.Scope)
+		if !ok {
+			continue
+		}
+		require.Len(t, se.Types, 1, se.Scope)
+		delivered := 0
+		for _, a := range res.Assets {
+			if a.Type == se.Types[0] && (!sc.Family.RegionScoped || a.Region == sc.Region) {
+				delivered++
+			}
+		}
+		assert.Equal(t, delivered, se.Count, "%s %s", se.Scope, se.Types[0])
+		claimed[se.Scope+" "+se.Types[0]] = se.Count
+	}
+	// The fixture's workflow declares AWS access: two types in one repository.
+	assert.Equal(t, 1, claimed["org/app/"+repoWorkflowsFamily+" github_workflow"])
+	assert.Equal(t, 1, claimed["org/app/"+repoWorkflowsFamily+" declared_ci_access"])
+	for _, typ := range repoWorkflowTypes {
+		assert.Contains(t, claimed, testInstallation+"/github:workflows "+typ)
+	}
+	assert.Equal(t, 2, claimed[testInstallation+"/github:workflows declared_ci_access"])
+}
+
+// A part's carry written before workflow counts were carried proves no
+// count, so the join leaves the installation's workflows (and the token
+// scopes read with them) to the next sweep rather than claim them at zero.
+func TestJoin_CarryWithoutWorkflowCountsClaimsNoWorkflows(t *testing.T) {
+	claims := func(carry string) []string {
+		res, err := New().Join(context.Background(), nil, []collect.Part{{Carry: []byte(carry), Scopes: []string{testInstallation}}}, nil)
+		require.NoError(t, err)
+		var scopes []string
+		for _, se := range res.CompletedEnumerations {
+			scopes = append(scopes, se.Scope+" "+strings.Join(se.Types, ","))
+		}
+		return scopes
+	}
+	old := claims(`{"installation":true,"installation_id":"` + testInstallation + `","workflows_complete":true,"workflow_assets":5,"app_coverage":"complete"}`)
+	assert.Contains(t, old, testInstallation+"/github:repos github_repo")
+	for _, s := range old {
+		assert.False(t, strings.Contains(s, "/github:workflows ") || strings.Contains(s, "/github:tokens "), s)
+	}
+
+	now := claims(`{"installation":true,"installation_id":"` + testInstallation + `","workflows_complete":true,"workflow_counts":{},"app_coverage":"complete","app_installations":2}`)
+	assert.Contains(t, now, testInstallation+"/github:workflows github_workflow")
+	assert.Contains(t, now, testInstallation+"/github:tokens github_app_token_scope")
+	assert.Contains(t, now, testInstallation+"/github:installations github_app_installation")
+	assert.Contains(t, now, testInstallation+"/github:installations github_app_grant")
+}
+
+// During a rolling deploy a worker of the previous release can join this
+// release's parts. It claims the installation's workflows and token scopes
+// on workflow_assets, so a part still writes it, as the per-type counts
+// summed: without it the claim would be one of zero rows, which no lost
+// payload falls short of.
+func TestPartCarry_KeepsWorkflowAssetsForThePreviousRelease(t *testing.T) {
+	estate := newDerivationEstate(t, map[string]*derivationRepo{"org/app": newDerivationRepo("tree-1")})
+	c := newTestCollector(estate.srv)
+	part, err := c.CollectScopes(context.Background(), derivationConfig(t), []string{"org/app"})
+	require.NoError(t, err)
+	var carry struct {
+		WorkflowAssets *int           `json:"workflow_assets"`
+		WorkflowCounts map[string]int `json:"workflow_counts"`
+	}
+	require.NoError(t, json.Unmarshal(part.Carry, &carry))
+	require.NotNil(t, carry.WorkflowAssets)
+	sum := 0
+	for _, n := range carry.WorkflowCounts {
+		sum += n
+	}
+	require.Positive(t, sum, "fixture: the repository has workflow rows")
+	require.Equal(t, sum, *carry.WorkflowAssets)
+
+	// The join counts per type and ignores the sum.
+	res, err := New().Join(context.Background(), nil, []collect.Part{{Scopes: []string{testInstallation}, Carry: []byte(
+		`{"installation":true,"installation_id":"` + testInstallation + `","workflows_complete":true,"workflow_counts":{"github_workflow":2},"workflow_assets":99}`)}}, nil)
+	require.NoError(t, err)
+	for _, se := range res.CompletedEnumerations {
+		if se.Scope == testInstallation+"/github:workflows" && se.Types[0] == "github_workflow" {
+			require.Equal(t, 2, se.Count)
+		}
+	}
+}
+
+// A token scope's id names the App grant it resolved to, so a batch whose
+// App inventory read was not complete writes unresolved ids for the same
+// tokens. Claimed on that batch, the token scopes would retire every stored
+// resolved id and close its findings as resource-gone: the installation
+// claims them only when every part's App read was complete.
+func TestJoin_TokenClaimNeedsEveryPartsAppRead(t *testing.T) {
+	inst := `{"installation":true,"installation_id":"` + testInstallation + `","workflows_complete":true,"workflow_counts":{},"app_coverage":"complete","app_installations":1}`
+	claims := func(batchCoverage string) []string {
+		batch := `{"installation_id":"` + testInstallation + `","workflows_complete":true,"workflow_counts":{"github_app_token_scope":1}`
+		if batchCoverage != "" {
+			batch += `,"app_coverage":"` + batchCoverage + `"`
+		}
+		batch += `}`
+		res, err := New().Join(context.Background(), nil, []collect.Part{
+			{Scopes: []string{testInstallation}, Carry: []byte(inst)},
+			{Scopes: []string{"org/app"}, Carry: []byte(batch)},
+		}, nil)
+		require.NoError(t, err)
+		var scopes []string
+		for _, se := range res.CompletedEnumerations {
+			scopes = append(scopes, se.Scope+" "+strings.Join(se.Types, ","))
+		}
+		return scopes
+	}
+	tokens := testInstallation + "/github:tokens github_app_token_scope"
+	assert.Contains(t, claims("complete"), tokens)
+	for _, coverage := range []string{"partial", "unknown", ""} {
+		got := claims(coverage)
+		assert.NotContains(t, got, tokens, coverage)
+		assert.Contains(t, got, testInstallation+"/github:workflows github_workflow", "the workflows still stand: their ids do not rest on the App read")
+		assert.Contains(t, got, testInstallation+"/github:installations github_app_installation", "the installation part's own App read was complete")
+	}
 }

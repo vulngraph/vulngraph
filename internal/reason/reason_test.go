@@ -514,6 +514,7 @@ func TestBuildPrompt_EveryStringFieldIsFenced(t *testing.T) {
 			ResourceType: "canary-resource-type",
 			CheckID:      "canary-check-id",
 			Score:        50, ScoreBand: "monitor",
+			MustFixClass: "elevated", MustFixReason: "canary-must-fix-reason",
 		},
 		Provenance: respond.Provenance{
 			Owner: "canary-owner", Environment: "canary-env", SourceRepo: "canary-source-repo",
@@ -561,6 +562,7 @@ func TestBuildPrompt_EveryStringFieldIsFenced(t *testing.T) {
 		"canary-supplychain-repo", "canary-peer-title",
 		"canary-resource-type", "canary-check-id", "canary-source-repo",
 		"canary-cve-id", "canary-fixed-version", "canary-peer-check-id",
+		"canary-must-fix-reason",
 	}
 	for _, c := range canaries {
 		require.Contains(t, p, c, "canary must appear in the prompt at all")

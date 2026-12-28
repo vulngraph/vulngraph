@@ -75,7 +75,7 @@ func TestRunCypher_CountOfAPrunedTypeSaysHowMuchTheGraphHolds(t *testing.T) {
 // read as "the graph holds every one".
 func TestPrunedCoverage_UnreadComparisonIsUnknown(t *testing.T) {
 	ctx := context.Background()
-	types := []string{"security_group"}
+	types := explore.TypeFilter{Types: []string{"security_group"}}
 
 	h := &Handler{assetSummary: typeSummary{err: errors.New("clickhouse down")}}
 	w := h.prunedCoverage(ctx, &perTypeCypher{}, types)
@@ -99,7 +99,7 @@ func TestPrunedCoverage_ScopedCallerGetsNoEstateCounts(t *testing.T) {
 	require.True(t, ok)
 	ctx := estatescope.With(context.Background(), sc)
 	cy := &perTypeCypher{loaded: map[string]int64{"security_group": 298}}
-	w := (&Handler{assetSummary: typeSummary{}}).prunedCoverage(ctx, cy, []string{"security_group"})
+	w := (&Handler{assetSummary: typeSummary{}}).prunedCoverage(ctx, cy, explore.TypeFilter{Types: []string{"security_group"}})
 	require.Len(t, w, 1)
 	require.NotContains(t, w[0], "368")
 	require.Contains(t, w[0], "limited to some")
@@ -110,6 +110,6 @@ func TestPrunedCoverage_ScopedCallerGetsNoEstateCounts(t *testing.T) {
 // has the shape of an asset type.
 func TestPrunedCoverage_RefusesTypesThatAreNotNames(t *testing.T) {
 	cy := &perTypeCypher{}
-	require.Empty(t, (&Handler{assetSummary: typeSummary{}}).prunedCoverage(context.Background(), cy, []string{"x' OR 1=1 //"}))
+	require.Empty(t, (&Handler{assetSummary: typeSummary{}}).prunedCoverage(context.Background(), cy, explore.TypeFilter{Types: []string{"x' OR 1=1 //"}}))
 	require.Empty(t, cy.queries)
 }

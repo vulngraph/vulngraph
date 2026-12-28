@@ -39,12 +39,13 @@ INSERT INTO reasoning_cache (
     finding_id, fingerprint, plan_action_class, plan_summary, plan_rationale, outcome,
     confidence_band, confidence_score, effective_n, sample_count, blast_radius, blast_radius_known,
     cove_concerns, decided_at, safety_band, escalation_reason, context_fingerprint,
-    blast_radius_lower_bound, logic_version, evidence_fingerprint
+    blast_radius_lower_bound, logic_version, evidence_fingerprint, reuse_fingerprint
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)
 ON CONFLICT (finding_id) DO UPDATE SET
     fingerprint        = EXCLUDED.fingerprint,
     context_fingerprint = EXCLUDED.context_fingerprint,
+    reuse_fingerprint  = EXCLUDED.reuse_fingerprint,
     evidence_fingerprint = EXCLUDED.evidence_fingerprint,
     plan_action_class  = EXCLUDED.plan_action_class,
     plan_summary       = EXCLUDED.plan_summary,
@@ -65,9 +66,12 @@ ON CONFLICT (finding_id) DO UPDATE SET
 
 -- name: ListStaleReasoning :many
 -- Findings whose cached plan was decided under another reasoning logic
--- version than the current one, oldest decision first: what the stale-reason
--- sweep re-decides, a bounded window per run.
-SELECT finding_id FROM reasoning_cache
+-- version than the current one: what the stale-reason sweep re-decides, a
+-- bounded window per run. Decisions awaiting a governor come first (a stale
+-- card cannot be approved until it is decided again), then oldest decision
+-- first.
+SELECT finding_id, (outcome IN ('parked_for_approval', 'escalated'))::boolean AS pending
+FROM reasoning_cache
 WHERE logic_version <> $1
-ORDER BY decided_at
+ORDER BY pending DESC, decided_at
 LIMIT $2;

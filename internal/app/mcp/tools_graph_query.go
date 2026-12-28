@@ -167,7 +167,7 @@ func (h *Handler) registerGraphQuery(graph GraphExplorer, cypher GraphCypher) {
 			default:
 				result, runErr := graph.Run(ctx, spec)
 				if runErr == nil {
-					warnings := append(specPathWarnings(q, spec), h.prunedCoverage(ctx, cypher, spec.Seed.Types)...)
+					warnings := append(specPathWarnings(q, spec), h.prunedCoverage(ctx, cypher, explore.TypeFilter{Types: spec.Seed.Types, Asked: explore.QuestionTypes(q)})...)
 					return graphQueryResponse{Result: result, TranslationPath: pathSpec, Spec: &spec, Warnings: warnings}, nil
 				}
 				if !errors.Is(runErr, explore.ErrNoSeed) {
@@ -191,7 +191,10 @@ func (h *Handler) registerGraphQuery(graph GraphExplorer, cypher GraphCypher) {
 			if a := tr.AdminUnconfirmed; a != nil && a.Note() != "" {
 				warnings = append(warnings, a.Note())
 			}
-			warnings = append(warnings, h.prunedCoverage(ctx, cypher, explore.CoverageTypes(tr.Cypher))...)
+			// The question's own type names are compared too, so a query that
+			// answers with another type (rds_instance for "rds clusters") says
+			// so, as the Explore page's Ask AI does.
+			warnings = append(warnings, h.prunedCoverage(ctx, cypher, explore.NLCoverage(q, tr.Cypher))...)
 			return graphQueryResponse{
 				Result: result, TranslationPath: pathCypher, Cypher: tr.Cypher, SpecSkipped: skipped,
 				Warnings: warnings,

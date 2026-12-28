@@ -72,6 +72,28 @@ test("ask-in-English generates Cypher, runs it, and shows the query", async () =
   expect(await screen.findByText("group by")).toBeInTheDocument();
 });
 
+// Ask AI on the Graph page shows the coverage caveat MCP graph_query gives
+// the same answer, once, beside the result it lands.
+test("ask-in-English shows the answer's coverage warnings once", async () => {
+  const w = "the question names rds_cluster, but the query filters on rds_instance instead: its answer is not a count or list of rds_cluster";
+  server.use(
+    meHandler("viewer"),
+    http.post("/api/graph/nl", () =>
+      HttpResponse.json({
+        nodes: [], edges: [], truncated: false, columns: ["n"], rows: [{ n: 51 }],
+        generated_cypher: "MATCH (a:Asset {type: 'rds_instance'}) RETURN count(a) AS n",
+        interpretation: "", not_applied: [], unapplied_filters: [], confirmed_only_exposure: false, warnings: [w],
+      }),
+    ),
+  );
+  renderApp("/investigate/graph");
+  const input = await screen.findByPlaceholderText(/internet-exposed assets/);
+  fireEvent.change(input, { target: { value: "how many rds clusters are there" } });
+  fireEvent.click(screen.getByRole("button", { name: /Ask AI/ }));
+  expect(await screen.findByText(w)).toBeInTheDocument();
+  expect(screen.getAllByText(w)).toHaveLength(1);
+});
+
 test("aggregate query renders a scalar value, not an empty graph", async () => {
   server.use(
     meHandler("viewer"),

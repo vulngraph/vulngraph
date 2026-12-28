@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/vulngraph/vulngraph/internal/app/belief"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
@@ -37,6 +38,10 @@ type clustersResult struct {
 	Items       []finding.ClusterResponse `json:"items"`
 }
 
+// clusterArgs are list_finding_clusters' string filters, read as the query
+// GET /api/findings/clusters takes; checks is a list, joined apart.
+var clusterArgs = listArgs{strs: []string{"source", "band", "q", "provider", "category"}}
+
 // WithFindingClusters registers the read-only list_finding_clusters tool.
 func (h *Handler) WithFindingClusters(r FindingClusterReader) *Handler {
 	h.register(tool{
@@ -49,27 +54,41 @@ func (h *Handler) WithFindingClusters(r FindingClusterReader) *Handler {
 			"whether it is known exploited, and when it was last detected. total_checks (and total) is the true number of cluster rows (a privilege-escalation check is split per granting policy statement, granted_by, so it counts once per grant); " +
 			"truncated true means more checks exist than items: page on with cursor (next_cursor of the previous page, present while more remain). The counts come first. " +
 			"Optional source narrows it. Optional band (page, high, pipeline or monitor) keeps only the findings of that score band, as the Findings page's band=monitor link from Home does: its groups' instances add up to get_findings_summary's by_band count of the band. " +
+			"Optional q, provider, category and checks narrow the groups as the grouped Findings view's search, provider, type and check-set filters do, on the server before the cap, with the same rules as GET /api/findings/clusters. " +
 			"Not available to a credential limited to some accounts: the groups cover the whole estate.",
 		InputSchema: objSchema(map[string]any{
-			"source": strProp("only checks of this source (cspm, supply_chain; nuclei is historical); an unknown source is refused with the known ones"),
-			"band":   strProp("only the findings of this score band: page, high, pipeline or monitor"),
-			"limit":  intProp(fmt.Sprintf("max checks returned (1-%d, default %d)", maxRowLimit, defaultRowLimit)),
-			"cursor": strProp("next_cursor of the previous page"),
+			"source":   strProp("only checks of this source (cspm, supply_chain; nuclei is historical); an unknown source is refused with the known ones"),
+			"band":     strProp("only the findings of this score band: page, high, pipeline or monitor"),
+			"q":        strProp("the grouped Findings view's search: text in the title, check or resource (2-200 characters)"),
+			"provider": strProp("only findings of this provider, as the Findings page provider filter (aws, azure, cloudflare, gcp, github, google, kubernetes, oci, okta or unknown)"),
+			"category": strProp("only findings of this type, the Findings page's type filter: privesc, k8s, exposure, dns, cert, vulnerability, network or audit"),
+			"checks":   strListProp("only these exact check ids (at most 200), as a Findings link that names its checks"),
+			"limit":    intProp(fmt.Sprintf("max checks returned (1-%d, default %d)", maxRowLimit, defaultRowLimit)),
+			"cursor":   strProp("next_cursor of the previous page"),
 		}),
 		handler: func(ctx context.Context, args map[string]any) (any, error) {
-			source, err := optionalString(args, "source")
-			if err != nil {
-				return nil, fmt.Errorf("list_finding_clusters: %w", err)
-			}
 			if err := enumArg(args, "source", finding.KnownSources()); err != nil {
-				return nil, fmt.Errorf("list_finding_clusters: %w", err)
-			}
-			band, err := optionalString(args, "band")
-			if err != nil {
 				return nil, fmt.Errorf("list_finding_clusters: %w", err)
 			}
 			if err := enumArg(args, "band", finding.ClusterBands()); err != nil {
 				return nil, fmt.Errorf("list_finding_clusters: %w", err)
+			}
+			// The filters go through the REST endpoint's own parser, so the
+			// tool narrows exactly as the grouped view does.
+			q, err := clusterArgs.query(args)
+			if err != nil {
+				return nil, fmt.Errorf("list_finding_clusters: %w", err)
+			}
+			if raw, present := args["checks"]; present && raw != nil {
+				checks, err := stringList(args, "checks")
+				if err != nil {
+					return nil, fmt.Errorf("list_finding_clusters: %w: %s", errInvalidParams, err)
+				}
+				q.Set("checks", strings.Join(checks, ","))
+			}
+			f, page, err := finding.ParseClusterFilter(q)
+			if err != nil {
+				return nil, fmt.Errorf("list_finding_clusters: %w: %s", errInvalidParams, err)
 			}
 			limit, err := rowLimit(args)
 			if err != nil {
@@ -83,14 +102,17 @@ func (h *Handler) WithFindingClusters(r FindingClusterReader) *Handler {
 			if err != nil {
 				return nil, fmt.Errorf("list_finding_clusters: %w", err)
 			}
-			clusters, total, err := r.Clusters(ctx, finding.Filter{Source: source, Limit: limit}, finding.ClusterPage{Offset: offset, Band: band})
+			f.Limit = limit
+			clusters, total, err := r.Clusters(ctx, f, finding.ClusterPage{Offset: offset, Band: page.Band})
 			if err != nil {
 				return nil, fmt.Errorf("list_finding_clusters: %w", err)
 			}
 			if len(clusters) == 0 && offset > 0 {
 				// The total rides on the rows, so a page past the end has
 				// none: read it from the first row instead of reporting 0.
-				_, total, err = r.Clusters(ctx, finding.Filter{Source: source, Limit: 1}, finding.ClusterPage{Band: band})
+				first := f
+				first.Limit = 1
+				_, total, err = r.Clusters(ctx, first, finding.ClusterPage{Band: page.Band})
 				if err != nil {
 					return nil, fmt.Errorf("list_finding_clusters: %w", err)
 				}
@@ -119,9 +141,10 @@ func offsetCursor(cursor string) (int, error) {
 	return n, nil
 }
 
-// BeliefReader reads the current belief on a finding. *belief.Service implements it.
+// BeliefReader reads the current belief on a finding, with whether the
+// finding is still open. *belief.Service implements it.
 type BeliefReader interface {
-	Get(ctx context.Context, findingID string) (belief.Belief, error)
+	Current(ctx context.Context, findingID string) (belief.Current, error)
 }
 
 // WithBeliefs registers the read-only get_finding_belief tool. It is a tool of
@@ -133,7 +156,10 @@ func (h *Handler) WithBeliefs(r BeliefReader) *Handler {
 		Annotations: annRead,
 		Description: "The adjudicator's current belief on one finding, as GET /api/beliefs/{finding_id}: its claim, the severity and confidence it reached, " +
 			"its status and provenance, and the evidence it cites. A belief is a judgement with its grounds, not a fact: weigh the evidence. " +
-			"A finding with no belief yet is an error (not adjudicated), never a clean verdict.",
+			"A finding with no belief yet is an error (not adjudicated), never a clean verdict. " +
+			"finding_state says whether the finding is still open: resolved means it was closed after the belief was formed (finding_resolved_at, resolution_reason), " +
+			"so superseded is true and the claim and evidence describe the finding as it was, not now (an \"active path\" there is no longer a current claim); " +
+			"unknown means the finding could not be read, never that it is open.",
 		InputSchema: objSchema(map[string]any{"finding_id": strProp("the finding id")}, "finding_id"),
 		handler: func(ctx context.Context, args map[string]any) (any, error) {
 			id, err := optionalString(args, "finding_id")
@@ -143,7 +169,7 @@ func (h *Handler) WithBeliefs(r BeliefReader) *Handler {
 			if id == "" {
 				return nil, fmt.Errorf("get_finding_belief: %w: finding_id is required", errInvalidParams)
 			}
-			b, err := r.Get(ctx, id)
+			b, err := r.Current(ctx, id)
 			if errors.Is(err, belief.ErrNotFound) {
 				return nil, errNotFound("belief for finding", id)
 			}

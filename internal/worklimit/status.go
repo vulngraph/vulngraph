@@ -54,6 +54,11 @@ type Status struct {
 	// Waiting is the admissions waiting in process right now, for a slot, a
 	// turn or headroom. Deferred does not count them.
 	Waiting int `json:"waiting"`
+	// MeasuredElsewhere marks an unknown reading that is unknown by design:
+	// the answering process runs no sync or enrich work, so those lanes'
+	// capacity is measured by the processes that run them. It is no alarm,
+	// and never a reading that they keep up.
+	MeasuredElsewhere bool `json:"measured_elsewhere,omitempty"`
 }
 
 // Sample includes the whole container, including native allocations and the

@@ -530,6 +530,25 @@ func TestRecordDeletionSignal_UnknownCandidatesPublishNoZero(t *testing.T) {
 		"the collector still ran, so its proven enumerations are still stamped")
 }
 
+// A family claimed type by type is one scope with one gauge series, whose
+// enumerated count is every type's rows, not the last claim's.
+func TestRecordDeletionSignal_TypeByTypeClaimsSumIntoOneScope(t *testing.T) {
+	res := collect.Result{}
+	res.MarkComplete("123/github:workflows", []string{"github_workflow"}, 5)
+	res.MarkComplete("123/github:workflows", []string{"github_workflow_reference"}, 2)
+	res.MarkComplete("123/github:workflows", []string{"declared_ci_access"}, 1)
+	m := obs.New()
+	recordDeletionSignal(m, "conn-1", res, 0, false, time.Now())
+	require.Equal(t, 1, testutil.CollectAndCount(m.Registry(), "graph_sync_scope_enumerated_assets"))
+	families, err := m.Registry().Gather()
+	require.NoError(t, err)
+	for _, f := range families {
+		if f.GetName() == "graph_sync_scope_enumerated_assets" {
+			require.InDelta(t, 8, f.GetMetric()[0].GetGauge().GetValue(), 0)
+		}
+	}
+}
+
 // A per-repository scope licenses deletion for that repository's declared rows
 // only: not a sibling repository's, not a row stored without a repository, and
 // not the repository's rows of another kind. It is also not published per
@@ -696,7 +715,7 @@ func TestEvaluateForget_DropsDeliveryMismatchNotConnectorPartial(t *testing.T) {
 	require.Equal(t, "eu-west-1/ec2:instances", f.sw.Scope[0].Scope)
 
 	want := `
-		# HELP graph_forget_refusals_total Scope evaluations refused, by reason (relative_cap, absolute_cap, enumeration_shrank, unconfirmed, population_too_small, edge_truncated, edge_health_unknown, not_enforceable, delivery_mismatch). Low cardinality on purpose: this is the series that says WHICH guard is doing the work, and a permanently dominant reason is either the correct answer for this estate or a threshold that needs calibration. delivery_mismatch is not a Decide() refusal — it fires in the caller (jobs.evaluateForget), before a scope is even handed to Decide, when a collector declared a scope complete but the assets it claimed never reached collect.Result.Assets (the claim/payload divergence a panic between MarkComplete and the assets append can produce).
+		# HELP graph_forget_refusals_total Scope evaluations refused, by reason (relative_cap, absolute_cap, enumeration_shrank, unconfirmed, population_too_small, edge_truncated, edge_health_unknown, not_enforceable, accounts_share_scope, delivery_mismatch). Low cardinality on purpose: this is the series that says WHICH guard is doing the work, and a permanently dominant reason is either the correct answer for this estate or a threshold that needs calibration. delivery_mismatch is not a Decide() refusal — it fires in the caller (jobs.evaluateForget), before a scope is even handed to Decide, when a collector declared a scope complete but the assets it claimed never reached collect.Result.Assets (the claim/payload divergence a panic between MarkComplete and the assets append can produce).
 		# TYPE graph_forget_refusals_total counter
 		graph_forget_refusals_total{refusal="delivery_mismatch"} 1
 	`

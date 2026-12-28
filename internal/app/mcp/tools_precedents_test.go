@@ -97,6 +97,22 @@ func TestGetAssetContext_PrecedentsAreBoundedAndUnknownWhenUnread(t *testing.T) 
 	assert.Contains(t, text, "precedents could not be read")
 }
 
+func TestPrecedents_TruncatedAtEitherLimit(t *testing.T) {
+	for _, tc := range []struct {
+		checks    []string
+		truncated bool
+	}{
+		{[]string{"a", "b"}, false},
+		{[]string{"a", "b", "c", "d", "e", "f"}, true},
+		{make([]string, 100), true},
+	} {
+		out := map[string]any{}
+		h := newHandler().WithPrecedents(&recordingPrecedents{})
+		h.addPrecedents(context.Background(), out, asset.Asset{ID: "a"}, &checkLister{checks: tc.checks})
+		require.Equal(t, tc.truncated, out["code_fix_precedents"].(map[string]any)["truncated"])
+	}
+}
+
 func TestGetAssetContext_NoPrecedentsKeyWhenTheFlowIsOff(t *testing.T) {
 	assert.NotContains(t, assetContext(t, adminCtx(), newHandler()), "code_fix_precedents")
 }

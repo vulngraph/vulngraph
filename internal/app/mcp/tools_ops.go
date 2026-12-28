@@ -77,6 +77,9 @@ func (h *Handler) WithDriftEvents(r DriftEventReader) *Handler {
 			if err != nil {
 				return nil, fmt.Errorf("list_drift_events: %w", err)
 			}
+			if read.ContextFailed {
+				return nil, fmt.Errorf("list_drift_events: drift context query failed")
+			}
 			events := make([]asset.DriftEvent, 0, len(read.Events))
 			_, scoped := estatescope.From(ctx)
 			unknownAccount := 0

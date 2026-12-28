@@ -43,7 +43,7 @@ func TestInvestigate_SummaryRiskIsTheWorstFindingScore(t *testing.T) {
 
 // An enriched finding scored 0 is a measured 0, never "unmeasured".
 func TestFindingRiskPart_EnrichedZeroIsMeasured(t *testing.T) {
-	scoredZero := []finding.Finding{{ID: "f1", Score: 0, EnrichedAt: time.Now()}}
+	scoredZero := []finding.Finding{{ID: "f1", Score: 0, ScoreBand: "monitor", EnrichedAt: time.Now()}}
 	require.Equal(t, "worst finding score 0/100", findingRiskPart(scoredZero, false))
 }
 

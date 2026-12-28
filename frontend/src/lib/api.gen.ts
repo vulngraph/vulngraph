@@ -3294,6 +3294,7 @@ export interface components {
             must_fix_count: number;
             /** @description Open findings deduplicated by check id (CVE). */
             issues: number;
+            /** @description False: issues is an exact distinct count even when the issue-key list is capped. */
             issues_at_least: boolean;
         };
         /** @description Where a package or container image is: counts of fresh locations, the running verdict and the top locations. known false means it could not be read (unknown_reason says why); the counts are then not measurements. running is yes when a workload runs an image that ships the package (or the image itself); no only when every location is an image none of which runs and the workload inventory is complete; otherwise unknown with running_why (installed on hosts, whose processes are not collected; only a repository dependency; a workload-inventory gap; or no location recorded). */
@@ -3600,6 +3601,8 @@ export interface components {
             fixed_version?: string;
             severity: string;
             score: number;
+            /** @description False when enrichment is stale or has not run: the score is not a current measurement. */
+            score_known: boolean;
             score_band?: string;
             known_exploited: boolean;
             /** @description False when the suppression lookup failed or is not wired: is_suppressed and exception_expired are then unmeasured. */
@@ -3624,19 +3627,34 @@ export interface components {
             count_at_least: boolean;
             /** @description Why count_at_least is true. packages_truncated: the package list was cut; inventory_unknown: not a complete observation; cve_not_matchable: the packages cannot all be matched against an advisory feed (cve_gap says why); coverage_gap: the image has an open coverage finding (some packages were not matched or inventoried). */
             lower_bound_reasons: ("packages_truncated" | "inventory_unknown" | "cve_not_matchable" | "coverage_gap")[];
-            /** @description Suppressed findings among top; meaningful only when every top row has suppression_known. total includes suppressed findings. */
+            /** @description Suppressed findings among top, measured only when suppressed_known is true. total includes suppressed findings. */
             top_suppressed_count: number;
+            /** @description False when the suppression lookup failed or is not wired: top_suppressed_count 0 is then unmeasured, not "none suppressed". True when top is empty. */
+            suppressed_known: boolean;
             /** @description Open findings on the asset's packages, suppressed ones included. */
             total: number;
             by_severity: {
                 [key: string]: number;
             };
+            /** @description Open findings flagged known-exploited by the CISA KEV catalog; measured only when kev_known is true. */
             known_exploited_count: number;
-            /** @description Open findings enrichment has not scored yet; max_score ignores them. */
+            /** @description False when catalog or finding coverage is unknown. A zero count or false flag then does not mean none are known exploited; kev_unknown_reason says why. */
+            kev_known: boolean;
+            /**
+             * @description Why kev_known is false: the feed is switched off, the catalog has not been recorded, its state is unread or unwired, or coverage of the findings is unmeasured.
+             * @enum {string}
+             */
+            kev_unknown_reason?: "kev_feed_disabled" | "kev_catalog_not_fetched" | "kev_state_unread" | "kev_state_not_wired" | "kev_refresh_incomplete" | "kev_refresh_stale" | "kev_coverage_unmeasured";
+            /**
+             * Format: date-time
+             * @description Last successful KEV refresh, if any; findings created afterward may not have been checked.
+             */
+            kev_refreshed_at: string | null;
+            /** @description Open findings with missing or stale scores; max_score is then a stored, potentially incomplete maximum. */
             unscored_count: number;
             max_score: number;
             max_score_band?: string;
-            /** @description The highest-scoring findings, known-exploited first on a tie. */
+            /** @description The highest-scoring findings, known-exploited first on a tie. A finding with score_known false has no current score. */
             top: components["schemas"]["PackageFindingEntry"][];
         };
         AssetChange: {
@@ -3653,6 +3671,8 @@ export interface components {
             changes: components["schemas"]["AssetChange"][];
             /** @description False when a sweep's changes to the asset were not recorded (a history_gap row among the changes): the rows older than it may no longer be current. */
             complete: boolean;
+            /** @description True when the history exceeds the first 100 stored rows. */
+            truncated: boolean;
         };
         /** @description Either purl, or ecosystem (os or a language ecosystem), name and version. */
         PackageInventoryPackage: {
@@ -3873,6 +3893,10 @@ export interface components {
             mark_asset_id: string;
             /** @description How far back the summaries look. */
             window_days: number;
+            /** @description False: sensor coverage over the window is not measured. */
+            coverage_known: boolean;
+            /** @enum {string} */
+            coverage_unknown_reason: "sensor_coverage_unmeasured";
             events: components["schemas"]["RuntimeEventSummary"][];
             /** @description True when more rules exist than the 50 returned: the list is a lower bound. */
             has_more: boolean;
@@ -4247,6 +4271,8 @@ export interface components {
             title: string;
             severity: string;
             score: number;
+            /** @description False for missing or stale scores. */
+            score_known: boolean;
             check_id: string;
             must_fix_class: string;
             must_fix_reason?: string;
@@ -4640,6 +4666,8 @@ export interface components {
             by_owner: {
                 [key: string]: number;
             };
+            /** @description False if owner alias groups could not be read; counts may not be folded by alias. */
+            owner_config_known: boolean;
             /** @description Open findings per classified environment (prod, staging, dev, unknown); the `not_enriched` key counts findings enrichment has not stamped yet (not a filter value, and not `unknown`, which is a classified verdict). */
             by_environment: {
                 [key: string]: number;
@@ -4665,6 +4693,10 @@ export interface components {
             top_finding_id?: string;
             /** @description Highest enriched score across the cluster's instances. */
             max_score: number;
+            /** @description False when any instance lacks a current score. */
+            max_score_known: boolean;
+            /** @description Instances with missing or stale scores. */
+            unscored_count: number;
             worst_band?: components["schemas"]["ScoreBand"];
             /** @description Total findings in the cluster. */
             instances: number;
@@ -4682,6 +4714,10 @@ export interface components {
         };
         /** @description Findings grouped by check — one row per check, worst-score first. */
         FindingClusters: {
+            /** @description The page does not include every matching cluster. */
+            truncated: boolean;
+            /** @description Number of matching clusters before pagination. */
+            total_checks: number;
             items: components["schemas"]["FindingCluster"][];
         };
         CostAtRiskResource: {
@@ -5093,7 +5129,9 @@ export interface components {
                 /** @description Why the deploying-repo link was graded below high. */
                 source_reason?: string;
                 /** @description Repos holding the strongest deploy link: 0 none, 1 source_repo, more than 1 an unresolved tie (source_repo is then absent). */
-                source_candidates?: number;
+                source_candidates: number;
+                /** @description False when deployment lineage was not read. */
+                source_candidates_known: boolean;
                 /** @description The environment classifier's verdict, which the safety band decides on; environment above carries the same value. */
                 classified_environment?: string;
                 /** @description The evidence the classifier used. */
@@ -5141,7 +5179,9 @@ export interface components {
                 title?: string;
                 /** @description The peer's own detection severity, as its page shows it; score_band is its enriched score's band. */
                 severity?: string;
-                score?: number;
+                score: number;
+                /** @description False for missing or stale scores. */
+                score_known: boolean;
                 score_band?: string;
             }[];
         };
@@ -6470,6 +6510,8 @@ export interface components {
             title: string;
             severity: string;
             score: number;
+            /** @description False for missing or stale scores. */
+            score_known: boolean;
             score_band: string;
             must_fix_class: string;
             must_fix_reason: string;

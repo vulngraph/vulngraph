@@ -35,8 +35,16 @@ func TestFeedStatus_UnknownOnFailure(t *testing.T) {
 	now := time.Now()
 	repo.state = RefreshStatus{Known: true, RefreshedAt: &now}
 	require.True(t, svc.FeedStatus(context.Background()).Known)
+	known, reason, refreshedAt := svc.KEVKnown(context.Background())
+	require.False(t, known)
+	require.Equal(t, "kev_coverage_unmeasured", reason)
+	require.Equal(t, &now, refreshedAt)
 	repo.err = errors.New("database down")
 	require.Equal(t, "kev_state_unread", svc.FeedStatus(context.Background()).Reason)
+	known, reason, refreshedAt = svc.KEVKnown(context.Background())
+	require.False(t, known)
+	require.Equal(t, "kev_state_unread", reason)
+	require.Nil(t, refreshedAt)
 }
 
 func TestAdditionsHandler_FeedStatus(t *testing.T) {

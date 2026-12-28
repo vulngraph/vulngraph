@@ -18,8 +18,9 @@ type SummaryResponse struct {
 	Unenriched int `json:"unenriched"`
 	// Owner/environment facets: SummaryNotEnrichedKey is the not-yet-resolved
 	// bucket (stored ""), "unowned" the resolved-to-nobody one.
-	ByOwner       map[string]int `json:"by_owner"`
-	ByEnvironment map[string]int `json:"by_environment"`
+	ByOwner          map[string]int `json:"by_owner"`
+	OwnerConfigKnown bool           `json:"owner_config_known"`
+	ByEnvironment    map[string]int `json:"by_environment"`
 	// ByMustFixClass counts findings per must-fix class; the findings with no
 	// class are keyed MustFixClassUnknown, the value the class filter takes.
 	ByMustFixClass map[string]int `json:"by_must_fix_class"`
@@ -40,7 +41,7 @@ type SummaryResponse struct {
 func NewSummaryResponse(sum Summary) SummaryResponse {
 	resp := SummaryResponse{
 		Total: sum.Total, BySeverity: map[string]int{}, ByBand: sum.ByBand, Unenriched: sum.Unenriched,
-		ByOwner: namedCounts(sum.ByOwner), ByEnvironment: namedCounts(sum.ByEnvironment),
+		ByOwner: namedCounts(sum.ByOwner), OwnerConfigKnown: sum.OwnerConfigKnown, ByEnvironment: namedCounts(sum.ByEnvironment),
 		ByMustFixClass: classCounts(sum.ByMustFixClass),
 		QuickWins:      sum.QuickWins, StaleLogic: sum.StaleLogic,
 		RuntimeAlerts: sum.RuntimeAlerts, ComputedAt: sum.ComputedAt.UTC(),

@@ -239,7 +239,7 @@ components:
 
     AssetRuntimeEvents:
       type: object
-      required: [asset_id, mark_asset_id, window_days, events, has_more, expectations_known]
+      required: [asset_id, mark_asset_id, window_days, events, has_more, expectations_known, coverage_known, coverage_unknown_reason]
       properties:
         asset_id: { type: string }
         mark_asset_id:
@@ -250,6 +250,8 @@ components:
             in the inventory. A mark on a pod's workload shows on the pod's page
             and each mark's own `asset_id` names where it is stored.
         window_days: { type: integer, description: 'How far back the summaries look.' }
+        coverage_known: { type: boolean, description: 'False: sensor coverage over the window is not measured.' }
+        coverage_unknown_reason: { type: string, enum: [sensor_coverage_unmeasured] }
         events:
           type: array
           items: { $ref: '#/components/schemas/RuntimeEventSummary' }

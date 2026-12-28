@@ -49,6 +49,7 @@ const sampleCluster = {
   severity: "high",
   source: "cspm",
   max_score: 84,
+  max_score_known: true, unscored_count: 0,
   worst_band: "page",
   instances: 12,
   resources: 9,
@@ -69,6 +70,14 @@ test("groups findings by check as a decision card in the All view", async () => 
   expect(screen.getByText("KEV")).toBeInTheDocument();
   // Resource count now renders as a teal pill showing just the number
   expect(screen.getByText("9")).toBeInTheDocument();
+});
+
+test("a cluster with unscored findings does not present its maximum as current", async () => {
+  server.use(meHandler("viewer"), ...grouped([{ ...sampleCluster, max_score_known: false, unscored_count: 1 }]));
+  renderApp("/investigate/findings");
+  await openAllView();
+  expect(await screen.findByText("unknown")).toBeInTheDocument();
+  expect(screen.queryByText("84")).not.toBeInTheDocument();
 });
 
 test("a band filter on the grouped view keeps that band and every band above it", async () => {

@@ -357,7 +357,10 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	runtimeEventRepo := runtimeevent.NewCHRepo(ch)
 	runtimeExpectRepo := runtimeevent.NewExpectationPGRepo(pool)
 	runtimeEventReader := runtimeevent.NewReader(runtimeEventRepo, assetSvc).WithExpectations(runtimeExpectRepo)
-	packageRollupSvc := finding.NewPackageRollupService(assetSvc, findingRepo).WithSuppressions(suppressSvc)
+	kevRepo := kevwatch.NewPGRepo(pool)
+	kevSvc := kevwatch.NewService(kevRepo).WithFeedEnabled(feeds.KEV)
+	packageRollupSvc := finding.NewPackageRollupService(assetSvc, findingRepo).WithSuppressions(suppressSvc).
+		WithKEVFeed(kevSvc)
 	assetCtxSvc := assetctx.NewService(assetSvc, findingSvc).WithFindingCounts(findingSvc).WithSuppressions(suppressSvc).WithNotes(noteSvc).WithKnowledge(noteSvc).
 		WithRuntimeEvents(runtimeEventReader).WithWorkloads(assetSvc, findingSvc).WithRuntimeImpact(assetSvc).
 		WithFixLocations(assetSvc, ownerTagKeys(getenv)).WithPackageFindings(packageRollupSvc).WithRisk(assetRisk)
@@ -593,7 +596,6 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	// investigate_resource's summary.
 	advisoryChecks := osv.NewCheckReader(sqlcgen.New(pool), assetSvc)
 	assetCtxSvc.WithAdvisoryChecks(advisoryChecks)
-	kevSvc := kevwatch.NewService(kevwatch.NewPGRepo(pool)).WithFeedEnabled(feeds.KEV)
 	exploreHandler := func() *explore.Handler {
 		h := explore.NewHandler(exploreSvc, cypherRunner)
 		qs := make([]explore.NamedQueryEntry, len(graphstore.NamedQueries))

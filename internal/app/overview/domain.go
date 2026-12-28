@@ -39,6 +39,8 @@ type FindingsSection struct {
 	Open            int            `json:"open"`
 	BySeverity      map[string]int `json:"by_severity"`
 	ByBand          map[string]int `json:"by_band"`
+	Unbanded        int            `json:"unbanded"`
+	ByBandComplete  bool           `json:"by_band_complete"`
 	TopOwners       []NameCount    `json:"top_owners"`
 	TopEnvironments []NameCount    `json:"top_environments"`
 	// RuntimeAlerts are the open runtime sensor alerts (ADR 103), counted

@@ -432,8 +432,9 @@ type provenanceResp struct {
 	// SourceReason is why the deploying-repo link was graded below high.
 	// SourceCandidates is how many repos hold the strongest link: 0 none, 1
 	// source_repo, more than 1 an unresolved tie (source_repo is then empty).
-	SourceReason     string `json:"source_reason,omitempty"`
-	SourceCandidates int    `json:"source_candidates"`
+	SourceReason          string `json:"source_reason,omitempty"`
+	SourceCandidates      int    `json:"source_candidates"`
+	SourceCandidatesKnown bool   `json:"source_candidates_known"`
 	// ClassifiedEnvironment is the environment classifier's verdict on the
 	// resource, which the safety band decides on; environment above carries
 	// the same value. ClassifiedEnvironmentSource names the evidence.
@@ -468,12 +469,14 @@ type factorResp struct {
 }
 
 type peerResp struct {
-	Type      string `json:"type"`
-	CheckID   string `json:"check_id"`
-	Title     string `json:"title,omitempty"`
-	Severity  string `json:"severity,omitempty"`
-	Score     uint8  `json:"score"`
-	ScoreBand string `json:"score_band,omitempty"`
+	Type     string `json:"type"`
+	CheckID  string `json:"check_id"`
+	Title    string `json:"title,omitempty"`
+	Severity string `json:"severity,omitempty"`
+	Score    uint8  `json:"score"`
+	// ScoreKnown false means the score is stale or was never measured.
+	ScoreKnown bool   `json:"score_known"`
+	ScoreBand  string `json:"score_band,omitempty"`
 }
 
 // Get returns the full context for one finding. Route: GET /api/findings/{id}.
@@ -586,7 +589,7 @@ func ToResponse(fc FindingContext) Response {
 			Region: fc.Provenance.Region, Owner: fc.Provenance.Owner,
 			Environment: fc.Provenance.Environment, AgeBucket: fc.Provenance.AgeBucket,
 			SourceRepo: fc.Provenance.SourceRepo, SourceConfidence: fc.Provenance.SourceConfidence,
-			SourceReason: fc.Provenance.SourceReason, SourceCandidates: fc.Provenance.SourceCandidates,
+			SourceReason: fc.Provenance.SourceReason, SourceCandidates: fc.Provenance.SourceCandidates, SourceCandidatesKnown: fc.Provenance.SourceCandidatesKnown,
 			ClassifiedEnvironment:       string(fc.Provenance.Env.Env),
 			ClassifiedEnvironmentSource: fc.Provenance.Env.Source,
 			EnvironmentNote:             provenanceEnvironmentNote(fc.Provenance.Environment, f.Environment),
@@ -637,7 +640,7 @@ func ToResponse(fc FindingContext) Response {
 		})
 	}
 	for _, p := range fc.Peers {
-		out.Peers = append(out.Peers, peerResp{Type: p.Type, CheckID: p.CheckID, Title: p.Title, Severity: string(p.Severity), Score: p.Score, ScoreBand: p.ScoreBand})
+		out.Peers = append(out.Peers, peerResp{Type: p.Type, CheckID: p.CheckID, Title: p.Title, Severity: string(p.Severity), Score: p.Score, ScoreKnown: p.ScoreKnown, ScoreBand: p.ScoreBand})
 	}
 	if sc := fc.SupplyChain; sc != nil {
 		out.RepositoryLineage = &repositoryLineageResp{

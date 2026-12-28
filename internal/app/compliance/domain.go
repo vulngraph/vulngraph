@@ -439,6 +439,7 @@ type ResourceFinding struct {
 	Title          string `json:"title"`
 	Severity       string `json:"severity"`
 	Score          uint8  `json:"score"`
+	ScoreKnown     bool   `json:"score_known"`
 	ScoreBand      string `json:"score_band"`
 	MustFixClass   string `json:"must_fix_class"`
 	MustFixReason  string `json:"must_fix_reason"`

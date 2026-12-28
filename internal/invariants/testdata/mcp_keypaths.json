@@ -199,6 +199,10 @@
    "Type": "array"
   },
   {
+   "Path": "assets[*].findings.must_fix[*].score_known",
+   "Type": "boolean"
+  },
+  {
    "Path": "assets[*].findings.runtime_alerts",
    "Type": "number"
   },
@@ -229,6 +233,10 @@
   {
    "Path": "assets[*].findings.top[*].score",
    "Type": "number"
+  },
+  {
+   "Path": "assets[*].findings.top[*].score_known",
+   "Type": "boolean"
   },
   {
    "Path": "assets[*].findings.top[*].severity",
@@ -669,6 +677,10 @@
    "Type": "boolean"
   },
   {
+   "Path": "code_fix_precedents.truncated",
+   "Type": "boolean"
+  },
+  {
    "Path": "code_fix_precedents.use",
    "Type": "string"
   },
@@ -981,6 +993,10 @@
    "Type": "boolean"
   },
   {
+   "Path": "package_findings.kev_known",
+   "Type": "boolean"
+  },
+  {
    "Path": "package_findings.known",
    "Type": "boolean"
   },
@@ -1010,6 +1026,10 @@
   },
   {
    "Path": "package_findings.packages_truncated",
+   "Type": "boolean"
+  },
+  {
+   "Path": "package_findings.suppressed_known",
    "Type": "boolean"
   },
   {
@@ -1055,6 +1075,10 @@
   {
    "Path": "package_findings.top[*].score_band",
    "Type": "string"
+  },
+  {
+   "Path": "package_findings.top[*].score_known",
+   "Type": "boolean"
   },
   {
    "Path": "package_findings.top[*].severity",
@@ -2681,6 +2705,14 @@
    "Type": "number"
   },
   {
+   "Path": "findings.by_band_complete",
+   "Type": "boolean"
+  },
+  {
+   "Path": "findings.unbanded",
+   "Type": "number"
+  },
+  {
    "Path": "findings.by_severity",
    "Type": "object"
   },
@@ -3145,6 +3177,10 @@
    "Type": "string"
   },
   {
+   "Path": "peers[*].score_known",
+   "Type": "boolean"
+  },
+  {
    "Path": "peers[*].severity",
    "Type": "string"
   },
@@ -3187,6 +3223,10 @@
   {
    "Path": "provenance.source_candidates",
    "Type": "number"
+  },
+  {
+   "Path": "provenance.source_candidates_known",
+   "Type": "boolean"
   },
   {
    "Path": "reasoning",
@@ -3553,6 +3593,10 @@
   {
    "Path": "computed_at",
    "Type": "string"
+  },
+  {
+   "Path": "owner_config_known",
+   "Type": "boolean"
   },
   {
    "Path": "quick_wins",
@@ -5133,6 +5177,10 @@
    "Type": "string"
   },
   {
+   "Path": "findings[*].score_known",
+   "Type": "boolean"
+  },
+  {
    "Path": "findings[*].severity",
    "Type": "string"
   },
@@ -5225,6 +5273,10 @@
    "Type": "boolean"
   },
   {
+   "Path": "package_findings.kev_known",
+   "Type": "boolean"
+  },
+  {
    "Path": "package_findings.known",
    "Type": "boolean"
   },
@@ -5254,6 +5306,10 @@
   },
   {
    "Path": "package_findings.packages_truncated",
+   "Type": "boolean"
+  },
+  {
+   "Path": "package_findings.suppressed_known",
    "Type": "boolean"
   },
   {
@@ -5299,6 +5355,10 @@
   {
    "Path": "package_findings.top[*].score_band",
    "Type": "string"
+  },
+  {
+   "Path": "package_findings.top[*].score_known",
+   "Type": "boolean"
   },
   {
    "Path": "package_findings.top[*].severity",
@@ -6157,6 +6217,10 @@
    "Type": "number"
   },
   {
+   "Path": "items[*].max_score_known",
+   "Type": "boolean"
+  },
+  {
    "Path": "items[*].remediation",
    "Type": "string"
   },
@@ -6183,6 +6247,10 @@
   {
    "Path": "items[*].top_finding_id",
    "Type": "string"
+  },
+  {
+   "Path": "items[*].unscored_count",
+   "Type": "number"
   },
   {
    "Path": "items[*].worst_band",

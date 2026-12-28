@@ -52,14 +52,12 @@ func (s *Service) withOwnerMatch(ctx context.Context, f Filter) (Filter, error) 
 // An unreadable alias map still folds the forms; only the groups are left
 // unmerged, and each count is still true of the label it is keyed by.
 func (s *Service) foldOwners(ctx context.Context, sum Summary) Summary {
-	if len(sum.ByOwner) == 0 {
-		return sum
-	}
 	cfg, err := s.ownerConfig(ctx)
 	if err != nil {
 		log.FromContext(ctx).Warn().Err(err).Msg("findings summary: owner alias groups not merged")
 		cfg = asset.OwnerConfig{}
 	}
+	sum.OwnerConfigKnown = s.ownerCfg != nil && err == nil
 	folded := make(map[string]int, len(sum.ByOwner))
 	for owner, n := range sum.ByOwner {
 		if owner == "" || owner == OwnerUnowned {

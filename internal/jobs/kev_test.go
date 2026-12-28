@@ -200,7 +200,7 @@ func (f *fakeFindingStore) Resolve(_ context.Context, fs []finding.Finding, reas
 // since), and EnrichedAt is stamped now (the argMax version — reusing the
 // stored value ties with the row being superseded).
 func TestKEVWorker_FlagsEverySourceEnrichmentOnly(t *testing.T) {
-	now := time.Date(2026, 10, 7, 12, 0, 0, 0, time.UTC)
+	now := time.Now().UTC()
 	prior := now.Add(-time.Hour)
 	store := &fakeFindingStore{list: []finding.Finding{
 		{ID: "1", Source: "nuclei", CheckID: "CVE-2021-44228", Severity: finding.SeverityMedium},
@@ -229,6 +229,7 @@ func TestKEVWorker_FlagsEverySourceEnrichmentOnly(t *testing.T) {
 	for _, enr := range byID {
 		require.True(t, enr.KnownExploited)
 		require.Equal(t, now, enr.EnrichedAt, "EnrichedAt is stamped now, never reused or zero")
+		require.False(t, finding.ScoreKnown(finding.Finding{Score: enr.Score, ScoreBand: enr.ScoreBand, EnrichedAt: enr.EnrichedAt}), "a KEV write is not scoring")
 	}
 	require.Equal(t, uint8(70), byID["4"].Score, "the other enrichment outputs are carried forward")
 	require.Equal(t, "routine", byID["4"].MustFixClass)

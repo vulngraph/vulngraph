@@ -104,7 +104,8 @@ export function packageFindingsSummary(r: PackageFindingsRollup): string {
     return `Unknown — the findings on its packages were not measured: ${boundReasons(r).join("; ")}`;
   }
   const atLeast = r.count_at_least ? "at least " : "";
-  return `${atLeast}${plural(r.total, "finding")} on its packages (${r.known_exploited_count} KEV)`;
+  const kev = r.kev_known ? `${r.known_exploited_count} KEV` : "KEV not checked";
+  return `${atLeast}${plural(r.total, "finding")} on its packages (${kev})`;
 }
 
 // digest12 shortens "sha256:<hex>" to its first twelve hex digits.

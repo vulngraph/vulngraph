@@ -203,6 +203,7 @@ type FindingRef struct {
 	Title         string
 	Severity      string
 	Score         uint8
+	ScoreKnown    bool
 	CheckID       string
 	MustFixClass  string
 	MustFixReason string

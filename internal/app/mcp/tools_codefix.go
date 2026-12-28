@@ -57,7 +57,7 @@ func (h *Handler) WithPrecedents(p PrecedentReader) *Handler { h.precedents = p;
 
 const precedentsDescription = "code_fix_precedents (when the code-fix flow is on) says how earlier findings of the same checks " +
 	"were fixed, as leads only: up to 3 per check with their channel (pr, executor or out_of_band), the pull request or action, and " +
-	"the files touched. known false means NOT READ, never 'no precedent'; an empty list with known true means none is recorded yet. " +
+	"the files touched. known false means NOT READ, never 'no precedent'; truncated true means some checks may not have been examined. " +
 	"A credential limited to some accounts sees only precedents in its accounts that name no repo, and scope_limited says so."
 
 // maxContextChecks bounds the checks get_asset_context looks precedents up for.
@@ -106,8 +106,13 @@ func (h *Handler) addPrecedents(ctx context.Context, out map[string]any, a asset
 		return
 	}
 	var checks []string
+	truncated := len(fs) >= 100
 	for _, f := range fs {
-		if f.CheckID != "" && !slices.Contains(checks, f.CheckID) && len(checks) < maxContextChecks {
+		if f.CheckID != "" && !slices.Contains(checks, f.CheckID) {
+			if len(checks) >= maxContextChecks {
+				truncated = true
+				continue
+			}
 			checks = append(checks, f.CheckID)
 		}
 	}
@@ -117,7 +122,7 @@ func (h *Handler) addPrecedents(ctx context.Context, out map[string]any, a asset
 		v["check_id"] = c
 		byCheck[i] = v
 	}
-	out["code_fix_precedents"] = map[string]any{"known": true, "use": "lead", "checks": byCheck}
+	out["code_fix_precedents"] = map[string]any{"known": true, "use": "lead", "checks": byCheck, "truncated": truncated}
 }
 
 // CodeFixProposer files a code_fix proposal for a person to decide.

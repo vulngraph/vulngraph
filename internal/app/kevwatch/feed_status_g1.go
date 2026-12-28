@@ -47,6 +47,16 @@ func (s *Service) FeedStatus(ctx context.Context) RefreshStatus {
 	return state
 }
 
+// KEVKnown describes finding coverage using the same persisted refresh state.
+// A completed refresh does not prove findings created later were checked.
+func (s *Service) KEVKnown(ctx context.Context) (bool, string, *time.Time) {
+	status := s.FeedStatus(ctx)
+	if status.Known {
+		return false, "kev_coverage_unmeasured", status.RefreshedAt
+	}
+	return false, status.Reason, status.RefreshedAt
+}
+
 // BeginFeedRefresh marks a refresh as incomplete until FinishFeedRefresh.
 func (s *Service) BeginFeedRefresh(ctx context.Context, started time.Time) error {
 	store, ok := s.repo.(refreshStatusStore)

@@ -68,7 +68,7 @@ function ResourceRow({ controlId, checkId, r }: { controlId: string; checkId: st
   return (
     <li className="rounded border border-border-subtle/60 bg-bg/40 px-2.5 py-2 text-[11px]" data-testid="failing-resource">
       <div className="flex flex-wrap items-center gap-2">
-        <ScoreBadge score={r.score} band={r.score_band} />
+        {r.score_known ? <ScoreBadge score={r.score} band={r.score_band} /> : <span>Score unknown</span>}
         <SeverityBadge severity={r.severity} />
         {r.known_exploited && <KevBadge />}
         {r.must_fix_class && (

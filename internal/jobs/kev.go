@@ -178,8 +178,9 @@ const kevWriteBatch = 500
 // flag writes KnownExploited for every found finding the catalog lists and
 // returns the ones it wrote. The flag goes to finding_enrichment only, built
 // from a ByIDs re-read taken immediately before the write — never from the
-// List read, which may be minutes old by now — so the other nine enrichment
-// outputs are carried forward as they stand. EnrichedAt is stamped now: that
+// List read, which may be minutes old by now — so the other enrichment outputs
+// are carried forward, except that the score band is cleared until rescoring.
+// EnrichedAt is stamped now: that
 // column is the argMax version, so reusing the stored value would tie with the
 // row being superseded (and a never-enriched zero would sit past the table TTL).
 func (w *KEVWorker) flag(ctx context.Context, cat *kev.Catalog, found []finding.Finding) ([]finding.Finding, error) {
@@ -203,6 +204,9 @@ func (w *KEVWorker) flag(ctx context.Context, cat *kev.Catalog, found []finding.
 		enrichments := make([]finding.Enrichment, len(flagged))
 		for i, f := range flagged {
 			f.EnrichedAt = now
+			// The write timestamp versions the KEV flag, not the score. Mark the
+			// old score unknown until the enqueued enrichment scores it again.
+			f.ScoreBand = ""
 			enrichments[i] = finding.EnrichmentOf(f)
 		}
 		if err := w.findings.RecordEnrichment(ctx, enrichments); err != nil {

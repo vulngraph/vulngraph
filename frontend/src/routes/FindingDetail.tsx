@@ -254,6 +254,7 @@ export function FindingDetail() {
             <Row label="Owner" value={routedOwner(f)} />
             {f.environment && <Row label="Environment" value={f.environment} />}
             {f.provenance.age_bucket && <Row label="Age" value={f.provenance.age_bucket} />}
+            {f.provenance.source_candidates_known === false && <Row label="Repo" value="Deployment lineage not read" />}
             {f.provenance.source_repo && (
               <Row
                 label="Repo"
@@ -393,7 +394,8 @@ export function FindingDetail() {
                 {/* The peer's own severity, as its page shows it; the band
                     chip beside it is its score's band, a different scale. */}
                 {p.severity && <SeverityBadge severity={p.severity} />}
-                {p.score_band && (
+                {!p.score_known && <span>Score unknown</span>}
+                {p.score_known && p.score_band && (
                   <span title="The band of this finding's risk score, not its detection severity" className={`rounded border px-1 py-0.5 text-[11px] font-medium ${
                     p.score_band === "page" ? "border-red/30 bg-red/10 text-red"
                     : p.score_band === "high" ? "border-orange/30 bg-orange/10 text-orange"

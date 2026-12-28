@@ -39,10 +39,10 @@ export function PackageFindings({ assetId, assetType }: { assetId: string; asset
           ))}
           {r.max_score > 0 && (
             <span className="inline-flex items-center gap-1">
-              max score <ScoreBadge score={r.max_score} band={r.max_score_band} />
+              {r.unscored_count > 0 ? "highest stored score" : "max score"} <ScoreBadge score={r.max_score} band={r.max_score_band} />
             </span>
           )}
-          {r.unscored_count > 0 && <span>{r.unscored_count} not yet scored</span>}
+          {r.unscored_count > 0 && <span>{r.unscored_count} scores missing or stale</span>}
         </div>
       )}
       {r.packages_truncated && (
@@ -67,6 +67,11 @@ export function PackageFindings({ assetId, assetType }: { assetId: string; asset
               </span>
               {f.fixed_version && <span className="text-text-3">fixed in {f.fixed_version}</span>}
               {f.known_exploited && <KevBadge />}
+              {!f.score_known && (
+                <span className="text-text-3" title="Enrichment has not scored this finding, or the score is stale.">
+                  score not current
+                </span>
+              )}
               {f.suppression_known && f.is_suppressed && <span className="text-text-3">suppressed</span>}
               {f.suppression_known && f.exception_expired && <span className="text-amber">exception expired</span>}
               {!f.suppression_known && <span className="text-text-3">suppression unknown</span>}

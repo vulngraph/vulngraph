@@ -51,6 +51,7 @@ func (h *Handler) WithFindingClusters(r FindingClusterReader) *Handler {
 		Description: "Findings grouped by check and source, worst score first, as GET /api/findings/clusters (the grouped Findings view; " +
 			"an IaC declaration of a check is a group of its own, so a check can appear once per source): " +
 			"per group its title, severity, source, remediation (only when every instance shares one fix; remediation_differs is true when they differ), top_finding_id (the highest-scored instance), worst score and band, how many findings (instances) on how many resources, " +
+			"max_score_known false means at least one instance has no current score; unscored_count counts them. " +
 			"whether it is known exploited, and when it was last detected. total_checks (and total) is the true number of cluster rows (a privilege-escalation check is split per granting policy statement, granted_by, so it counts once per grant); " +
 			"truncated true means more checks exist than items: page on with cursor (next_cursor of the previous page, present while more remain). The counts come first. " +
 			"Optional source narrows it. Optional band (page, high, pipeline or monitor) keeps only the findings of that score band, as the Findings page's band=monitor link from Home does: its groups' instances add up to get_findings_summary's by_band count of the band. " +

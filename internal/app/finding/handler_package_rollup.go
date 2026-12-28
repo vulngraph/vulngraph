@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/estatescope"
@@ -41,9 +42,15 @@ type PackageRollupResponse struct {
 	Total             int            `json:"total"`
 	BySeverity        map[string]int `json:"by_severity"`
 	KnownExploited    int            `json:"known_exploited_count"`
-	// TopSuppressedCount counts the suppressed findings among top; only
-	// meaningful when every row has suppression_known. Totals include suppressed findings.
+	// KEVKnown false means the KEV flags' coverage is unknown.
+	KEVKnown         bool       `json:"kev_known"`
+	KEVUnknownReason string     `json:"kev_unknown_reason,omitempty"`
+	KEVRefreshedAt   *time.Time `json:"kev_refreshed_at"`
+	// TopSuppressedCount counts the suppressed findings among top, measured
+	// only when SuppressedKnown: a failed or unwired suppression read leaves
+	// it 0. Totals include suppressed findings.
 	TopSuppressedCount int                  `json:"top_suppressed_count"`
+	SuppressedKnown    bool                 `json:"suppressed_known"`
 	Unscored           int                  `json:"unscored_count"`
 	MaxScore           int                  `json:"max_score"`
 	MaxScoreBand       string               `json:"max_score_band,omitempty"`
@@ -51,14 +58,16 @@ type PackageRollupResponse struct {
 }
 
 type packageRollupEntry struct {
-	ID             string `json:"id"`
-	Title          string `json:"title"`
-	PackageID      string `json:"package_id"`
-	Package        string `json:"package,omitempty"`
-	Version        string `json:"version,omitempty"`
-	FixedVersion   string `json:"fixed_version,omitempty"`
-	Severity       string `json:"severity"`
-	Score          int    `json:"score"`
+	ID           string `json:"id"`
+	Title        string `json:"title"`
+	PackageID    string `json:"package_id"`
+	Package      string `json:"package,omitempty"`
+	Version      string `json:"version,omitempty"`
+	FixedVersion string `json:"fixed_version,omitempty"`
+	Severity     string `json:"severity"`
+	Score        int    `json:"score"`
+	// ScoreKnown false means the score is stale or was never measured.
+	ScoreKnown     bool   `json:"score_known"`
 	ScoreBand      string `json:"score_band,omitempty"`
 	KnownExploited bool   `json:"known_exploited"`
 	// SuppressionKnown false means the suppression lookup failed or is not
@@ -75,7 +84,10 @@ func ToPackageRollupResponse(r PackageRollup) PackageRollupResponse {
 		PackagesTruncated: r.PackagesTruncated, InventoryKnown: r.InventoryKnown, CVEMatchable: r.CVEMatchable, CVEGap: r.CVEGap,
 		CountAtLeast: r.AtLeast(), LowerBoundReasons: append([]string{}, r.LowerBounds()...),
 		Total: r.Total, BySeverity: make(map[string]int, len(r.BySeverity)), KnownExploited: r.KEV,
-		Unscored: r.Unscored, MaxScore: int(r.MaxScore), MaxScoreBand: r.MaxScoreBand,
+		KEVKnown: r.KEVKnown, KEVUnknownReason: r.KEVUnknownReason, KEVRefreshedAt: r.KEVRefreshedAt,
+		// An empty top has no standing to read: its count of 0 is exact.
+		SuppressedKnown: r.StandingKnown || len(r.Top) == 0,
+		Unscored:        r.Unscored, MaxScore: int(r.MaxScore), MaxScoreBand: r.MaxScoreBand,
 		Top: make([]packageRollupEntry, 0, len(r.Top)),
 	}
 	for sev, n := range r.BySeverity {
@@ -89,7 +101,7 @@ func ToPackageRollupResponse(r PackageRollup) PackageRollupResponse {
 		resp.Top = append(resp.Top, packageRollupEntry{
 			ID: f.ID, Title: f.Title, PackageID: f.ResourceID, Package: f.Metadata["package"],
 			Version: f.Metadata["version"], FixedVersion: f.Metadata["fixed_version"],
-			Severity: string(f.Severity), Score: int(f.Score), ScoreBand: f.ScoreBand, KnownExploited: f.KnownExploited,
+			Severity: string(f.Severity), Score: int(f.Score), ScoreKnown: ScoreKnown(f), ScoreBand: f.ScoreBand, KnownExploited: f.KnownExploited,
 			SuppressionKnown: r.StandingKnown, IsSuppressed: st.Suppressed, ExceptionExpired: st.ExceptionExpired,
 		})
 	}

@@ -90,7 +90,11 @@ func (s *Service) addPackageFindings(ctx context.Context, out map[string]any, a 
 	if r.AtLeast() {
 		atLeast = "at least "
 	}
-	clause := fmt.Sprintf("%s%d findings on its packages (%d KEV", atLeast, r.Total, r.KEV)
+	kev := fmt.Sprintf("%d KEV", r.KEV)
+	if !r.KEVKnown {
+		kev = "KEV not checked"
+	}
+	clause := fmt.Sprintf("%s%d findings on its packages (%s", atLeast, r.Total, kev)
 	if n := v.TopSuppressedCount; v.StandingKnownTop() && n > 0 {
 		clause += fmt.Sprintf(", %d of the top %d suppressed", n, len(r.Top))
 	}

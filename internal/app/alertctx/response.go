@@ -106,6 +106,7 @@ type FindingRefResponse struct {
 	Title         string `json:"title"`
 	Severity      string `json:"severity"`
 	Score         int    `json:"score"`
+	ScoreKnown    bool   `json:"score_known"`
 	CheckID       string `json:"check_id"`
 	MustFixClass  string `json:"must_fix_class"`
 	MustFixReason string `json:"must_fix_reason,omitempty"`
@@ -203,7 +204,7 @@ func findingRefs(in []FindingRef) []FindingRefResponse {
 	out := make([]FindingRefResponse, 0, len(in))
 	for _, f := range in {
 		out = append(out, FindingRefResponse{
-			ID: f.ID, Title: f.Title, Severity: f.Severity, Score: int(f.Score), CheckID: f.CheckID,
+			ID: f.ID, Title: f.Title, Severity: f.Severity, Score: int(f.Score), ScoreKnown: f.ScoreKnown, CheckID: f.CheckID,
 			MustFixClass: f.MustFixClass, MustFixReason: f.MustFixReason,
 		})
 	}

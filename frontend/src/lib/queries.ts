@@ -1483,7 +1483,7 @@ export interface AssetChange {
 export function useAssetChanges(id: string) {
   return useQuery({
     queryKey: ["asset-changes", id],
-    queryFn: () => api.get<{ changes: AssetChange[]; complete: boolean }>(`/api/assets/${encodeURIComponent(id)}/changes`),
+    queryFn: () => api.get<{ changes: AssetChange[]; complete: boolean; truncated: boolean }>(`/api/assets/${encodeURIComponent(id)}/changes`),
     enabled: !!id,
   });
 }

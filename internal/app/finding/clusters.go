@@ -28,6 +28,7 @@ type Cluster struct {
 	Remediations   int
 	TopFindingID   string // the highest-scored instance (smallest id on a tie), for a link to it
 	MaxScore       uint8  // highest enriched score across the cluster's instances
+	UnscoredCount  int    // instances without current enrichment
 	WorstBand      string // score band of the top instance
 	Instances      int    // total findings in the cluster
 	Resources      int    // distinct resources affected
@@ -86,6 +87,7 @@ const clustersByCheck = `SELECT
 		max(score)                 AS max_score,
 		argMin(score_band, ` + topInstanceKey + `) AS worst_band,
 		count()                    AS instances,
+		countIf(enriched_at < now() - INTERVAL 48 HOUR) AS unscored,
 		uniqExact(resource_id)     AS resources,
 		max(known_exploited)       AS kev,
 		max(detected_at)           AS last_detected,
@@ -102,6 +104,7 @@ const clustersByCheck = `SELECT
 			legacy.severity        AS severity,
 			legacy.remediation     AS fix,
 			fe.score                AS score,
+			fe.enriched_at          AS enriched_at,
 			fe.score_band           AS score_band,
 			fe.known_exploited      AS known_exploited,
 			legacy.detected_at      AS detected_at,
@@ -125,7 +128,8 @@ const clustersByCheck = `SELECT
 			SELECT id,
 				argMax(score, enriched_at)          AS score,
 				argMax(score_band, enriched_at)     AS score_band,
-				argMax(known_exploited, enriched_at) AS known_exploited
+				argMax(known_exploited, enriched_at) AS known_exploited,
+				max(enriched_at) AS enriched_at
 			FROM finding_enrichment
 			GROUP BY id
 		) fe ON legacy.id = fe.id%s
@@ -178,6 +182,7 @@ func (r *CHRepo) Clusters(ctx context.Context, f Filter, page ClusterPage) ([]Cl
 				maxScore  uint8
 				kev       uint8
 				instances uint64 // count() / uniq() are UInt64; downcast explicitly (CLAUDE.md)
+				unscored  uint64
 				resources uint64
 				fixes     uint64
 				proven    uint64
@@ -186,7 +191,7 @@ func (r *CHRepo) Clusters(ctx context.Context, f Filter, page ClusterPage) ([]Cl
 			)
 			if err := rows.Scan(
 				&c.CheckID, &c.Title, &titles.lo, &titles.hi, &titles.revLo, &titles.revHi, &severity, &c.Source, &c.Remediation, &fixes, &c.TopFindingID,
-				&maxScore, &c.WorstBand, &instances, &resources, &kev, &c.LastDetected,
+				&maxScore, &c.WorstBand, &instances, &unscored, &resources, &kev, &c.LastDetected,
 				&c.GrantedBy, &proven, &unproven, &totalChecks,
 			); err != nil {
 				return fmt.Errorf("scan: %w", err)
@@ -194,6 +199,7 @@ func (r *CHRepo) Clusters(ctx context.Context, f Filter, page ClusterPage) ([]Cl
 			c.Severity = Severity(severity)
 			c.MaxScore = maxScore
 			c.Instances = int(instances)
+			c.UnscoredCount = int(unscored)
 			c.Resources = int(resources)
 			c.Title = clusterTitle(c.Title, c.CheckID, c.Resources, titles)
 			c.Remediations = int(fixes)

@@ -14,8 +14,12 @@ const packageFindingsDescription = "For a container image or VM, package_finding
 	"packages_truncated (the package list was cut short), inventory_unknown (not a complete inventory), cve_not_matchable " +
 	"(a VM whose packages cannot all be matched; cve_gap says why: no_source_package_names, eol_distro, no_advisory_source, unknown_release, advisory_source_disabled, package_db_unread or scan_incomplete) or coverage_gap (an image with an open coverage finding: some packages were " +
 	"not matched or inventoried). A total of 0 with any reason is UNMEASURED, not clean. " +
-	"unscored_count findings are not yet scored and are ignored by max_score. Totals include suppressed findings; each top " +
-	"row carries is_suppressed and exception_expired, valid only when its suppression_known is true. For an " +
+	"unscored_count findings have missing or stale scores, so max_score is not a complete current maximum; a top row with score_known false has no current score " +
+	"because enrichment is stale or has not run. kev_known false means the KEV flags' coverage is unknown " +
+	"(kev_unknown_reason: kev_feed_disabled, kev_catalog_not_fetched, kev_state_unread, kev_state_not_wired or kev_coverage_unmeasured): known_exploited_count " +
+	"and every known_exploited are then NOT CHECKED, never 'none known exploited'. Totals include suppressed findings; each top " +
+	"row carries is_suppressed and exception_expired, valid only when its suppression_known is true, and top_suppressed_count " +
+	"counts them only when suppressed_known is true. For an " +
 	"account-limited credential only an image or VM of its accounts is read."
 
 // WithPackageFindings sets the source of the package_findings block on

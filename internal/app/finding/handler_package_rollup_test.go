@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -126,4 +127,77 @@ func TestPackageFindingsHandler_ReasonsAndSuppressionStanding(t *testing.T) {
 	rec = getPackageFindings(t, NewPackageRollupService(pkgs, repo), "", nil)
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
 	require.False(t, body.Top[0].SuppressionKnown, "no standing source: unmeasured, not 'not suppressed'")
+}
+
+type kevFeedStub struct {
+	known  bool
+	reason string
+}
+
+func (k kevFeedStub) KEVKnown(context.Context) (bool, string, *time.Time) {
+	return k.known, k.reason, nil
+}
+
+// A never-enriched top finding scores 0, which ranks it last: score_known
+// false says the 0 is no score, not the lowest risk.
+func TestPackageFindingsHandler_UnscoredTopFindingSaysSo(t *testing.T) {
+	pkgs, repo := rollupFixture()
+	f1 := repo.rows["f1"]
+	f1.EnrichedAt = time.Now()
+	repo.rows["f1"] = f1
+	rec := getPackageFindings(t, NewPackageRollupService(pkgs, repo), "", nil)
+	require.Equal(t, http.StatusOK, rec.Code)
+	var body PackageRollupResponse
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+	require.True(t, body.Top[0].ScoreKnown)
+	require.False(t, body.Top[1].ScoreKnown, "f2 was never enriched")
+}
+
+// A failed suppression lookup leaves top_suppressed_count at 0: only
+// suppressed_known says whether that 0 was measured.
+func TestPackageFindingsHandler_SuppressedCountKnownness(t *testing.T) {
+	pkgs, repo := rollupFixture()
+	for name, tc := range map[string]struct {
+		svc   *PackageRollupService
+		known bool
+	}{
+		"read":          {svc: NewPackageRollupService(pkgs, repo).WithSuppressions(rollupSuppressions{}), known: true},
+		"lookup failed": {svc: NewPackageRollupService(pkgs, repo).WithSuppressions(rollupSuppressions{err: errors.New("pg down")})},
+		"not wired":     {svc: NewPackageRollupService(pkgs, repo)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var body PackageRollupResponse
+			require.NoError(t, json.Unmarshal(getPackageFindings(t, tc.svc, "", nil).Body.Bytes(), &body))
+			require.Equal(t, 0, body.TopSuppressedCount)
+			require.Equal(t, tc.known, body.SuppressedKnown)
+		})
+	}
+}
+
+// The KEV count and flags come from the CISA catalog: with the feed off,
+// never fetched or unread, their 0 and false are not "none known exploited".
+func TestPackageFindingsHandler_KEVKnownness(t *testing.T) {
+	pkgs, repo := rollupFixture()
+	for name, tc := range map[string]struct {
+		svc    *PackageRollupService
+		known  bool
+		reason string
+	}{
+		"fetched":       {svc: NewPackageRollupService(pkgs, repo).WithKEVFeed(kevFeedStub{known: true}), known: true},
+		"feed disabled": {svc: NewPackageRollupService(pkgs, repo).WithKEVFeed(kevFeedStub{reason: "kev_feed_disabled"}), reason: "kev_feed_disabled"},
+		"not wired":     {svc: NewPackageRollupService(pkgs, repo), reason: KEVStateNotWired},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var raw map[string]json.RawMessage
+			require.NoError(t, json.Unmarshal(getPackageFindings(t, tc.svc, "", nil).Body.Bytes(), &raw))
+			var known bool
+			require.NoError(t, json.Unmarshal(raw["kev_known"], &known))
+			require.Equal(t, tc.known, known)
+			if tc.reason == "" {
+				require.NotContains(t, raw, "kev_unknown_reason")
+				return
+			}
+			require.JSONEq(t, `"`+tc.reason+`"`, string(raw["kev_unknown_reason"]))
+		})
+	}
 }

@@ -228,12 +228,13 @@ func (s *Service) assemblePack(f finding.Finding, br asset.BlastRadius, blastKno
 		for _, p := range all {
 			if len(pack.Peers) < maxPeers {
 				pack.Peers = append(pack.Peers, PeerSummary{
-					Type:      p.Type,
-					CheckID:   p.CheckID,
-					Severity:  p.Severity,
-					ScoreBand: p.ScoreBand,
-					Score:     p.Score,
-					Title:     truncate(p.Title, 60),
+					Type:       p.Type,
+					CheckID:    p.CheckID,
+					Severity:   p.Severity,
+					ScoreBand:  p.ScoreBand,
+					Score:      p.Score,
+					ScoreKnown: finding.ScoreKnown(p),
+					Title:      truncate(p.Title, 60),
 				})
 			}
 			pack.Exposure.applyPeerFlags(p, f.ResourceID)

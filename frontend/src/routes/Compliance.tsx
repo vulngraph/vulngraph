@@ -562,7 +562,7 @@ function FailingCheckCard({ controlId, check: f, cluster: cl, autoLoad }: { cont
   return (
     <div className="rounded-lg border border-border-subtle bg-surface px-3 py-2.5" data-testid="failing-check">
       <div className="flex flex-wrap items-start gap-3">
-        {cl && <ScoreBadge score={cl.max_score} band={cl.worst_band} />}
+        {cl && (cl.max_score_known ? <ScoreBadge score={cl.max_score} band={cl.worst_band} /> : <span>Score unknown</span>)}
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-xs text-text">{title}</span>

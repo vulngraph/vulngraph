@@ -23,6 +23,8 @@ type ClusterResponse struct {
 	// score describes.
 	TopFindingID   string    `json:"top_finding_id,omitempty"`
 	MaxScore       uint8     `json:"max_score"`
+	MaxScoreKnown  bool      `json:"max_score_known"`
+	UnscoredCount  int       `json:"unscored_count"`
 	WorstBand      string    `json:"worst_band,omitempty"`
 	Instances      int       `json:"instances"`
 	Resources      int       `json:"resources"`
@@ -55,7 +57,7 @@ func NewClustersResponse(clusters []Cluster, totalChecks int) ClustersResponse {
 			CheckID: c.CheckID, Title: c.Title, Severity: string(c.Severity), Source: c.Source,
 			Remediation: clusterRemediation(c), RemediationDiffers: c.Remediations > 1,
 			TopFindingID: c.TopFindingID,
-			MaxScore:     c.MaxScore, WorstBand: c.WorstBand, Instances: c.Instances,
+			MaxScore:     c.MaxScore, MaxScoreKnown: c.UnscoredCount == 0, UnscoredCount: c.UnscoredCount, WorstBand: c.WorstBand, Instances: c.Instances,
 			Resources: c.Resources, KnownExploited: c.KnownExploited, LastDetected: c.LastDetected,
 			GrantedBy: c.GrantedBy,
 		}

@@ -528,13 +528,18 @@ const StaleEnrichmentAfter = 48 * time.Hour
 func (f Finding) EnrichmentStateAt(now time.Time) EnrichmentState {
 	// Same sentinel convention as Resolved(): ClickHouse DateTime has no NULL, so
 	// an unset timestamp reads back as the 1970 epoch, not the Go zero time.
-	if f.EnrichedAt.IsZero() || f.EnrichedAt.Year() <= 2000 {
+	if f.ScoreBand == "" || f.EnrichedAt.IsZero() || f.EnrichedAt.Year() <= 2000 {
 		return StateNeverEnriched
 	}
 	if now.Sub(f.EnrichedAt) > StaleEnrichmentAfter {
 		return StateStale
 	}
 	return StateEnriched
+}
+
+// ScoreKnown reports whether the score comes from current enrichment.
+func ScoreKnown(f Finding) bool {
+	return f.EnrichmentStateAt(time.Now()) == StateEnriched
 }
 
 // Filter narrows a ListFindings query. Zero values mean "no filter".

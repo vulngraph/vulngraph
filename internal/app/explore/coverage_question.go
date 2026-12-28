@@ -106,7 +106,10 @@ func (f TypeFilter) substituted(resolved []string, inventory map[string]int) []s
 	}
 	// A question that names the type the query filters on was answered
 	// with it, whatever else it names.
-	if slices.ContainsFunc(resolved, func(t string) bool { return slices.Contains(f.Asked, t) || slices.Contains(f.Mentioned, t) }) {
+	// Only the asked type itself excuses it: a synonym or single word the
+	// question mentions ("buckets" names s3_bucket and gcs_bucket) must not
+	// excuse a query that picked the wrong sibling type.
+	if slices.ContainsFunc(resolved, func(t string) bool { return slices.Contains(f.Asked, t) }) {
 		return nil
 	}
 	var asked []string

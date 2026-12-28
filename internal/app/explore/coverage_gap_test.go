@@ -82,6 +82,23 @@ func TestPrunedCoverage_SingleWordsNeverFlagASubstitution(t *testing.T) {
 	}
 }
 
+// A query that answers with a wrong sibling type is still flagged: a word the
+// question mentions ("buckets", "functions") never excuses the type it
+// should have filtered on.
+func TestPrunedCoverage_WrongSiblingTypeIsFlagged(t *testing.T) {
+	cases := []struct{ question, cypher, asked string }{
+		{"how many lambda functions are public", "MATCH (a:Asset {type: 'cloud_function'}) RETURN count(a) AS c", "lambda_function"},
+		{"how many s3 buckets are public", "MATCH (a:Asset {type: 'gcs_bucket'}) RETURN count(a) AS c", "s3_bucket"},
+		{"which container images are vulnerable", "MATCH (a:Asset {type: 'container'}) RETURN a", "container_image"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.question, func(t *testing.T) {
+			w := strings.Join(PrunedCoverage(context.Background(), wideEstate{}, &noneLoaded{}, NLCoverage(tc.question, tc.cypher), assetsPageCount), "\n")
+			require.Contains(t, w, "the question names "+tc.asked)
+		})
+	}
+}
+
 // A question about packages answered with container images says so, and
 // says packages are not queryable through Cypher at all, never that a graph
 // count failed.

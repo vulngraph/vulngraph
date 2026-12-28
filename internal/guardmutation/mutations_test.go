@@ -19153,6 +19153,13 @@ var mutations = []Mutation{
 		Why:  "two GitHub hosts whose installations share an id share one budget and each other's pauses",
 	},
 	{
+		Guard: "TestPrunedCoverage_WrongSiblingTypeIsFlagged", Pkg: "./internal/app/explore",
+		File: "internal/app/explore/coverage_question.go",
+		Old:  "return slices.Contains(f.Asked, t) }) {",
+		New:  "return slices.Contains(f.Asked, t) || slices.Contains(f.Mentioned, t) }) {",
+		Why:  "a word the question mentions excuses a wrong sibling type: 's3 buckets' answered with a gcs_bucket count carries no caveat",
+	},
+	{
 		Guard: "TestPrunedCoverage_SingleWordsNeverFlagASubstitution", Pkg: "./internal/app/explore",
 		File: "internal/app/explore/coverage_question.go",
 		Old:  "\treturn questionRuns(question, 2)\n",

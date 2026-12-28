@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
+	"github.com/vulngraph/vulngraph/internal/graphschema"
 )
 
 var censusNow = time.Date(2026, 8, 21, 12, 0, 0, 0, time.UTC)
@@ -380,6 +382,27 @@ func TestWorkloadRoleQueriesReadInstanceProfiles(t *testing.T) {
 		assert.Contains(t, q, workloadRoleEdgeCond)
 		assert.Contains(t, q, "src_type != 'human_identity'", "a person's federation is not a workload")
 	}
+}
+
+// correlate draws executes_as only to a role the inventory holds, so a
+// workload running as an uncollected role shows it in its exec_role
+// declaration alone. The census reads that declaration, on every type the
+// blast walk's floor reads it on, so the census and the walk agree.
+func TestRolesReferencedNotCollectedReadsExecRoleDeclarations(t *testing.T) {
+	q := identityRolesReferencedNotCollected
+	require.Contains(t, q, "JSONExtractString(metadata, '"+graphschema.ExecRoleKey+"')")
+	for _, typ := range graphschema.ExecRoleTypes {
+		require.Contains(t, q, "'"+typ+"'")
+	}
+	require.Contains(t, q, "UNION ALL", "the edges stay a source too")
+	require.Contains(t, q, "WHERE role NOT IN (SELECT id FROM assets FINAL WHERE type = 'iam_role'",
+		"both sources are compared with the collected roles")
+
+	re := regexp.MustCompile(awsRoleARN)
+	require.True(t, re.MatchString("arn:aws:iam::111111111111:role/forwarder-role"))
+	require.True(t, re.MatchString("arn:aws-us-gov:iam::111111111111:role/x"))
+	require.False(t, re.MatchString("serviceAccount:app@project.iam.gserviceaccount.com"), "a GCP service account is no IAM role")
+	require.False(t, re.MatchString("arn:aws:iam::111111111111:user/alice"))
 }
 
 // A long-stale account must be reported, ranked, and capped — the mechanism

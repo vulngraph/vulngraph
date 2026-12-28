@@ -25,3 +25,11 @@ describe("ClassificationBadges encryption", () => {
     expect(unk.innerHTML).not.toEqual(enc.innerHTML);
   });
 });
+
+// A class matched from the resource name only is a lead to verify: the asset
+// page marks it as the DSPM page does ("Financial?"), never as plain fact.
+test("a name-inferred class is marked inferred, an asserted one is not", () => {
+  render(<ClassificationBadges row={{ encrypted: 1, classes: ["dataclass:financial", "dataclass:pii"], inferred: ["dataclass:financial", null as unknown as string] }} />);
+  expect(screen.getByText("Financial?")).toHaveAttribute("title", expect.stringMatching(/Inferred from the resource NAME only/));
+  expect(screen.getByText("PII")).not.toHaveAttribute("title");
+});

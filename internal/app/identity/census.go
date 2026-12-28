@@ -126,8 +126,10 @@ type Workloads struct {
 	// but genuinely workload identities, so they are visible on this side rather
 	// than lost between the two tiles.
 	ProgrammaticIAMUsers int `json:"programmatic_iam_users"`
-	// RolesReferencedNotCollected is roles a fresh workload edge
-	// (WorkloadRoleEdgeTypes) points at that have no inventory row. Nonzero
+	// RolesReferencedNotCollected is the IAM roles a fresh workload edge
+	// (WorkloadRoleEdgeTypes) points at, or a live workload declares it runs
+	// as (exec_role, as the blast walk's floor reads it), that have no
+	// inventory row. Nonzero
 	// means a workload runs as an identity in an account we are not
 	// collecting — a coverage hole, not a rounding error.
 	RolesReferencedNotCollected int `json:"roles_referenced_not_collected"`

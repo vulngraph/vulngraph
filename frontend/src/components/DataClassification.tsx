@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { api, type GraphResult } from "../lib/api";
-import { dataClassStyle, isSensitive } from "../lib/dataClasses";
+import { confidenceTitle, dataClassStyle, isSensitive } from "../lib/dataClasses";
 import { graphReadRetry } from "../lib/queryClient";
 
 // Shared DSPM classification lookup — used by both AssetDetailPanel's slide-over
@@ -13,6 +13,10 @@ export interface AssetClassificationRow {
   public_tier?: number;
   exposed?: number;
   classes?: string[];
+  // inferred are the classes matched from the resource name only (a
+  // ContainsData edge of confidence medium): a lead, not a fact, so the badge
+  // is marked as DSPM marks it.
+  inferred?: string[];
 }
 
 export function useAssetClassification(assetId: string) {
@@ -20,7 +24,7 @@ export function useAssetClassification(assetId: string) {
     queryKey: ["asset-classification", assetId],
     queryFn: async () => {
       const esc = assetId.replace(/\\/g, "\\\\").replace(/'/g, "\\'");
-      const query = `MATCH (a:Asset {id: '${esc}'}) OPTIONAL MATCH (a)-[:ContainsData]->(dc:DataClass) RETURN a.encrypted AS encrypted, a.public AS public, a.public_tier AS public_tier, a.exposed AS exposed, collect(dc.id) AS classes`;
+      const query = `MATCH (a:Asset {id: '${esc}'}) OPTIONAL MATCH (a)-[r:ContainsData]->(dc:DataClass) RETURN a.encrypted AS encrypted, a.public AS public, a.public_tier AS public_tier, a.exposed AS exposed, collect(dc.id) AS classes, collect(CASE WHEN r.confidence = 'medium' THEN dc.id END) AS inferred`;
       const res = await api.post<GraphResult>("/api/graph/cypher", { query, max_nodes: 5, max_edges: 5 });
       return (res.rows?.[0] ?? null) as AssetClassificationRow | null;
     },
@@ -35,6 +39,7 @@ export function useAssetClassification(assetId: string) {
 // assets — callers should render nothing around it when this returns null.
 export function ClassificationBadges({ row }: { row: AssetClassificationRow | null | undefined }) {
   const classes = (row?.classes ?? []).filter(Boolean);
+  const inferred = new Set((row?.inferred ?? []).filter(Boolean));
   if (!row || classes.length === 0) return null;
 
   // a.encrypted is tri-state (0 unencrypted, 1 encrypted, 2 unknown): only an
@@ -59,7 +64,13 @@ export function ClassificationBadges({ row }: { row: AssetClassificationRow | nu
       <div className="flex flex-wrap gap-1">
         {classes.map((c) => {
           const s = dataClassStyle(c);
-          return <span key={c} className={`rounded border px-1.5 py-0.5 text-[11px] font-medium ${s.cls}`}>{s.label}</span>;
+          const guessed = inferred.has(c);
+          return (
+            <span key={c} title={guessed ? confidenceTitle("medium") : undefined}
+              className={`rounded border px-1.5 py-0.5 text-[11px] font-medium ${s.cls}${guessed ? " border-dashed opacity-80" : ""}`}>
+              {s.label}{guessed ? "?" : ""}
+            </span>
+          );
         })}
         {isPublic && (publicPossible
           ? <span title="Public access possible: configuration permits exposure (unlocked public-access-block, network-public database, API behind optional auth) but unauthenticated access wasn't confirmed." className="rounded border border-amber/30 bg-amber/10 px-1.5 py-0.5 text-[11px] font-medium uppercase text-amber">public?</span>

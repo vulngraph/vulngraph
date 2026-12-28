@@ -136,14 +136,28 @@ func (s *Service) unresolvedTargetFloor(ctx context.Context, assets []Asset) (st
 	return "", nil
 }
 
-// blastLowerBound is blastLowerBoundFor with the target-group floor of an
+// blastLowerBound is walkFloor, with a structural walk (out, both) from a
+// seed the attacker walk cannot measure (graphschema.BlastSinkReason) named
+// as a floor first: a bucket's 0 out is not "its contents unlock nothing".
+func (s *Service) blastLowerBound(ctx context.Context, dir Direction, seed Asset, assets []Asset) (string, error) {
+	why, err := s.walkFloor(ctx, dir, seed, assets)
+	if err != nil {
+		return "", err
+	}
+	if dir == DirOut || dir == DirBoth {
+		why = graphschema.BlastLowerBoundJoin(graphschema.BlastSinkReason(seed.Type, seed.ID), why)
+	}
+	return why, nil
+}
+
+// walkFloor is blastLowerBoundFor with the target-group floor of an
 // outward walk: an identity's unmodelled grants and a workload's unconfirmed
 // images first, both named when both hold (BlastLowerBoundOf: the walk holds
 // every source whose unconfirmed edge it left uncounted, with its metadata)
 // and an execution role the inventory does not hold (missingExecRoleFloor),
 // all named when they hold, then a forward to an address the walk did not
 // reach, then (both ways) the inward floor.
-func (s *Service) blastLowerBound(ctx context.Context, dir Direction, seed Asset, assets []Asset) (string, error) {
+func (s *Service) walkFloor(ctx context.Context, dir Direction, seed Asset, assets []Asset) (string, error) {
 	switch dir {
 	case DirAttack, DirOut, DirBoth:
 		missingRole, err := s.missingExecRoleFloor(ctx, assets)

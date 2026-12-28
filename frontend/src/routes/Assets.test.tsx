@@ -102,6 +102,31 @@ test("a row explains its risk, owner, account, environment and exposure", async 
   expect(cells.queryByText("internet?")).not.toBeInTheDocument();
 });
 
+// A long owner is cut inside its narrow column, never drawn over ENV and
+// EXPOSURE, and its title still gives the whole name.
+test("a long owner is truncated with its full name in the title", async () => {
+  const team = "repo:example-org/a-very-long-security-automation-repository";
+  serve(() => ({ items: [{ ...ec2, owner: { team, source: "iac", evidence: "declared in example-org/infra" } }], sort: "last_seen" }));
+  renderApp("/investigate/assets");
+  const name = await screen.findByText(team);
+  expect(name).toHaveClass("truncate");
+  expect(name.parentElement).toHaveAttribute("title", `${team} — declared in example-org/infra`);
+  expect(name.closest("td")).toHaveClass("overflow-hidden");
+});
+
+// A Kubernetes type's list says which clusters no Kubernetes connector reads
+// inside: an empty list there is not "none".
+test("a Kubernetes type's list names the clusters nothing reads inside", async () => {
+  serve(() => ({ items: [], sort: "last_seen" }));
+  server.use(http.get("/api/assets/kubernetes-coverage", () => HttpResponse.json({
+    clusters: [{ cluster_id: "arn:aws:eks:eu-west-1:111111111111:cluster/example", name: "example", type: "eks_cluster", account_id: "111111111111",
+      region: "eu-west-1", covered: false, state: "no_connector", reason: "no Kubernetes connector for this cluster", detail: "d", guidance: "g" }],
+    total: 1, uncovered: 1, truncated: false,
+  })));
+  renderApp("/investigate/assets?kind=all&type=k8s_deployment");
+  expect(await screen.findByText(/1 of 1 managed Kubernetes cluster has/)).toBeInTheDocument();
+});
+
 test("an unread part says unknown, never zero or none", async () => {
   const unread = { ...ec2, id: "i-2", name: "db", risk_known: false, owner_known: false, owner: undefined, why_known: false, why: undefined, exposure_tier: undefined, exposure_known: false };
   const pkg = { ...libssl, id: "pkg:x", name: "zlib", footprint: { known: false, unknown_reason: "where it is installed could not be read", images: 0, hosts: 0, repos: 0, workloads: 0, running_images: 0, running: "unknown", top: [] } };

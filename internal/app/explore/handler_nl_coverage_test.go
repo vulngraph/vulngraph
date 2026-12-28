@@ -12,7 +12,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 )
 
-type rdsInventory struct{}
+type rdsInventory struct{ coveredClusters }
 
 func (rdsInventory) Summary(context.Context) (asset.Summary, error) {
 	return asset.Summary{ByType: map[string]int{"rds_instance": 51, "rds_cluster": 20}}, nil

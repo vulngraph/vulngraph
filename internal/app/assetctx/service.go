@@ -73,10 +73,11 @@ type Service struct {
 	tagKeys         []string
 	events          RuntimeEvents // nil => runtime events unknown
 	workloads       *workloadReader
-	impact          ImpactAssets    // nil => runtime impact unknown (runtime_impact.go)
-	packageFindings PackageFindings // nil => findings on an image's or VM's packages unknown
-	risk            RiskReader      // nil => the reachable assets' risk is unknown
-	counts          FindingCounter  // nil => a full findings page is counted as a floor
+	impact          ImpactAssets              // nil => runtime impact unknown (runtime_impact.go)
+	packageFindings PackageFindings           // nil => findings on an image's or VM's packages unknown
+	risk            RiskReader                // nil => the reachable assets' risk is unknown
+	counts          FindingCounter            // nil => a full findings page is counted as a floor
+	advisories      asset.AdvisoryCheckReader // nil => the finding count is given as read
 }
 
 func NewService(assets BlastReader, findings FindingLister) *Service {
@@ -128,6 +129,14 @@ func (s *Service) WithKnowledge(k Knowledge) *Service {
 // the knowledge block carries what each declares about itself.
 func (s *Service) WithFixLocations(f FixLocations, tagKeys []string) *Service {
 	s.fixes, s.tagKeys = f, tagKeys
+	return s
+}
+
+// WithAdvisoryChecks wires the advisory-check read of a package or a
+// repository's packages: with any not checked, the summary's finding count
+// is a floor and says which. Without it the count is given as read.
+func (s *Service) WithAdvisoryChecks(r asset.AdvisoryCheckReader) *Service {
+	s.advisories = r
 	return s
 }
 
@@ -238,7 +247,8 @@ func (s *Service) Investigate(ctx context.Context, a asset.Asset, m alertctx.Mat
 		out["findings"], out["findings_known"] = views, true
 		out["suppression_known"] = suppressionKnown
 		lowerBound := ""
-		if !tally.complete {
+		advisory := s.advisoryFloor(ctx, a)
+		if !tally.complete || advisory != "" {
 			out["findings_count_at_least"] = true
 			lowerBound = "at least "
 		}
@@ -255,7 +265,10 @@ func (s *Service) Investigate(ctx context.Context, a asset.Asset, m alertctx.Mat
 			out["suppression_reason"] = "the suppression read failed; no finding's suppression standing is asserted"
 		}
 		findingsPart += ")"
-		riskPart = findingRiskPart(raw, !tally.complete)
+		if advisory != "" {
+			findingsPart += "; " + advisory
+		}
+		riskPart = findingRiskPart(raw, !tally.complete || advisory != "")
 		if len(raw) > 0 && asset.RiskHeldByPackages(a.Type) {
 			// An image's own findings are not its risk: the findings on the
 			// packages it ships are, and they are counted apart.
@@ -281,6 +294,27 @@ func (s *Service) Investigate(ctx context.Context, a asset.Asset, m alertctx.Mat
 	out["investigation_summary"] = fmt.Sprintf("%s %s (%s) — %s, %s%s",
 		a.Type, a.Name, riskPart, findingsPart, blastPart, eventsPart)
 	return out
+}
+
+// advisoryFloor says why a package's or a repository's finding count is a
+// floor: not every package was checked against advisories (the asset page's
+// and get_asset_context's advisory_check), so findings may be missing. "" when
+// every package was checked, or no check applies or is wired.
+func (s *Service) advisoryFloor(ctx context.Context, a asset.Asset) string {
+	if s.advisories == nil {
+		return ""
+	}
+	check, ok, err := s.advisories.AdvisoryCheck(ctx, a)
+	switch {
+	case err != nil:
+		log.FromContext(ctx).Warn().Err(err).Str("asset_id", a.ID).Msg("assetctx: advisory check unreadable; finding count is a floor")
+		return "not a clean count: whether its packages were checked against advisories could not be read"
+	case !ok || check.State == asset.AdvisoryChecked:
+		return ""
+	case check.Reason == "":
+		return "not a clean count: " + asset.NotCheckedReason
+	}
+	return "not a clean count: " + check.Reason
 }
 
 // findingRiskPart names the asset's risk the way the asset page does: its

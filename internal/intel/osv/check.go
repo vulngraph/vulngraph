@@ -62,7 +62,7 @@ func (r *CheckReader) AdvisoryCheck(ctx context.Context, a asset.Asset) (asset.A
 		if err != nil {
 			return asset.AdvisoryCheck{}, false, fmt.Errorf("AdvisoryCheck: %w", err)
 		}
-		return asset.SummarizeAdvisoryChecks(checks, truncated), true, nil
+		return asset.SummarizeAdvisoryChecks(pkgs, checks, truncated), true, nil
 	}
 	return asset.AdvisoryCheck{}, false, nil
 }

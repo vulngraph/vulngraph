@@ -11,7 +11,9 @@ export function AdvisoryCheckNote({ check }: { check?: AdvisoryCheck }) {
   const repo = (check.packages ?? 0) > 0;
   let text: string;
   if (check.state === "unknown") {
-    text = "Whether this was checked against advisories could not be read.";
+    // The server says why it is unknown (a read that stopped at its bound is
+    // not a read that failed); without a reason, the read failed.
+    text = check.reason ? sentence(check.reason) : "Whether this was checked against advisories could not be read.";
   } else if (repo) {
     const n = check.not_checked ?? 0;
     text = `${check.not_checked_lower_bound ? "At least " : ""}${n} of ${check.packages} packages have not been checked against advisories yet.`;
@@ -24,4 +26,10 @@ export function AdvisoryCheckNote({ check }: { check?: AdvisoryCheck }) {
       until then is not a clean result.
     </div>
   );
+}
+
+// sentence is a reason as a sentence: capitalised, with a full stop.
+function sentence(reason: string): string {
+  const t = reason.trim();
+  return t.charAt(0).toUpperCase() + t.slice(1) + (t.endsWith(".") ? "" : ".");
 }

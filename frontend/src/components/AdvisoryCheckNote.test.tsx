@@ -19,3 +19,16 @@ test("a checked package needs no note", () => {
   const { container } = render(<AdvisoryCheckNote check={{ state: "checked", checked_at: "2026-12-24T12:00:00Z" }} />);
   expect(container).toBeEmptyDOMElement();
 });
+
+// A repository read that stopped at its 2000-package bound is not a read that
+// failed: the note gives the server's reason.
+test("an unknown check gives the server's reason, not a failed read", () => {
+  render(<AdvisoryCheckNote check={{ state: "unknown", reason: "the 2000 packages read were all checked against advisories, but the read stopped at that bound, so the rest of this repository's packages were not judged" }} />);
+  expect(screen.getByText(/^The 2000 packages read were all checked against advisories, but the read stopped at that bound/)).toBeInTheDocument();
+  expect(screen.queryByText(/could not be read/)).not.toBeInTheDocument();
+});
+
+test("an unknown check with no reason says it could not be read", () => {
+  render(<AdvisoryCheckNote check={{ state: "unknown" }} />);
+  expect(screen.getByText(/could not be read/)).toBeInTheDocument();
+});

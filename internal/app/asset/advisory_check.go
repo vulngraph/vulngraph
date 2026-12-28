@@ -3,6 +3,7 @@ package asset
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/vulngraph/vulngraph/pkg/log"
@@ -111,22 +112,28 @@ func advisoryRiskReason(a Asset, check AdvisoryCheck) string {
 	return "not checked against advisories: " + check.Reason + ", so its finding count is not a clean result"
 }
 
-// SummarizeAdvisoryChecks is a repository's state over its packages' checks:
-// not_checked when any package is not checked (not yet, not checkable, or on
-// a feed OSV does not serve; NotChecked counts them all), checked only when
-// every package is and the read was not truncated, and unknown when the read
-// was truncated with every package read checked, or there are none to judge
-// it by.
-func SummarizeAdvisoryChecks(checks []AdvisoryCheck, truncated bool) AdvisoryCheck {
+// SummarizeAdvisoryChecks is a repository's state over its packages' checks
+// (checks[i] is pkgs[i]'s): not_checked when any package is not checked (not
+// yet, not checkable, or on a feed OSV does not serve; NotChecked counts them
+// all, and the reason names the first few), checked only when every package
+// is and the read was not truncated, and unknown when the read was truncated
+// with every package read checked, or there are none to judge it by.
+func SummarizeAdvisoryChecks(pkgs []Asset, checks []AdvisoryCheck, truncated bool) AdvisoryCheck {
 	out := AdvisoryCheck{Packages: len(checks), Truncated: truncated}
-	for _, c := range checks {
-		if c.State != AdvisoryChecked {
-			out.NotChecked++
+	var named []string
+	for i, c := range checks {
+		if c.State == AdvisoryChecked {
+			continue
+		}
+		out.NotChecked++
+		if i < len(pkgs) && len(named) < maxUncheckedNamed {
+			named = append(named, packageLabel(pkgs[i]))
 		}
 	}
 	switch {
 	case out.NotChecked > 0:
-		out.State, out.Reason = AdvisoryNotChecked, "some of this repository's packages have not been checked against advisories, so its package findings are incomplete"
+		out.State, out.Reason = AdvisoryNotChecked, "some of this repository's packages have not been checked against advisories"+
+			uncheckedNames(named, out.NotChecked)+", so its package findings are incomplete"
 	case len(checks) > 0 && !truncated:
 		out.State = AdvisoryChecked
 	case truncated:
@@ -135,4 +142,35 @@ func SummarizeAdvisoryChecks(checks []AdvisoryCheck, truncated bool) AdvisoryChe
 		out.State, out.Reason = AdvisoryUnknown, "no package of this repository could be judged checked against advisories"
 	}
 	return out
+}
+
+// maxUncheckedNamed bounds the unchecked packages a repository's reason names.
+const maxUncheckedNamed = 5
+
+// packageLabel is a package as a reason names it: name@version, else its id.
+func packageLabel(a Asset) string {
+	name, version := a.Metadata["package"], a.Metadata["version"]
+	if name == "" {
+		name = a.Name
+	}
+	switch {
+	case name != "" && version != "":
+		return name + "@" + version
+	case name != "":
+		return name
+	}
+	return a.ID
+}
+
+// uncheckedNames is " (a@1, b@2 and 3 more)" for the named unchecked packages
+// of total, or "" when none is named.
+func uncheckedNames(named []string, total int) string {
+	if len(named) == 0 {
+		return ""
+	}
+	list := strings.Join(named, ", ")
+	if rest := total - len(named); rest > 0 {
+		list += fmt.Sprintf(" and %d more", rest)
+	}
+	return " (" + list + ")"
 }

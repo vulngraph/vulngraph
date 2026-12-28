@@ -13,6 +13,7 @@ import { openAssistant } from "../lib/assistant";
 import { downloadCSV, toCSV } from "../lib/csv";
 import { assetViewToSearch, parseAssetView, rankScopeLabel, type AssetView } from "../lib/assetListParams";
 import { FilterBar, KIND_PANEL_ID, KindTabs, SearchBox } from "../components/AssetFilters";
+import { UncoveredClusters } from "../components/KubernetesCoverage";
 import { exposureView, isExposureClaim } from "../lib/exposure";
 
 const timeAgo = (iso?: string) => timeAgoBase(iso, "compact");
@@ -115,6 +116,9 @@ export function Assets() {
       <div role="tabpanel" id={KIND_PANEL_ID} aria-labelledby={`asset-kind-tab-${view.kind || "all"}`}>
       <SearchBox view={view} facets={scoped} onChange={setView} />
       <FilterBar view={view} facets={scoped} onChange={setView} />
+      {/* A Kubernetes list misses what runs in the clusters no Kubernetes
+          connector reads inside, as list_assets' collection_gap says. */}
+      {(view.type.startsWith("k8s_") || view.provider === "kubernetes") && <UncoveredClusters />}
 
       {ranked && (
         <p className="mb-2 text-[11px] text-text-3" role="note">
@@ -209,7 +213,7 @@ function AssetRowView({ a, accountNames, onOpen, member = false }: {
         <td className="vg-col-optional px-3 py-2 align-top" onClick={(e) => e.stopPropagation()}>
           <WhereCell a={a} accountNames={accountNames} />
         </td>
-        <td className="vg-col-optional px-3 py-2 align-top"><OwnerCell a={a} /></td>
+        <td className="vg-col-optional overflow-hidden px-3 py-2 align-top"><OwnerCell a={a} /></td>
         <td className="vg-col-optional px-3 py-2 align-top">
           <span className={`text-[11px] ${a.environment === "unknown" ? "text-text-3" : "text-text-2"}`}
             title={a.environment_source ? `From ${a.environment_source}` : "No environment tag, namespace or connector declaration, or tags that disagree"}>
@@ -412,10 +416,12 @@ const OWNER_SOURCE: Record<string, string> = { tag: "tag", codeowners: "CODEOWNE
 function OwnerCell({ a }: { a: AssetRow }) {
   if (!a.owner_known || !a.owner) return <span className="text-[11px] text-text-3" title="The owner could not be resolved">unknown</span>;
   if (a.owner.source === "none") return <span className="text-[11px] text-text-3" title={a.owner.evidence || "No owner tag, CODEOWNERS rule or declaring repo"}>unowned</span>;
+  // The Owner column is narrow: a long owner is cut with an ellipsis, never
+  // drawn over the ENV and EXPOSURE cells, and the title gives it whole.
   return (
-    <span className="flex flex-col text-[11px]" title={a.owner.evidence}>
-      <span className="text-text-2">{a.owner.team}</span>
-      <span className="text-text-3">from {OWNER_SOURCE[a.owner.source] ?? a.owner.source}</span>
+    <span className="flex min-w-0 flex-col overflow-hidden text-[11px]" title={[a.owner.team, a.owner.evidence].filter(Boolean).join(" — ")}>
+      <span className="truncate text-text-2">{a.owner.team}</span>
+      <span className="truncate text-text-3">from {OWNER_SOURCE[a.owner.source] ?? a.owner.source}</span>
     </span>
   );
 }

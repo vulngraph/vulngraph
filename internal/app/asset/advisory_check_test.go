@@ -3,6 +3,7 @@ package asset
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -61,7 +62,7 @@ func TestApplyAdvisoryCheck_UncheckablePackagesAreUnmeasured(t *testing.T) {
 func TestApplyAdvisoryCheck_RepositoryCounts(t *testing.T) {
 	repo := Asset{ID: "example-org/repo", Type: "github_repo"}
 	base := toAssetResponse(repo, AssetRisk{}, true)
-	check := SummarizeAdvisoryChecks([]AdvisoryCheck{{State: AdvisoryChecked}, {State: AdvisoryNotChecked}, {State: AdvisoryNotCheckable}}, true)
+	check := SummarizeAdvisoryChecks(nil, []AdvisoryCheck{{State: AdvisoryChecked}, {State: AdvisoryNotChecked}, {State: AdvisoryNotCheckable}}, true)
 	got := ApplyAdvisoryCheck(t.Context(), fakeAdvisories{check: check, ok: true}, repo, base)
 	assert.Equal(t, AdvisoryNotChecked, got.AdvisoryCheck.State)
 	assert.Equal(t, 3, got.AdvisoryCheck.Packages)
@@ -69,23 +70,43 @@ func TestApplyAdvisoryCheck_RepositoryCounts(t *testing.T) {
 	assert.True(t, got.AdvisoryCheck.NotCheckedLowerBound)
 	assert.False(t, got.RiskKnown, "a repository with unchecked packages has no measured risk")
 
-	all := SummarizeAdvisoryChecks([]AdvisoryCheck{{State: AdvisoryChecked}}, false)
+	all := SummarizeAdvisoryChecks(nil, []AdvisoryCheck{{State: AdvisoryChecked}}, false)
 	assert.True(t, ApplyAdvisoryCheck(t.Context(), fakeAdvisories{check: all, ok: true}, repo, base).RiskKnown)
 }
 
+// A repository's not-checked reason names its first unchecked packages, so a
+// reader can see which findings are missing.
+func TestSummarizeAdvisoryChecks_NamesUncheckedPackages(t *testing.T) {
+	pkgs := []Asset{
+		{ID: "pkg:npm/a@1", Metadata: map[string]string{"package": "a", "version": "1"}},
+		{ID: "pkg:npm/b@2", Name: "b"},
+	}
+	for i := range 6 {
+		pkgs = append(pkgs, Asset{ID: fmt.Sprintf("pkg:npm/c%d@1", i)})
+	}
+	checks := []AdvisoryCheck{{State: AdvisoryChecked}}
+	for range len(pkgs) - 1 {
+		checks = append(checks, AdvisoryCheck{State: AdvisoryNotChecked})
+	}
+	check := SummarizeAdvisoryChecks(pkgs, checks, false)
+	assert.Equal(t, 7, check.NotChecked)
+	assert.Contains(t, check.Reason, "(b, pkg:npm/c0@1, pkg:npm/c1@1, pkg:npm/c2@1, pkg:npm/c3@1 and 2 more)")
+	assert.NotContains(t, check.Reason, "a@1", "a checked package is not named")
+}
+
 func TestSummarizeAdvisoryChecks(t *testing.T) {
-	assert.Equal(t, AdvisoryChecked, SummarizeAdvisoryChecks([]AdvisoryCheck{{State: AdvisoryChecked}}, false).State)
-	assert.Equal(t, AdvisoryNotChecked, SummarizeAdvisoryChecks([]AdvisoryCheck{{State: AdvisoryChecked}, {State: AdvisoryOtherFeed}}, false).State)
-	assert.Equal(t, AdvisoryUnknown, SummarizeAdvisoryChecks([]AdvisoryCheck{{State: AdvisoryChecked}}, true).State,
+	assert.Equal(t, AdvisoryChecked, SummarizeAdvisoryChecks(nil, []AdvisoryCheck{{State: AdvisoryChecked}}, false).State)
+	assert.Equal(t, AdvisoryNotChecked, SummarizeAdvisoryChecks(nil, []AdvisoryCheck{{State: AdvisoryChecked}, {State: AdvisoryOtherFeed}}, false).State)
+	assert.Equal(t, AdvisoryUnknown, SummarizeAdvisoryChecks(nil, []AdvisoryCheck{{State: AdvisoryChecked}}, true).State,
 		"a truncated read cannot say every package was checked")
-	assert.Equal(t, AdvisoryNotChecked, SummarizeAdvisoryChecks([]AdvisoryCheck{{State: AdvisoryNotCheckable}}, false).State)
+	assert.Equal(t, AdvisoryNotChecked, SummarizeAdvisoryChecks(nil, []AdvisoryCheck{{State: AdvisoryNotCheckable}}, false).State)
 }
 
 // A read cut at its bound with every package read checked said "no package
 // could be judged", which is false: it names the bound instead, and so does
 // the repository's risk_unknown_reason.
 func TestSummarizeAdvisoryChecks_TruncatedAllCheckedNamesTheBound(t *testing.T) {
-	check := SummarizeAdvisoryChecks([]AdvisoryCheck{{State: AdvisoryChecked}, {State: AdvisoryChecked}}, true)
+	check := SummarizeAdvisoryChecks(nil, []AdvisoryCheck{{State: AdvisoryChecked}, {State: AdvisoryChecked}}, true)
 	assert.Equal(t, AdvisoryUnknown, check.State)
 	assert.NotContains(t, check.Reason, "no package")
 	assert.Contains(t, check.Reason, "stopped at that bound")

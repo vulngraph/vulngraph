@@ -588,8 +588,10 @@ func serve(ctx context.Context, getenv func(string) string) error {
 		WithNotifier(notifySvc)
 	beliefSvc := belief.NewService(belief.NewCHRepo(ch)).WithFindings(findingSvc)
 	// Whether a package, or a repository's SBOM packages, were checked against
-	// advisories yet: the same reader for the asset page and get_asset_context.
+	// advisories yet: the same reader for the asset page, get_asset_context and
+	// investigate_resource's summary.
 	advisoryChecks := osv.NewCheckReader(sqlcgen.New(pool), assetSvc)
+	assetCtxSvc.WithAdvisoryChecks(advisoryChecks)
 	kevSvc := kevwatch.NewService(kevwatch.NewPGRepo(pool))
 	exploreHandler := func() *explore.Handler {
 		h := explore.NewHandler(exploreSvc, cypherRunner)

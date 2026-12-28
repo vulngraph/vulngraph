@@ -7344,7 +7344,7 @@ var mutations = []Mutation{
 		Guard: "TestPredecessor", Pkg: "./internal/app/finding",
 		File: "internal/app/finding/rekey.go",
 		Old:  "\t\tif !qualified || f.ID != dbutil.DeterministicID(f.CheckID, f.ResourceID) {\n",
-		New:  "\t\tif f.ID != dbutil.DeterministicID(f.CheckID, f.ResourceID) {\n",
+		New:  "\t\tif _ = qualified; f.ID != dbutil.DeterministicID(f.CheckID, f.ResourceID) {\n",
 		Why:  "an unqualified finding names itself its own predecessor, and its fingerprint and carry point at the wrong id",
 	},
 	{
@@ -7358,7 +7358,7 @@ var mutations = []Mutation{
 		Guard: "TestOSVWorker_PredecessorHeldUntilItsSuccessorStands", Pkg: "./internal/jobs",
 		File: "internal/jobs/rekey_withdraw.go",
 		Old:  "\t\t\tif _, open := listed[next]; open && !carried[supersede.Pair{OldID: f.ID, NewID: next}] {\n",
-		New:  "\t\t\tif false {\n",
+		New:  "\t\t\tif _, open := listed[next]; open && false {\n",
 		Why:  "a predecessor is withdrawn before its successor carries its suppression and verdict",
 	},
 	{
@@ -7386,7 +7386,7 @@ var mutations = []Mutation{
 		Guard: "TestQueue_HidesASupersededDecision", Pkg: "./internal/app/govern",
 		File: "internal/app/govern/queue_scan.go",
 		Old:  "\t\tif !ok || !stillAsks(f) || superseded[e.FindingID] {\n",
-		New:  "\t\tif !ok || !stillAsks(f) {\n",
+		New:  "\t\tif !ok || !stillAsks(f) || superseded[e.FindingID] && false {\n",
 		Why:  "the old and the re-keyed finding both ask the same question in the review queue",
 	},
 	{
@@ -13383,7 +13383,7 @@ var mutations = []Mutation{
 		Guard: "TestBackfillQueuePriorities", Pkg: "./internal/app/govern",
 		File: "internal/app/govern/queue_scan.go",
 		Old:  "\t\t\t\tpriorities[f.ID] = respond.QueuePriority(f)\n",
-		New:  "",
+		New:  "\t\t\t\t_ = respond.QueuePriority\n",
 		Why:  "a decision recorded before its queue priority is ranked as if its finding were gone, so the cap drops an old must-fix one",
 	},
 	{

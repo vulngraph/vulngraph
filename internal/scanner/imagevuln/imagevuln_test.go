@@ -56,16 +56,14 @@ Status: install ok installed
 
 func newFixtureFS() fstest.MapFS {
 	return fstest.MapFS{
-		// Debian testing/sid: an os-release with no VERSION_ID, so the packages
-		// keep the unqualified "Debian" ecosystem as a reading, not a fallback.
-		"etc/os-release":      {Data: []byte("ID=debian\n")},
+		"etc/os-release":      {Data: []byte("ID=debian\nVERSION_ID=\"12\"\n")},
 		"var/lib/dpkg/status": {Data: []byte(dpkgFixture)},
 		"requirements.txt":    {Data: []byte("requests==2.19.0\n")},
 	}
 }
 
 func TestScanImage_EmitsFindingsAssetsEdges(t *testing.T) {
-	opensslPkg := Package{Ecosystem: "Debian", Name: "openssl", Version: "1.1.1n-0+deb11u3"}
+	opensslPkg := Package{Ecosystem: "Debian:12", Name: "openssl", Version: "1.1.1n-0+deb11u3"}
 	reqPkg := Package{Ecosystem: "PyPI", Name: "requests", Version: "2.19.0"}
 	vulns := &fakeVulns{byPkg: map[Package][]Vuln{
 		opensslPkg: {{CheckID: "CVE-2022-0778", Advisory: "OSV-1", Title: "openssl DoS", Severity: finding.SeverityHigh, FixedVersion: "1.1.1o"}},
@@ -103,7 +101,7 @@ func TestScanImage_EmitsFindingsAssetsEdges(t *testing.T) {
 	f := byCheck["CVE-2022-0778"]
 	require.Equal(t, "supply_chain", f.Source)
 	require.Equal(t, "package", f.ResourceType)
-	require.Equal(t, "pkg:deb/debian/openssl@1.1.1n-0+deb11u3", f.ResourceID)
+	require.Equal(t, "pkg:deb/debian/openssl@1.1.1n-0+deb11u3?distro=debian-12", f.ResourceID)
 	require.Equal(t, finding.SeverityHigh, f.Severity)
 	// ID matches the SBOM feed's DeterministicID(checkID, purl) so image + repo
 	// findings on the same purl+CVE collapse to one row.
@@ -215,7 +213,7 @@ func TestScanImage_RPMImageMatchedByOSV(t *testing.T) {
 	require.Contains(t, vulns.got, ssl)
 
 	require.Len(t, res.Findings, 1)
-	require.Equal(t, "pkg:rpm/redhat/openssl-libs@1:3.5.8-1.el9_8", res.Findings[0].ResourceID)
+	require.Equal(t, "pkg:rpm/redhat/openssl-libs@1:3.5.8-1.el9_8?distro=redhat-9", res.Findings[0].ResourceID)
 	for _, a := range res.Assets {
 		if a.Name == "openssl-libs" {
 			require.Equal(t, "openssl", a.Metadata[pkginventory.MetaSourcePackage])
@@ -248,7 +246,7 @@ func TestScanImage_AmazonLinuxRoutedToALAS(t *testing.T) {
 			require.Equal(t, "1:3.5.8-1.amzn2023.0.1", a.Metadata["version"])
 		}
 	}
-	require.True(t, ids["pkg:rpm/amazon/openssl-libs@1:3.5.8-1.amzn2023.0.1"],
+	require.True(t, ids["pkg:rpm/amazon/openssl-libs@1:3.5.8-1.amzn2023.0.1?distro=amazon-2023"],
 		"the node id an SSM-inventoried Amazon Linux VM mints for the same package")
 	require.Len(t, res.Edges, 5, "four rpm packages and one PyPI package, each linked to the image")
 }
@@ -325,14 +323,13 @@ func TestPurlFor(t *testing.T) {
 		{Ecosystem: "npm", Name: "lodash", Version: "4.0"}:     "pkg:npm/lodash@4.0",
 		{Ecosystem: "PyPI", Name: "Flask", Version: "2.0"}:     "pkg:pypi/flask@2.0",
 		{Ecosystem: "Weird", Name: "x", Version: "1"}:          "pkg:generic/weird/x@1",
-		// OSV's release qualifier must NOT leak into the purl: the purl is the
-		// package asset's node id, and re-keying it per release would fork the
-		// graph and orphan every package asset already in ClickHouse.
-		{Ecosystem: "Debian:12", Name: "OpenSSL", Version: "1.0"}:  "pkg:deb/debian/openssl@1.0",
-		{Ecosystem: "Ubuntu:22.04", Name: "openssl", Version: "3"}: "pkg:deb/ubuntu/openssl@3",
-		{Ecosystem: "Alpine:v3.19", Name: "musl", Version: "1.2"}:  "pkg:apk/alpine/musl@1.2",
+		// The release is the purl's distro qualifier: one version on two
+		// releases is two nodes, each with its own release's findings.
+		{Ecosystem: "Debian:12", Name: "OpenSSL", Version: "1.0"}:  "pkg:deb/debian/openssl@1.0?distro=debian-12",
+		{Ecosystem: "Ubuntu:22.04", Name: "openssl", Version: "3"}: "pkg:deb/ubuntu/openssl@3?distro=ubuntu-22.04",
+		{Ecosystem: "Alpine:v3.19", Name: "musl", Version: "1.2"}:  "pkg:apk/alpine/musl@1.2?distro=alpine-v3.19",
 		// rpm families share the SSM inventory's node ids.
-		{Ecosystem: "Red Hat:9", Name: "openssl-libs", Version: "1:3.0.7-24.el9"}: "pkg:rpm/redhat/openssl-libs@1:3.0.7-24.el9",
+		{Ecosystem: "Red Hat:9", Name: "openssl-libs", Version: "1:3.0.7-24.el9"}: "pkg:rpm/redhat/openssl-libs@1:3.0.7-24.el9?distro=redhat-9",
 	}
 	for p, want := range cases {
 		require.Equal(t, want, purlFor(p))
@@ -371,8 +368,8 @@ func TestScanImage_QueriesBySourcePackage(t *testing.T) {
 		purls = append(purls, f.ResourceID)
 	}
 	require.ElementsMatch(t, []string{
-		"pkg:deb/debian/libssl3@3.0.11-1~deb12u2",
-		"pkg:deb/debian/openssl@3.0.11-1~deb12u2",
+		"pkg:deb/debian/libssl3@3.0.11-1~deb12u2?distro=debian-12",
+		"pkg:deb/debian/openssl@3.0.11-1~deb12u2?distro=debian-12",
 	}, purls, "the advisory lands on every binary of the source, keyed by the binary's own purl")
 
 	meta := map[string]map[string]string{}

@@ -14,6 +14,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
 	"github.com/vulngraph/vulngraph/internal/graphschema"
+	"github.com/vulngraph/vulngraph/internal/scanner/pkginventory"
 	dbutil "github.com/vulngraph/vulngraph/pkg/db"
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
@@ -188,8 +189,12 @@ type vmVulnRun struct {
 // finding the pass did not reproduce can tell an upgrade from a removal.
 type fleetPackages map[string]map[string]bool
 
+// The key leaves out the distro qualifier, so a finding raised before its
+// package's release joined the purl still meets the release-scoped purl its
+// fleet runs now (rekeyedTo).
 func fleetPurlKey(fleet, purl string) string {
-	key, _ := purlParts(purl)
+	unqualified, _ := pkginventory.WithoutDistro(purl)
+	key, _ := purlParts(unqualified)
 	return fleet + "\x00" + key
 }
 

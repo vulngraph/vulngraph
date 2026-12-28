@@ -137,8 +137,10 @@ type AssetResponse struct {
 	// RiskIncludesPackages: finding_count and max_score count the findings
 	// on the packages the image ships (the single-asset read).
 	RiskIncludesPackages bool `json:"risk_includes_packages,omitempty"`
-	// RiskLowerBound: the package findings rolled in are a floor, for the
-	// RiskLowerBoundReasons; finding_count and max_score are at least.
+	// RiskLowerBound: finding_count and max_score are at least, for the
+	// RiskLowerBoundReasons: an image's package findings rolled in are a
+	// floor, or a virtual machine's package CVEs were not all matchable
+	// (HostRiskLowerBounds).
 	RiskLowerBound        bool     `json:"risk_lower_bound,omitempty"`
 	RiskLowerBoundReasons []string `json:"risk_lower_bound_reasons,omitempty"`
 	// OwnFindingCount is a container image's own open findings on a list
@@ -506,6 +508,8 @@ func toAssetResponse(a Asset, risk AssetRisk, riskKnown bool) AssetResponse {
 		resp.FindingCount, resp.MaxScore, resp.RiskBand, resp.RiskIncludesPackages = 0, 0, "", false
 	} else if resp.RiskIncludesPackages && len(risk.LowerBound) > 0 {
 		resp.RiskLowerBound, resp.RiskLowerBoundReasons = true, risk.LowerBound
+	} else if bounds := HostRiskLowerBounds(a); len(bounds) > 0 {
+		resp.RiskLowerBound, resp.RiskLowerBoundReasons = true, bounds
 	}
 	if AdminSignalApplies(a) {
 		isAdmin, known := AdminVerdict(a)

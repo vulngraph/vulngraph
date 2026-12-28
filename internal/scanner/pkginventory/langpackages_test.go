@@ -247,7 +247,7 @@ func TestInventoryPackages_FindsLanguagePackagesAtDepth(t *testing.T) {
 	for _, p := range InventoryPackages(context.Background(), root).Packages {
 		byPURL[PURL(p)] = p
 	}
-	require.Contains(t, byPURL, "pkg:deb/debian/openssl@3.0.11-1")
+	require.Contains(t, byPURL, "pkg:deb/debian/openssl@3.0.11-1?distro=debian-12")
 	require.Contains(t, byPURL, "pkg:npm/@example/widget@1.4.0")
 	require.Contains(t, byPURL, "pkg:pypi/pyyaml@6.0")
 	require.Contains(t, byPURL, "pkg:gem/rack@2.2.3")

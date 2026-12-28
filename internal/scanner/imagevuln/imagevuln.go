@@ -502,7 +502,9 @@ type binary struct {
 //
 // Only OSV's packages are queried here. An Amazon Linux or Oracle Linux binary
 // keeps its node and edge but no query (a zero query matches nothing): the
-// distro advisory refresh matches it from the node, exactly as for a VM.
+// distro advisory refresh matches it from the node, exactly as for a VM. So
+// does a distribution package whose release was not read, which nothing
+// matches (distro.ReleaseUnknown).
 func advisoryQueries(installed []pkginventory.InstalledPackage) ([]binary, []Package) {
 	var (
 		bins    []binary
@@ -519,7 +521,11 @@ func advisoryQueries(installed []pkginventory.InstalledPackage) ([]binary, []Pac
 			continue
 		}
 		seen[purl] = true
-		if !distro.MatchedByOSV(p.Ecosystem) {
+		// A distribution package whose release was not read is not asked
+		// either: the release-less ecosystem is every release's advisories at
+		// once. The image's OS coverage finding says its packages are not
+		// matched (OSCVEGap / scan_incomplete).
+		if !distro.MatchedByOSV(p.Ecosystem) || distro.ReleaseUnknown(p.Ecosystem) {
 			bins = append(bins, binary{pkg: p, purl: purl})
 			continue
 		}

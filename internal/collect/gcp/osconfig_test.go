@@ -83,10 +83,10 @@ func TestCollect_OSConfigInventoryStampsEveryInstance(t *testing.T) {
 	require.Equal(t, asset.PackageInventoryNone, db[asset.MetaPackageInventory])
 	require.Equal(t, gapOSConfigDenied, db[asset.MetaPackageInventoryGap])
 
-	pkg, ok := byID["pkg:deb/debian/openssl@3.0.11-1~deb12u2"]
+	pkg, ok := byID["pkg:deb/debian/openssl@3.0.11-1~deb12u2?distro=debian-12"]
 	require.True(t, ok, "the package node uses the disk/image scanners' purl")
 	require.Equal(t, "Debian:12", pkg.Metadata["ecosystem"])
-	rpm, ok := byID["pkg:rpm/redhat/openssl-libs@1:3.0.7-24.el9"]
+	rpm, ok := byID["pkg:rpm/redhat/openssl-libs@1:3.0.7-24.el9?distro=redhat-9"]
 	require.True(t, ok)
 	require.Equal(t, "Red Hat:9", rpm.Metadata["ecosystem"], "the OSV client translates it to Red Hat's CPE streams")
 

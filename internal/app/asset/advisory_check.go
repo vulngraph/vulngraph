@@ -20,7 +20,10 @@ const (
 	// AdvisoryOtherFeed: an ecosystem the OSV match does not serve; the distro
 	// advisory feeds match it, or nothing does.
 	AdvisoryOtherFeed = "other_feed"
-	AdvisoryUnknown   = "unknown"
+	// AdvisoryReleaseUnknown: a distribution package whose release was not
+	// read, so no release-scoped advisory set applies (distro.ReleaseUnknown).
+	AdvisoryReleaseUnknown = "release_unknown"
+	AdvisoryUnknown        = "unknown"
 )
 
 // NotCheckedReason is risk_unknown_reason on a package not yet checked.

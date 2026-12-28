@@ -21,6 +21,22 @@ func TestRelease(t *testing.T) {
 	}
 }
 
+func TestReleaseUnknown(t *testing.T) {
+	for in, want := range map[string]bool{
+		"Debian":           true,
+		"Ubuntu":           true,
+		"Alpine":           true,
+		"Red Hat":          true,
+		"Debian:12":        false,
+		"Ubuntu:22.04:LTS": false,
+		"Wolfi":            false, // rolling: it has no releases
+		"npm":              false, // a language ecosystem is not a distribution
+		"":                 false,
+	} {
+		require.Equal(t, want, ReleaseUnknown(in), in)
+	}
+}
+
 func TestFamilyOf(t *testing.T) {
 	f, ok := FamilyOf("Amazon Linux:2023")
 	require.True(t, ok)

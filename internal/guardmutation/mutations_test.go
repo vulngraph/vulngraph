@@ -107,8 +107,21 @@ var mutations = []Mutation{
 	{
 		Guard: "TestVMVuln_RetiredFleetResolvesOnRecordedDeletion", Pkg: "./internal/jobs",
 		File: "internal/jobs/vmvuln_reconcile.go",
-		Old:  "(unlisted && (agedOut(f, now) || membersDeleted(f, run)))", New: "(unlisted && agedOut(f, now))",
+		Old:  "\t\tcase membersDeleted(f, run):\n", New: "\t\tcase false && membersDeleted(f, run):\n",
 		Why: "a fleet whose instances were deleted and retired keeps its vm_vuln findings open until the absence fallback",
+	},
+	{
+		Guard: "TestVMVuln_DeletedMembersResolveInAListedFleet", Pkg: "./internal/jobs",
+		File: "internal/jobs/vmvuln_reconcile.go",
+		Old:  "\t\tcase membersDeleted(f, run):\n", New: "\t\tcase false && membersDeleted(f, run):\n",
+		Why: "a host confirmed deleted keeps its vm_vuln findings open for good while another instance of its AMI is listed",
+	},
+	{
+		Guard: "TestVMVuln_DeletedMembersResolveInAListedFleet", Pkg: "./internal/jobs",
+		File: "internal/jobs/vmvuln_reconcile.go",
+		Old:  "if !complete || slices.ContainsFunc(members, func(id string) bool { return run.listedVMs[id] }) {",
+		New:  "if !complete || run.listedFleets[f.Metadata[\"fleet_kind\"]+\":\"+f.Metadata[\"fleet_id\"]] {",
+		Why:  "the deletion records of a confirmed-gone host are never read while its fleet key is still listed, so its findings stay open",
 	},
 	{
 		Guard: "TestVMVuln_RetiredFleetResolvesOnRecordedDeletion", Pkg: "./internal/jobs",
@@ -7243,10 +7256,81 @@ var mutations = []Mutation{
 	{
 		Guard: "TestScanImage_AmazonLinuxRoutedToALAS", Pkg: "./internal/scanner/imagevuln",
 		File: "internal/scanner/imagevuln/imagevuln.go",
-		Old:  "		if !distro.MatchedByOSV(p.Ecosystem) {\n",
-		New:  "		if false && !distro.MatchedByOSV(p.Ecosystem) {\n",
+		Old:  "		if !distro.MatchedByOSV(p.Ecosystem) || distro.ReleaseUnknown(p.Ecosystem) {\n",
+		New:  "		if false && !distro.MatchedByOSV(p.Ecosystem) || distro.ReleaseUnknown(p.Ecosystem) {\n",
 		Why: "Amazon Linux packages are asked of OSV, which reports them unqueried, and the OSV adapter " +
 			"fails every Amazon Linux image scan",
+	},
+	{
+		Guard: "TestScanImage_LostReleaseIsNotMatched", Pkg: "./internal/scanner/imagevuln",
+		File: "internal/scanner/imagevuln/imagevuln.go",
+		Old:  "		if !distro.MatchedByOSV(p.Ecosystem) || distro.ReleaseUnknown(p.Ecosystem) {\n",
+		New:  "		if !distro.MatchedByOSV(p.Ecosystem) {\n",
+		Why: "an image whose os-release was not read has its packages matched against every Debian release at once, " +
+			"raising CVEs fixed in the release it runs",
+	},
+	{
+		Guard: "TestPURLMatchesTheSBOMUniverse", Pkg: "./internal/scanner/pkginventory",
+		File: "internal/scanner/pkginventory/purl.go",
+		Old:  "\t\t\tif q := distroQualifier(m.scope, p.Ecosystem); q != \"\" {\n",
+		New:  "\t\t\tif q := distroQualifier(m.scope, p.Ecosystem); q != \"\" && false {\n",
+		Why:  "one package version on two releases is one node, so an image on one release inherits the findings matched for another",
+	},
+	{
+		Guard: "TestOSVWorker_ReleaseLessPackageIsWithdrawnNotMatched", Pkg: "./internal/jobs",
+		File: "internal/intel/osv/check.go",
+		Old:  "\tcase distro.ReleaseUnknown(eco):\n",
+		New:  "\tcase false && distro.ReleaseUnknown(eco):\n",
+		Why:  "a package whose release was not read is asked under the release-less ecosystem, every release's advisories at once",
+	},
+	{
+		Guard: "TestOSVWorker_ReleaseLessPackageIsWithdrawnNotMatched", Pkg: "./internal/jobs",
+		File: "internal/jobs/osv.go",
+		Old:  "\t\t\tcase scope.releaseUnknown[f.ResourceID] && f.ResourceType == \"package\":\n",
+		New:  "\t\t\tcase false && scope.releaseUnknown[f.ResourceID] && f.ResourceType == \"package\":\n",
+		Why:  "the false findings already raised on a release-less package stay open after it stops being matched",
+	},
+	{
+		Guard: "TestOSVWorker_RekeyedPackageDepartureIsWithdrawn", Pkg: "./internal/jobs",
+		File: "internal/jobs/osv.go",
+		Old:  "\trekeyed, toGone := splitRekeyed(toGone, inv)\n",
+		New:  "\trekeyed, _ := splitRekeyed(nil, inv)\n",
+		Why:  "a package re-keyed under its release reads as removed (resource_gone) when its old node departs",
+	},
+	{
+		Guard: "TestVMVuln_RekeyedPurlIsWithdrawn", Pkg: "./internal/jobs",
+		File: "internal/jobs/vmvuln_reconcile.go",
+		Old:  "\t\t\tcase rekeyedTo(purl, purls):\n",
+		New:  "\t\t\tcase false && rekeyedTo(purl, purls):\n",
+		Why:  "a fleet running its package under the release-scoped purl has the old fleet finding resolved as resource_gone",
+	},
+	{
+		Guard: "TestInternetReachability_RDSSecurityGroups", Pkg: "./internal/app/correlate",
+		File: "internal/app/correlate/rds_exposure.go",
+		Old:  "\treturn asset.Edge{}, demotedECSGroupsClosed, true\n",
+		New:  "\treturn asset.Edge{}, \"\", false\n",
+		Why:  "a publicly accessible database whose groups admit only themselves gets an internet edge from the flag alone",
+	},
+	{
+		Guard: "TestInternetReach_ExposureInputGetsNoUnreachablePenalty", Pkg: "./internal/app/enrich",
+		File: "internal/app/enrich/observed_exposure.go",
+		Old:  " || slices.Contains(graphschema.ExposureInputTypes, m.seed.Type) {\n",
+		New:  " {\n",
+		Why:  "a security group with no members takes -25 for no internet path while its exposure is unknown",
+	},
+	{
+		Guard: "TestAssetResponse_HostPackageGapIsAFloor", Pkg: "./internal/app/asset",
+		File: "internal/app/asset/handler.go",
+		Old:  "\t} else if bounds := HostRiskLowerBounds(a); len(bounds) > 0 {\n",
+		New:  "\t} else if bounds := HostRiskLowerBounds(a); len(bounds) > 0 && false {\n",
+		Why:  "a host whose packages are not all CVE-matched reads its finding count and max score as exact",
+	},
+	{
+		Guard: "TestContext_MissingResourceIsNotLinked", Pkg: "./internal/app/findingctx",
+		File: "internal/app/findingctx/service.go",
+		Old:  "\tif resourceGone {\n",
+		New:  "\tif resourceGone && false {\n",
+		Why:  "the finding page of a host that left the inventory links to an asset page that answers not found",
 	},
 	{
 		Guard: "TestImageVulnWorker_ResolvesCoverageOnceMatchable", Pkg: "./internal/jobs",
@@ -8726,8 +8810,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestVMVuln_UpgradeMustBeNewerAndCured", Pkg: "./internal/jobs",
 		File: "internal/jobs/vmvuln_reconcile.go",
-		Old:  "			if !stillVulnerable[fleet+\"\\x00\"+f.CheckID] && upgradedTo(purl, purls) {\n",
-		New:  "			if upgradedTo(purl, purls) {\n",
+		Old:  "			case !stillVulnerable[fleet+\"\\x00\"+f.CheckID] && upgradedTo(purl, purls):\n",
+		New:  "			case upgradedTo(purl, purls):\n",
 		Why:  "a fleet upgraded to a version still carrying the CVE has its fleet finding resolved as fixed",
 	},
 	{
@@ -8761,8 +8845,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestVMVuln_UnlistedFleetAgesOut", Pkg: "./internal/jobs",
 		File: "internal/jobs/vmvuln_reconcile.go",
-		Old:  "(unlisted && (agedOut(f, now) || membersDeleted(f, run)))",
-		New:  "(unlisted && (agedOut(f, now) && false || membersDeleted(f, run)))",
+		Old:  "(unlisted && agedOut(f, now))",
+		New:  "(unlisted && agedOut(f, now) && false)",
 		Why:  "a fleet finding whose key no VM maps to any more is never judged again and stays open forever",
 	},
 	{
@@ -17859,8 +17943,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestInternetReach", Pkg: "./internal/app/enrich",
 		File: "internal/app/enrich/observed_exposure.go",
-		Old:  "\tif !confirmsUnreachable(m.tier, m.why, m.read) {\n",
-		New:  "\tif !confirmsUnreachable(m.tier, m.why, m.read) && false {\n",
+		Old:  "\tif !confirmsUnreachable(m.tier, m.why, m.read) || slices.Contains(",
+		New:  "\tif !confirmsUnreachable(m.tier, m.why, m.read) && false || slices.Contains(",
 		Why:  "the engine's unreachable answer for a row rewritten after the last sweep takes the -25 penalty, so two findings on one instance score 25 apart by when each was enriched",
 	},
 	{

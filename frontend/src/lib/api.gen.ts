@@ -3196,9 +3196,9 @@ export interface components {
             risk_unknown_reason?: string;
             /** @description On the single-asset read of a container image: finding_count and max_score include the findings on the packages it ships. */
             risk_includes_packages?: boolean;
-            /** @description With risk_includes_packages: the package findings rolled in are a floor (risk_lower_bound_reasons), so finding_count and max_score are at least, and a finding on a package not judged may score higher. */
+            /** @description finding_count and max_score are at least (risk_lower_bound_reasons), and a finding on a package not judged may score higher. On a container image (with risk_includes_packages) the package findings rolled in are a floor; on a virtual machine its package CVEs are raised only from a known inventory matched in full, so a host with no package inventory or with a CVE gap may run a vulnerable package no finding names. */
             risk_lower_bound?: boolean;
-            /** @description Why the package rollup is a floor: packages_truncated, inventory_unknown, cve_not_matchable, coverage_gap. */
+            /** @description Why the risk is a floor: packages_truncated, inventory_unknown, cve_not_matchable, coverage_gap. A virtual machine gives inventory_unknown (no complete package inventory) or cve_not_matchable (its packages cannot all be matched; metadata package_cve_gap says why). */
             risk_lower_bound_reasons?: string[];
             /** @description On a container image whose package findings are not rolled in (risk_known false, every list row): the image's own open findings, the count the list ranks it by. It does not include the findings on the packages it ships. */
             own_finding_count?: number;
@@ -3220,16 +3220,16 @@ export interface components {
             /** @description Single-asset read of a package or a github_repo with SBOM packages: whether the package, or how many of the repository's packages, have been checked against advisories (refresh_osv) yet. Only a checked package has a measured risk: any other state sets risk_known false (its finding_count of 0 is not a clean result), and a repository with any package that is not checked has risk_known false too. Absent for other types. */
             advisory_check?: {
                 /**
-                 * @description checked: advisories were read in full after the package appeared (checked_at). not_checked: the advisory match has not reached it yet. not_checkable: no version to match (an unpinned dependency). other_feed: an ecosystem OSV does not serve (the distro advisory feeds match it, or nothing does). On a repository: not_checked when any package is not checked (in any of those states), checked when every package is.
+                 * @description checked: advisories were read in full after the package appeared (checked_at). not_checked: the advisory match has not reached it yet. not_checkable: no version to match (an unpinned dependency). other_feed: an ecosystem OSV does not serve (the distro advisory feeds match it, or nothing does). release_unknown: a distribution package whose release was not read (an image whose os-release was not read): its advisories are published per release, so it is matched against none. On a repository: not_checked when any package is not checked (in any of those states), checked when every package is.
                  * @enum {string}
                  */
-                state: "checked" | "not_checked" | "not_checkable" | "other_feed" | "unknown";
+                state: "checked" | "not_checked" | "not_checkable" | "other_feed" | "release_unknown" | "unknown";
                 /** Format: date-time */
                 checked_at?: string;
                 reason?: string;
                 /** @description On a repository, the packages its SBOM lists that were judged (at most 2000). */
                 packages?: number;
-                /** @description On a repository, how many of those are not checked against advisories: not_checked, not_checkable or other_feed. */
+                /** @description On a repository, how many of those are not checked against advisories: not_checked, not_checkable, other_feed or release_unknown. */
                 not_checked?: number;
                 /** @description The repository lists more packages than were judged, so not_checked is a floor. */
                 not_checked_lower_bound?: boolean;

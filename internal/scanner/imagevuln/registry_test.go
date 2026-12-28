@@ -184,10 +184,10 @@ func TestRegistryImageSource_InventoriesLanguagePackagesAtDepth(t *testing.T) {
 		got[pkginventory.PURL(p)] = p.Ecosystem
 	}
 	require.Equal(t, map[string]string{
-		"pkg:deb/debian/openssl@3.0.11-1": "Debian:12",
-		"pkg:npm/@example/widget@1.4.0":   "npm",
-		"pkg:pypi/pyyaml@6.0":             "PyPI",
-		"pkg:gem/rack@2.2.3":              "RubyGems",
+		"pkg:deb/debian/openssl@3.0.11-1?distro=debian-12": "Debian:12",
+		"pkg:npm/@example/widget@1.4.0":                    "npm",
+		"pkg:pypi/pyyaml@6.0":                              "PyPI",
+		"pkg:gem/rack@2.2.3":                               "RubyGems",
 	}, got)
 }
 

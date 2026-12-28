@@ -1,0 +1,100 @@
+package jobs
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/riverqueue/river"
+	"github.com/stretchr/testify/require"
+
+	"github.com/vulngraph/vulngraph/internal/app/asset"
+	"github.com/vulngraph/vulngraph/internal/app/finding"
+	"github.com/vulngraph/vulngraph/internal/intel/osv"
+	"github.com/vulngraph/vulngraph/internal/scanner/pkginventory"
+)
+
+// legacyBrotli is the node the audit found shared by an image whose release
+// was lost and a Debian 12 image; qualifiedBrotli is the Debian 12 image's
+// node now that the release is part of the purl.
+const (
+	legacyBrotli    = "pkg:deb/debian/libbrotli1@1.0.9-2+deb12u1"
+	qualifiedBrotli = "pkg:deb/debian/libbrotli1@1.0.9-2+deb12u1?distro=debian-12"
+)
+
+// The release-less node is never asked, and what an earlier run raised on it
+// by matching every Debian release at once is withdrawn — not fixed (nothing
+// changed on the package) and not resource_gone (it still runs). The
+// release-scoped node is asked under its own release.
+func TestOSVWorker_ReleaseLessPackageIsWithdrawnNotMatched(t *testing.T) {
+	store := &fakeFindingStore{list: []finding.Finding{
+		{ID: "false-kev", Source: "supply_chain", ResourceType: "package", ResourceID: legacyBrotli, CheckID: "CVE-2026-0001",
+			LastRecordedAt: time.Now().Add(-24 * time.Hour)},
+		{ID: "other", Source: "supply_chain", ResourceType: "package", ResourceID: qualifiedBrotli, CheckID: "CVE-2026-0002",
+			LastRecordedAt: time.Now().Add(-24 * time.Hour)},
+	}}
+	q := &fakeOSVQuerier{affected: map[osv.Package][]osv.Vuln{}}
+	legacy := pkgAsset(legacyBrotli, "Debian", "libbrotli1", "1.0.9-2+deb12u1")
+	legacy.Metadata[pkginventory.MetaSourcePackage] = "brotli"
+	qualified := pkgAsset(qualifiedBrotli, "Debian:12", "libbrotli1", "1.0.9-2+deb12u1")
+	qualified.Metadata[pkginventory.MetaSourcePackage] = "brotli"
+	w := &OSVWorker{querier: q, assets: &fakePackageStore{assets: []asset.Asset{legacy, qualified}}, findings: store}
+
+	require.NoError(t, w.Work(context.Background(), &river.Job[RefreshOSVArgs]{}))
+	require.Equal(t, []osv.Package{{Ecosystem: "Debian:12", Name: "brotli", Version: "1.0.9-2+deb12u1"}}, q.queried,
+		"the release-less ecosystem is never asked")
+	require.Equal(t, map[string]finding.ResolutionReason{
+		"false-kev": finding.ReasonWithdrawn,
+		"other":     finding.ReasonFixed, // asked under its release and no longer returned
+	}, store.reasons)
+}
+
+// The node a Debian 12 image wrote before its release joined the purl leaves
+// the inventory once the image is rescanned onto the release-scoped node. Its
+// proven departure is a re-key, not a removal: withdrawn, never resource_gone
+// or fixed. A departure with no release-scoped successor stays resource_gone,
+// and one whose runners are not accounted for stays open.
+func TestOSVWorker_RekeyedPackageDepartureIsWithdrawn(t *testing.T) {
+	const removed = "pkg:deb/debian/curl@7.88.1-10+deb12u5"
+	store := &fakeFindingStore{list: []finding.Finding{
+		{ID: "rekeyed", Source: "supply_chain", ResourceType: "package", ResourceID: legacyBrotli, CheckID: "CVE-2026-0001",
+			LastRecordedAt: lapsedAt},
+		{ID: "removed", Source: "supply_chain", ResourceType: "package", ResourceID: removed, CheckID: "CVE-2026-0003",
+			LastRecordedAt: lapsedAt},
+	}}
+	live := pkgAsset(qualifiedBrotli, "Debian:12", "libbrotli1", "1.0.9-2+deb12u1")
+	live.Metadata[pkginventory.MetaSourcePackage] = "brotli"
+	w := &OSVWorker{
+		querier:    &fakeOSVQuerier{affected: map[osv.Package][]osv.Vuln{}},
+		assets:     &fakePackageStore{assets: []asset.Asset{live}},
+		findings:   store,
+		departures: goneEvidence(legacyBrotli, removed).readers(),
+	}
+	require.NoError(t, w.Work(context.Background(), &river.Job[RefreshOSVArgs]{}))
+	require.Equal(t, map[string]finding.ResolutionReason{
+		"rekeyed": finding.ReasonWithdrawn,
+		"removed": finding.ReasonResourceGone,
+	}, store.reasons)
+
+	// Unaccounted runners withhold a re-keyed departure like any other.
+	store.reasons, store.resolved = nil, nil
+	w.departures = (&fakeDepartures{runners: []asset.PackageRunner{unobserved(legacyBrotli, "i-1")},
+		assets: map[string]asset.Asset{"i-1": vm("i-1", "", depNow)}}).readers()
+	require.NoError(t, w.Work(context.Background(), &river.Job[RefreshOSVArgs]{}))
+	require.NotContains(t, store.reasons, "rekeyed")
+}
+
+func TestSplitRekeyed(t *testing.T) {
+	inv := packageInventory{ids: map[string]bool{qualifiedBrotli: true, "pkg:npm/lodash@4.17.21": true}}
+	gone := []finding.Finding{
+		{ID: "a", ResourceID: legacyBrotli},
+		{ID: "b", ResourceID: "pkg:deb/debian/libbrotli1@1.0.9-2+deb12u1?distro=debian-11"},
+		{ID: "c", ResourceID: "pkg:npm/lodash@4.17.20"},
+	}
+	rekeyed, rest := splitRekeyed(gone, inv)
+	require.Equal(t, []finding.Finding{gone[0]}, rekeyed)
+	require.Equal(t, []finding.Finding{gone[1], gone[2]}, rest, "a release-scoped node that left is a real departure")
+	r, g := splitRekeyed(nil, inv)
+	require.Empty(t, r)
+	require.Empty(t, g)
+}

@@ -303,11 +303,15 @@ func (w *DistroAdvisoryWorker) reconcile(ctx context.Context, inv packageInvento
 	verified := func(purl string) bool { return evaluated[purl] }
 	upgraded, gone := resolveDepartures(ctx, w.departures, "refresh_distro_advisories", departed, verified, time.Now())
 	stale = append(stale, upgraded...)
+	rekeyed, gone := splitRekeyed(gone, inv)
 	if err := w.findings.Resolve(ctx, stale, finding.ReasonFixed); err != nil {
 		return 0, fmt.Errorf("reconcile: resolve fixed: %w", err)
 	}
-	if err := w.findings.Resolve(ctx, gone, finding.ReasonResourceGone); err != nil {
-		return len(stale), fmt.Errorf("reconcile: resolve gone: %w", err)
+	if err := w.findings.Resolve(ctx, rekeyed, finding.ReasonWithdrawn); err != nil {
+		return len(stale), fmt.Errorf("reconcile: resolve re-keyed: %w", err)
 	}
-	return len(stale) + len(gone), nil
+	if err := w.findings.Resolve(ctx, gone, finding.ReasonResourceGone); err != nil {
+		return len(stale) + len(rekeyed), fmt.Errorf("reconcile: resolve gone: %w", err)
+	}
+	return len(stale) + len(rekeyed) + len(gone), nil
 }

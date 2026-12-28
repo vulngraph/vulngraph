@@ -37,7 +37,7 @@ const (
 	e2eVolume = "vol-boot"
 	// e2eVulnPackage is the dpkg package in the fixture disk that the fixture
 	// advisory below names.
-	e2eVulnPackage = "pkg:deb/debian/libssl3@3.0.11-1~deb12u2"
+	e2eVulnPackage = "pkg:deb/debian/libssl3@3.0.11-1~deb12u2?distro=debian-12"
 )
 
 // imageCloud serves one disk image as the only snapshot of any volume.

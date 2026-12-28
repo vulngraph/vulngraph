@@ -3,12 +3,14 @@ package jobs
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/vulngraph/vulngraph/internal/app/finding"
+	"github.com/vulngraph/vulngraph/internal/scanner/pkginventory"
 )
 
 // openFleetFindings reads every open vm_vuln finding, by id.
@@ -35,6 +37,13 @@ func (w *VMVulnWorker) openFleetFindings(ctx context.Context) (map[string]findin
 // reconcile resolves open fleet findings this pass no longer produced. It never
 // acts on an incomplete pass, and never without evidence:
 //
+//   - every member the finding names confirmed deleted (membersDeleted: the
+//     sync recorded each deletion after the member's last sighting, and none
+//     is still listed): resource_gone, whatever the rest of the fleet is.
+//     The finding says the package runs on those members; the fleet's other
+//     VMs never contributed to it (a member with an unknown inventory raises
+//     nothing), so they cannot hold it open — they get their own finding if
+//     they run the package;
 //   - a fleet with a live member whose inventory is unknown: absence there
 //     means "not observed", not "patched" — withheld;
 //   - a fleet with no live member: resource_gone only when every member is
@@ -79,10 +88,12 @@ func (w *VMVulnWorker) reconcile(ctx context.Context, run vmVulnRun, open map[st
 		}
 		fleet := f.Metadata["fleet_kind"] + ":" + f.Metadata["fleet_id"]
 		switch {
+		case membersDeleted(f, run):
+			byReason[finding.ReasonResourceGone] = append(byReason[finding.ReasonResourceGone], f)
 		case run.unknownFleets[fleet]:
 		case !run.liveFleets[fleet]:
 			unlisted := !run.listedFleets[fleet]
-			if run.goneFleets[fleet] || (unlisted && (agedOut(f, now) || membersDeleted(f, run))) {
+			if run.goneFleets[fleet] || (unlisted && agedOut(f, now)) {
 				byReason[finding.ReasonResourceGone] = append(byReason[finding.ReasonResourceGone], f)
 			}
 		default:
@@ -96,7 +107,10 @@ func (w *VMVulnWorker) reconcile(ctx context.Context, run vmVulnRun, open map[st
 				continue
 			}
 			reason := finding.ReasonResourceGone
-			if !stillVulnerable[fleet+"\x00"+f.CheckID] && upgradedTo(purl, purls) {
+			switch {
+			case rekeyedTo(purl, purls):
+				reason = finding.ReasonWithdrawn
+			case !stillVulnerable[fleet+"\x00"+f.CheckID] && upgradedTo(purl, purls):
 				reason = finding.ReasonFixed
 			}
 			byReason[reason] = append(byReason[reason], f)
@@ -167,10 +181,12 @@ func membersDeleted(f finding.Finding, run vmVulnRun) bool {
 }
 
 // unlistedMemberDeletions reads the recorded deletions of the members named
-// by open findings whose fleet no listed VM maps to: the asset rows of a
-// retired instance are gone, so this record is the evidence left. A failed
-// batch leaves its members without a record (assetDeletions), so their
-// findings stay open.
+// by open findings none of whose named members is listed any more: the asset
+// rows of a retired instance are gone, so this record is the evidence left.
+// The fleet itself may still be listed — another instance launched from the
+// same AMI, a replacement in the same group — which is why the read is keyed
+// on the members, not the fleet. A failed batch leaves its members without a
+// record (assetDeletions), so their findings stay open.
 func (w *VMVulnWorker) unlistedMemberDeletions(ctx context.Context, run vmVulnRun, open map[string]finding.Finding) map[string]time.Time {
 	if !run.complete {
 		return nil
@@ -178,12 +194,8 @@ func (w *VMVulnWorker) unlistedMemberDeletions(ctx context.Context, run vmVulnRu
 	seen := map[string]bool{}
 	var ids []string
 	for _, f := range open {
-		fleet := f.Metadata["fleet_kind"] + ":" + f.Metadata["fleet_id"]
-		if run.listedFleets[fleet] {
-			continue
-		}
 		members, complete := findingMembers(f)
-		if !complete {
+		if !complete || slices.ContainsFunc(members, func(id string) bool { return run.listedVMs[id] }) {
 			continue
 		}
 		for _, id := range members {
@@ -208,6 +220,22 @@ func upgradedTo(purl string, purls map[string]bool) bool {
 			continue
 		}
 		if newer, ok := versionNewer(purlType(purl), version, v); ok && newer {
+			return true
+		}
+	}
+	return false
+}
+
+// rekeyedTo reports whether purl is a distribution package keyed before its
+// release joined the purl, and the fleet runs it now under the release-scoped
+// purl: the package did not leave. Its findings are raised on that purl, so
+// the old finding is withdrawn — neither removed nor fixed.
+func rekeyedTo(purl string, purls map[string]bool) bool {
+	if _, qualified := pkginventory.WithoutDistro(purl); qualified {
+		return false
+	}
+	for p := range purls {
+		if legacy, ok := pkginventory.WithoutDistro(p); ok && legacy == purl {
 			return true
 		}
 	}

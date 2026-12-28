@@ -113,11 +113,14 @@ func (r *CheckReader) checks(ctx context.Context, pkgs []asset.Asset) ([]asset.A
 var notQueriedReason = map[string]string{
 	asset.AdvisoryNotCheckable: "no version an advisory can be matched against (an unpinned dependency)",
 	asset.AdvisoryOtherFeed:    "an ecosystem the OSV advisory match does not serve; the distro advisory feeds match it, or nothing does",
+	asset.AdvisoryReleaseUnknown: "a distribution package whose release was not read: its advisories are published per release, " +
+		"and the release-less ecosystem holds every release's, so it is not matched against any",
 }
 
 // QueryFor is how refresh_osv asks for a package node (internal/jobs/osv.go),
 // from its metadata, or the state of a package it never asks for:
-// asset.AdvisoryNotCheckable or asset.AdvisoryOtherFeed. Source-keyed
+// asset.AdvisoryNotCheckable, asset.AdvisoryOtherFeed or
+// asset.AdvisoryReleaseUnknown (distro.ReleaseUnknown). Source-keyed
 // distributions are asked by source package at the source version
 // (distro.AdvisoryQuery).
 func QueryFor(meta map[string]string) (Package, string) {
@@ -130,6 +133,8 @@ func QueryFor(meta map[string]string) (Package, string) {
 		return p, asset.AdvisoryNotCheckable
 	case !Supported(eco):
 		return p, asset.AdvisoryOtherFeed
+	case distro.ReleaseUnknown(eco):
+		return p, asset.AdvisoryReleaseUnknown
 	}
 	return p, ""
 }

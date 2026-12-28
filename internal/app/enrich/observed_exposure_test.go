@@ -129,3 +129,38 @@ func TestExposureType_WordsTheVerdict(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, exposureTypeObservedDetail, unread.Detail, "an unread tier leaves the check's observation")
 }
+
+// A world-open security group with no members was scored -25 for "no internet
+// path" while its finding page said its exposure is unknown: no walk reaches a
+// group itself, so that none measures nothing. A role keeps the penalty — the
+// walk alone measures its reach.
+func TestInternetReach_ExposureInputGetsNoUnreachablePenalty(t *testing.T) {
+	notEvaluated := fakeTier{tier: asset.ExposureTierUnknown, why: asset.ExposureUnknownNotEvaluated}
+	for _, tc := range []struct {
+		name    string
+		f       finding.Finding
+		applied bool
+	}{
+		{"security group", finding.Finding{ID: "f-sg", Source: "cspm", Severity: finding.SeverityCritical,
+			CheckID: "aws-sg-all-ports-open", ResourceID: "sg-0example", ResourceType: "security_group"}, false},
+		{"gcp firewall", finding.Finding{ID: "f-fw", Source: "cspm", Type: "exposure", Severity: finding.SeverityHigh,
+			CheckID: "gcp-firewall-open", ResourceID: "fw", ResourceType: "gcp_firewall"}, false},
+		{"iam role", reachPrivescFinding(), true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := InternetReach{Reach: fakeReach{hops: reachNone, ok: true}, Exposure: notEvaluated}
+			factor, applied, err := r.Evaluate(seeded(tc.f), tc.f)
+			require.NoError(t, err)
+			require.Equal(t, tc.applied, applied)
+			if tc.applied {
+				require.Equal(t, reachUnreachablePenalty, factor.Points)
+			}
+			hops, known, err := gateReachNone(r.Reach, r.Exposure).InternetHops(seeded(tc.f), tc.f.ResourceID)
+			require.NoError(t, err)
+			require.Equal(t, tc.applied, known, "the must-fix classifier reads the same gate")
+			if known {
+				require.Equal(t, reachNone, hops)
+			}
+		})
+	}
+}

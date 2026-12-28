@@ -211,6 +211,9 @@ func largeJoinOracle(n uint64, stamp int64, source string) (finding.Summary, []f
 			fixes[key] = map[string]bool{}
 		}
 		c.Instances++
+		if band == "" {
+			c.UnscoredCount++
+		}
 		resources[key][fmt.Sprintf("resource-%d", i%10000)] = true
 		fixes[key]["fix"] = true
 		id := fmt.Sprintf("large-f-%d", i)
@@ -260,7 +263,7 @@ func largeJoinWant(summary finding.Summary, clusters []finding.Cluster, source, 
 	summary.ByMustFixClass = nil
 	out := make([]finding.Cluster, len(clusters))
 	for i, c := range clusters {
-		c.Remediations, c.TopFindingID = 0, ""
+		c.Remediations, c.TopFindingID, c.UnscoredCount = 0, "", 0
 		out[i] = c
 	}
 	return summary, out

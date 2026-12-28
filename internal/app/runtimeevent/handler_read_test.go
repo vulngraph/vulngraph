@@ -81,6 +81,14 @@ func TestGetAsset_Shape(t *testing.T) {
 	require.Equal(t, false, got["has_more"])
 }
 
+func TestGetAsset_SensorCoverageUnknown(t *testing.T) {
+	var got AssetEventsResponse
+	rec := getRead(NewHandler(nil, &fakeReads{}), "/api/assets/x/runtime-events")
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
+	require.False(t, got.CoverageKnown)
+	require.Equal(t, "sensor_coverage_unmeasured", got.CoverageUnknownReason)
+}
+
 func TestGetAsset_ExpectedMarkIsShown(t *testing.T) {
 	sums := oneSummary()
 	at := time.Date(2026, 12, 8, 9, 0, 0, 0, time.UTC)
@@ -115,7 +123,7 @@ func TestReads_HasMoreIsPassedThrough(t *testing.T) {
 func TestGetAsset_NoEventsIsAnEmptyList(t *testing.T) {
 	rec := getRead(NewHandler(nil, &fakeReads{}), "/api/assets/x/runtime-events")
 	require.Equal(t, http.StatusOK, rec.Code)
-	require.JSONEq(t, `{"asset_id":"x","window_days":7,"events":[],"has_more":false,"expectations_known":false,"mark_asset_id":""}`, rec.Body.String())
+	require.JSONEq(t, `{"asset_id":"x","window_days":7,"events":[],"coverage_known":false,"coverage_unknown_reason":"sensor_coverage_unmeasured","has_more":false,"expectations_known":false,"mark_asset_id":""}`, rec.Body.String())
 }
 
 func TestGetAsset_Failures(t *testing.T) {

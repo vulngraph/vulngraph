@@ -67,9 +67,11 @@ func (w *OSVWorker) queryAndRecord(ctx context.Context, pkgs []osv.Package, read
 		if len(buf) == 0 {
 			return nil
 		}
+		carry := w.rekey.carry(ctx, buf)
 		if err := w.findings.RecordObserved(ctx, buf); err != nil {
 			return fmt.Errorf("record findings: %w", err)
 		}
+		carry()
 		enqueueEnrichIfCapacity(ctx, buf)
 		if pass.findings == 0 {
 			// Kick a KEV refresh once per pass, on its first findings, so they get

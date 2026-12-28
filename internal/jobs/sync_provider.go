@@ -12,10 +12,13 @@ package jobs
 
 import (
 	"context"
+	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/vulngraph/vulngraph/internal/app/finding"
 	"github.com/vulngraph/vulngraph/internal/collect"
+	"github.com/vulngraph/vulngraph/internal/obs"
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
@@ -29,6 +32,81 @@ const guardDutySource = "aws_guardduty"
 // from the EKS listing as well, so a complete GuardDuty listing alone cannot
 // prove one gone and they are never closed here.
 const guardDutyThreatType = "threat"
+
+// deliveredProviderScopes checks finding claims before their payloads are released.
+// GuardDuty is regional; Defender's listing covers the whole subscription.
+func deliveredProviderScopes(ctx context.Context, metrics *obs.Metrics, connectorID string, res *collect.Result) []collect.ScopeEnumeration {
+	guardDuty := map[string]map[string]bool{}
+	defender := map[string]bool{}
+	for _, f := range res.Findings {
+		if f.ID == "" || f.Type != guardDutyThreatType {
+			continue
+		}
+		switch f.Source {
+		case guardDutySource:
+			if guardDuty[f.Region] == nil {
+				guardDuty[f.Region] = map[string]bool{}
+			}
+			guardDuty[f.Region][f.ID] = true
+		case defenderSource:
+			defender[f.ID] = true
+		}
+	}
+	var out []collect.ScopeEnumeration
+	var mismatchedScopes []string
+	var mismatchedSources []string
+	for _, se := range res.CompletedEnumerations {
+		scope, family, ok := strings.Cut(se.Scope, "/")
+		if !ok || scope == "" {
+			continue
+		}
+		var delivered int
+		var src string
+		switch family {
+		case collect.GuardDutyFindingsFamily:
+			if !slices.Contains(se.Types, collect.GuardDutyFindingType) {
+				continue
+			}
+			delivered = len(guardDuty[scope])
+			src = guardDutySource
+		case collect.DefenderAlertsFamily:
+			if !slices.Contains(se.Types, collect.DefenderAlertType) {
+				continue
+			}
+			delivered = len(defender)
+			src = defenderSource
+		default:
+			continue
+		}
+		if delivered < se.Count {
+			log.FromContext(ctx).Warn().Str("connector_id", connectorID).Str("scope", se.Scope).
+				Int("declared", se.Count).Int("delivered", delivered).
+				Msg("sync: provider finding scope declared complete but its findings did not all reach the result; nothing is closed")
+			metrics.ObserveProviderFindingDeliveryMismatch()
+			res.Partial, res.BudgetOnly = true, false
+			res.PartialReasons = append(res.PartialReasons, fmt.Sprintf("%s: delivered %d of %d provider findings", se.Scope, delivered, se.Count))
+			res.ReadScopes = slices.DeleteFunc(res.ReadScopes, func(s string) bool { return s == scope || s == se.Scope })
+			if !slices.Contains(res.UnreadScopes, scope) {
+				res.UnreadScopes = append(res.UnreadScopes, scope)
+			}
+			mismatchedScopes = append(mismatchedScopes, se.Scope)
+			if !slices.Contains(mismatchedSources, src) {
+				mismatchedSources = append(mismatchedSources, src)
+			}
+			continue
+		}
+		out = append(out, se)
+	}
+	if len(mismatchedScopes) > 0 {
+		res.DropCompleteIn(mismatchedScopes)
+	}
+	if len(mismatchedSources) > 0 {
+		res.ClosedFindings = slices.DeleteFunc(res.ClosedFindings, func(c collect.FindingClosure) bool {
+			return slices.Contains(mismatchedSources, c.Source)
+		})
+	}
+	return out
+}
 
 // providerFindingReconciler is the slice of finding.Service the provider-native
 // reconcile needs.

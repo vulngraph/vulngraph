@@ -1,0 +1,9 @@
+{
+  "proposals": 0,
+  "proposals_lower_bound": true,
+  "verdicts": 0,
+  "verdicts_lower_bound": true,
+  "truncated": true,
+  "decisions_total": 5000,
+  "decisions_read": 2000
+}

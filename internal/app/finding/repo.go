@@ -105,6 +105,7 @@ const selectFindingBaseKeys = `SELECT f.id,
 // enriched_at as their version argument).
 const findingKeysEnrichmentCols = `
 			argMax(score, enriched_at)          AS score,
+			argMax(score_band, enriched_at)     AS score_band,
 			argMax(safety_class, enriched_at)   AS safety_class,
 			argMax(must_fix_class, enriched_at) AS must_fix_class,
 			max(enriched_at)                     AS enr_at`
@@ -380,7 +381,7 @@ func listKeysQuery(f Filter) (string, []any, error) {
 // ID, so its strings and timestamps need not enlarge every finding aggregation
 // key. Base predicates stay inside that collapse; mutable predicates follow it.
 const selectCollapsedFindingKeys = `SELECT f.id, f.severity AS severity,
- fe.score AS score,fe.safety_class AS safety_class,fe.must_fix_class AS must_fix_class,
+ fe.score AS score,fe.score_band AS score_band,fe.safety_class AS safety_class,fe.must_fix_class AS must_fix_class,
  fe.enr_at AS enriched_at,f.detected_at AS detected_at,f.first_detected_at AS first_detected_at,f.resolved_at AS resolved_at
  FROM (%s) f %s JOIN (
  SELECT id,` + findingKeysEnrichmentCols + ` FROM finding_enrichment WHERE %s GROUP BY id%s
@@ -481,14 +482,12 @@ func listKeyProjectionQuery(f Filter, enrichmentKey bool) (string, []any, error)
 		havingArgs = append(havingArgs, storedMustFixClass(f.MustFixClass))
 	}
 	if f.Unenriched {
-		// enriched_at is unset (zero DateTime) until a finding is scored. This
-		// selects the never-enriched backlog the enrich sweep backfills.
-		havingConds = append(havingConds, "enriched_at < toDateTime64('2000-01-01 00:00:00', 3)")
+		// A KEV-only write has a recent version timestamp but no score band.
+		havingConds = append(havingConds, "(score_band = '' OR enriched_at < toDateTime64('2000-01-01 00:00:00', 3))")
 	}
 	if f.StaleFirst {
-		// The never-enriched backlog is Unenriched's job (score=0 sentinel); StaleFirst
-		// only walks findings that HAVE been enriched at least once, oldest first.
-		havingConds = append(havingConds, "enriched_at >= toDateTime('2000-01-01 00:00:00')")
+		// The unscored backlog is Unenriched's job; walk scored findings oldest first.
+		havingConds = append(havingConds, "score_band != '' AND enriched_at >= toDateTime('2000-01-01 00:00:00')")
 	}
 	if !f.EnrichedBefore.IsZero() {
 		havingConds = append(havingConds, "enriched_at <= fromUnixTimestamp64Milli(toInt64(?))")

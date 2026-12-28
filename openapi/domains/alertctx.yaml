@@ -195,12 +195,13 @@ components:
 
     AlertFindingRef:
       type: object
-      required: [id, title, severity, score, check_id, must_fix_class]
+      required: [id, title, severity, score, score_known, check_id, must_fix_class]
       properties:
         id: { type: string }
         title: { type: string }
         severity: { type: string }
         score: { type: integer }
+        score_known: { type: boolean, description: 'False for missing or stale scores.' }
         check_id: { type: string }
         must_fix_class: { type: string }
         must_fix_reason: { type: string }

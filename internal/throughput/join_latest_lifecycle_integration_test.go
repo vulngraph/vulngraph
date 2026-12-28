@@ -33,12 +33,14 @@ func latestLifecycleOracle(current []finding.Finding, enrichment map[string]find
 		s.ByOwner[owner]++
 		s.ByEnvironment[e.Environment]++
 		s.ByMustFixClass[e.MustFixClass]++
+		unscored := 0
 		if e.ScoreBand != "" {
 			s.ByBand[e.ScoreBand]++
 		} else {
 			s.Unenriched++
+			unscored = 1
 		}
-		clusters = append(clusters, finding.Cluster{CheckID: f.CheckID, Title: f.Title, Severity: f.Severity, Source: f.Source, Remediation: f.Remediation, Remediations: 1, TopFindingID: f.ID, MaxScore: e.Score, WorstBand: e.ScoreBand, Instances: 1, Resources: 1, KnownExploited: e.KnownExploited, LastDetected: f.DetectedAt})
+		clusters = append(clusters, finding.Cluster{CheckID: f.CheckID, Title: f.Title, Severity: f.Severity, Source: f.Source, Remediation: f.Remediation, Remediations: 1, TopFindingID: f.ID, MaxScore: e.Score, UnscoredCount: unscored, WorstBand: e.ScoreBand, Instances: 1, Resources: 1, KnownExploited: e.KnownExploited, LastDetected: f.DetectedAt})
 	}
 	sort.Slice(clusters, func(i, j int) bool { return clusters[i].CheckID < clusters[j].CheckID })
 	return s, clusters
@@ -108,7 +110,7 @@ func checkLatestRowLifecycle(t *testing.T, ctx context.Context, admin, app *db.C
 				// The frozen candidate SQL never selected the remediation count or top finding.
 				wantC = make([]finding.Cluster, len(wantClusters))
 				for i, w := range wantClusters {
-					w.Remediations, w.TopFindingID = 0, ""
+					w.Remediations, w.TopFindingID, w.UnscoredCount = 0, "", 0
 					wantC[i] = w
 				}
 			}

@@ -19,6 +19,10 @@ import (
 
 type fakeKEV struct{ gotLimit *int }
 
+func (f fakeKEV) FeedStatus(context.Context) kevwatch.RefreshStatus {
+	return kevwatch.RefreshStatus{Reason: "kev_feed_disabled"}
+}
+
 func (f fakeKEV) Recent(_ context.Context, limit int) ([]kevwatch.Addition, error) {
 	*f.gotLimit = limit
 	return []kevwatch.Addition{{CVEID: "CVE-2026-0001", Name: "Example RCE", OpenFindings: 3,
@@ -30,6 +34,8 @@ func TestListKEVAdditions(t *testing.T) {
 	h := newHandler().WithKEVAdditions(fakeKEV{gotLimit: &limit})
 	got := fencedBody(t, callTool(t, viewerCtx(), h, toolListKEVAdditions, nil))
 	require.Equal(t, 0, limit, "no limit is the service default")
+	require.Equal(t, false, got["kev_known"])
+	require.Equal(t, "kev_feed_disabled", got["kev_unknown_reason"])
 	add := got["additions"].([]any)[0].(map[string]any)
 	require.Equal(t, "CVE-2026-0001", add["cve_id"])
 	require.EqualValues(t, 3, add["open_findings_at_detection"])
@@ -79,14 +85,16 @@ func TestGetGraphStats_QueryHealth(t *testing.T) {
 
 type fakeConnDetails struct{}
 
-func (fakeConnDetails) OrgAccounts(_ context.Context, id string) ([]connector.OrgAccount, error) {
+func (fakeConnDetails) OrgAccountsListing(_ context.Context, id string) (connector.OrgAccountListing, error) {
 	switch id {
 	case "org":
-		return []connector.OrgAccount{{AccountID: "111111111111", Name: "prod", Email: "aws-prod@example.com", OUPath: "/Root/Prod", Status: "connected"}}, nil
+		return connector.OrgAccountListing{DiscoveryKnown: true, Accounts: []connector.OrgAccount{{AccountID: "111111111111", Name: "prod", Email: "aws-prod@example.com", OUPath: "/Root/Prod", Status: "connected"}}}, nil
+	case "unread":
+		return connector.OrgAccountListing{Reason: "discovery has not completed"}, nil
 	case "c1":
-		return nil, connector.ErrNotOrgConnector
+		return connector.OrgAccountListing{}, connector.ErrNotOrgConnector
 	}
-	return nil, connector.ErrNotFound
+	return connector.OrgAccountListing{}, connector.ErrNotFound
 }
 
 // list_connectors adds an AWS Organization's accounts on request, without
@@ -102,6 +110,10 @@ func TestListConnectors_OrgAccounts(t *testing.T) {
 	acct := got["org_accounts"].([]any)[0].(map[string]any)
 	require.Equal(t, "/Root/Prod", acct["ou_path"])
 	require.Empty(t, acct["email"], "an account email is left out")
+	require.Equal(t, true, got["org_accounts_known"])
+	got = fencedBody(t, callTool(t, viewerCtx(), h, "list_connectors", map[string]any{"org_connector_id": "unread"}))
+	require.Equal(t, false, got["org_accounts_known"])
+	require.Equal(t, "discovery has not completed", got["org_accounts_reason"])
 
 	requireRPCError(t, callTool(t, viewerCtx(), h, "list_connectors", map[string]any{"org_connector_id": "c1"}), codeInvalidParams)
 	requireRPCError(t, callTool(t, viewerCtx(), h, "list_connectors", map[string]any{"org_connector_id": "nope"}), codeInvalidParams)

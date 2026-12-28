@@ -637,6 +637,19 @@ type FindingAlertState struct {
 	AlertedAt    time.Time
 }
 
+type FindingSupersession struct {
+	OldID        string
+	NewID        string
+	Reason       string
+	OldFirstSeen time.Time
+	CarriedAt    time.Time
+}
+
+type FindingSupersessionCheck struct {
+	NewID     string
+	CheckedAt time.Time
+}
+
 type FindingSuppression struct {
 	FindingID        string
 	Reason           string
@@ -717,6 +730,15 @@ type ImageScanState struct {
 	LastError   string
 }
 
+type IntelCtScanState struct {
+	Singleton   bool
+	StartedAt   time.Time
+	CompletedAt pgtype.Timestamptz
+	Known       bool
+	Reason      string
+	Domains     []string
+}
+
 type IntelMonitoredDomain struct {
 	ID        string
 	Domain    string
@@ -736,6 +758,13 @@ type KevCatalog struct {
 	DateAdded   pgtype.Timestamptz
 	Name        string
 	FirstSeenAt time.Time
+}
+
+type KevRefreshState struct {
+	Singleton     bool
+	StartedAt     time.Time
+	LastSuccessAt pgtype.Timestamptz
+	Known         bool
 }
 
 type KnowledgeGap struct {
@@ -967,6 +996,8 @@ type ReasoningCache struct {
 	LogicVersion          string
 	EvidenceFingerprint   string
 	ReuseFingerprint      string
+	QueuePriority         pgtype.Int4
+	ScanClassRank         int16
 }
 
 type RuntimeAlertDelivery struct {

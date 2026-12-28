@@ -17,6 +17,7 @@ type executorSvc interface {
 	Execute(ctx context.Context, req ExecutionRequest) (ExecutionResult, error)
 	Approve(ctx context.Context, req ExecutionRequest) (Approval, error)
 	PlanDecision(ctx context.Context, decisionID string) (DecisionPlan, error)
+	PlanDecisionPage(ctx context.Context, decisionID, cursor string) (DecisionPlan, error)
 	DryRunDecision(ctx context.Context, decisionID string, inputs map[string]string, build RequestBuilder) (BoundPlan, ExecutionResult, error)
 	RequestDecisionApproval(ctx context.Context, decisionID string, inputs map[string]string, confirm string, build RequestBuilder) (DecisionRun, error)
 	RunDecision(ctx context.Context, decisionID string, inputs map[string]string, confirm string, build RequestBuilder) (DecisionRun, ExecutionResult, error)
@@ -397,7 +398,9 @@ type decisionPlanResponse struct {
 	Run                 *decisionRunResponse    `json:"run,omitempty"`
 	Audit               []decisionAuditResponse `json:"audit"`
 	// AuditKnown is false when the run's audit rows could not be read.
-	AuditKnown bool `json:"audit_known"`
+	AuditKnown     bool   `json:"audit_known"`
+	AuditTruncated bool   `json:"audit_truncated"`
+	NextCursor     string `json:"next_cursor,omitempty"`
 }
 
 type decisionDryRunResponse struct {
@@ -418,7 +421,7 @@ type decisionRunResultResponse struct {
 // PlanDecision handles GET /api/decisions/{id}/execution — what approve-and-run
 // would do, or why it cannot, plus the run's state and audit rows.
 func (h *Handler) PlanDecision(w http.ResponseWriter, r *http.Request) {
-	p, err := h.svc.PlanDecision(r.Context(), r.PathValue("id"))
+	p, err := h.svc.PlanDecisionPage(r.Context(), r.PathValue("id"), r.URL.Query().Get("cursor"))
 	if err != nil {
 		writeError(w, r, err)
 		return
@@ -427,7 +430,7 @@ func (h *Handler) PlanDecision(w http.ResponseWriter, r *http.Request) {
 		DecisionID: p.Target.DecisionID, State: string(p.State), Reason: p.Reason,
 		Action: string(p.Action), ConnectorID: p.ConnectorID, ConnectorName: p.ConnectorName,
 		Params: nonNil(p.Params), Inputs: p.Inputs, RequiresSecondAdmin: p.RequiresSecondAdmin,
-		Audit: make([]decisionAuditResponse, len(p.Audit)), AuditKnown: p.AuditKnown,
+		Audit: make([]decisionAuditResponse, len(p.Audit)), AuditKnown: p.AuditKnown, AuditTruncated: p.AuditTruncated, NextCursor: p.AuditNextCursor,
 	}
 	if resp.Inputs == nil {
 		resp.Inputs = []string{}

@@ -395,8 +395,12 @@ func collectScopeRun(ctx context.Context, store scopeRunStore, jobs scopeJobs, p
 		}
 		// A unit that failed, or whose last attempt failed and was waiting
 		// on its retry when the budget ended, is a failure, never a budget cut.
-		if u.State == unitFailed || u.Error != "" {
-			failures = append(failures, fmt.Sprintf("%s not read: %s", strings.Join(u.Scopes, ", "), noteText(u.Error)))
+		if u.State == unitFailed || u.Error != "" || u.State == unitDone {
+			reason := u.Error
+			if u.State == unitDone && !ok {
+				reason = "completed unit has no spooled part"
+			}
+			failures = append(failures, fmt.Sprintf("%s not read: %s", strings.Join(u.Scopes, ", "), noteText(reason)))
 			continue
 		}
 		cut = append(cut, u.Scopes...)
@@ -415,7 +419,11 @@ func collectScopeRun(ctx context.Context, store scopeRunStore, jobs scopeJobs, p
 	if len(parts) == 0 {
 		return collect.Result{}, "", fmt.Errorf("no scope of the split sync reported: %s", strings.Join(append(failures, fmt.Sprintf("%d scopes cut by the run's budget", len(cut))), "; "))
 	}
-	res, err := split.Join(ctx, cfg, parts, unread)
+	joinCtx := ctx
+	if len(cut) > 0 && len(failures) == 0 {
+		joinCtx = collect.WithBudgetCutUnits(ctx)
+	}
+	res, err := split.Join(joinCtx, cfg, parts, unread)
 	if err != nil {
 		return collect.Result{}, "", fmt.Errorf("collectScopeRun: join: %w", err)
 	}

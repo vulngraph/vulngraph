@@ -184,17 +184,21 @@ func (InternetReachability) visit(g Graph, emitEdge func(asset.Edge) bool, emitD
 	// is why this reads asset.PublicAccessPossible directly rather than the
 	// asset's own metadata.
 	//
-	// A publicly-accessible instance whose every subnet is observed private
-	// has a public DNS name that resolves to an address no internet client can
-	// complete a connection to, so it is demoted the same way as EC2.
+	// Its security groups decide whether anything on the internet can open a
+	// connection (rds_exposure.go); a private subnet demotes it the same way
+	// as EC2. Groups not read keep the flag-only edge.
 	for _, a := range g.PublicRDSInstances() {
-		basis, private := routeBasis(a, false)
-		if private {
-			if !emitDemotion(Demotion{AssetID: a.ID, AssetType: a.Type, Reason: demotedPrivateSubnet}) {
+		if edge, demotion, handled := rdsExposure(g, a); handled {
+			if demotion != "" {
+				if !emitDemotion(Demotion{AssetID: a.ID, AssetType: a.Type, Reason: demotion}) {
+					return
+				}
+			} else if !emitEdge(edge) {
 				return
 			}
 			continue
 		}
+		basis, _ := routeBasis(a, false)
 		if !emitEdge(exposureEdge(a, "rds_publicly_accessible", asset.PublicAccessPossible, map[string]string{
 			"exposure_basis": basis,
 		})) {

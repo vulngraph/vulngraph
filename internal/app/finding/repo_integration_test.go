@@ -197,11 +197,11 @@ func TestCHRepo_StaleFirstPagination(t *testing.T) {
 	newest := now.Add(-1 * time.Hour)
 	recs := []Finding{
 		{ID: "sf1-" + suffix, Source: "cspm", Type: "exposure", Severity: SeverityHigh,
-			Title: "t1", ResourceID: res, DetectedAt: now, EnrichedAt: mid, Score: 40},
+			Title: "t1", ResourceID: res, DetectedAt: now, EnrichedAt: mid, Score: 40, ScoreBand: "pipeline"},
 		{ID: "sf2-" + suffix, Source: "cspm", Type: "exposure", Severity: SeverityHigh,
-			Title: "t2", ResourceID: res, DetectedAt: now.Add(time.Hour), EnrichedAt: oldest, Score: 40},
+			Title: "t2", ResourceID: res, DetectedAt: now.Add(time.Hour), EnrichedAt: oldest, Score: 40, ScoreBand: "pipeline"},
 		{ID: "sf3-" + suffix, Source: "cspm", Type: "exposure", Severity: SeverityHigh,
-			Title: "t3", ResourceID: res, DetectedAt: now.Add(-time.Hour), EnrichedAt: newest, Score: 40},
+			Title: "t3", ResourceID: res, DetectedAt: now.Add(-time.Hour), EnrichedAt: newest, Score: 40, ScoreBand: "pipeline"},
 	}
 	// sf1-sf3 dual-write to finding_enrichment (List's
 	// hydration/cursor now reads EnrichedAt from there) — sf4 stays legacy-only
@@ -929,7 +929,7 @@ func TestCHRepo_StaleFirstPagination_SubSecondEnrichedAt(t *testing.T) {
 	for i := 1; i <= 3; i++ {
 		id := fmt.Sprintf("ms%d-%s", i, suffix)
 		recs = append(recs, Finding{ID: id, Source: "cspm", Type: "exposure", Severity: SeverityHigh,
-			Title: id, ResourceID: res, DetectedAt: second, Score: 40,
+			Title: id, ResourceID: res, DetectedAt: second, Score: 40, ScoreBand: "pipeline",
 			EnrichedAt: second.Add(time.Duration(i*100) * time.Millisecond)})
 		want = append(want, id)
 	}

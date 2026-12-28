@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/collect"
@@ -122,7 +123,16 @@ func unlisted(res *collect.Result, sel unitSelection) {
 	res.Partial, res.BudgetOnly = true, false
 	res.UnreadScopes = append(res.UnreadScopes, missing...)
 	res.PartialReasons = append(res.PartialReasons, fmt.Sprintf(
-		"%d repositories planned for this batch were not in its repository listing (deleted since the plan, or a listing that drifted); they are unread", len(missing)))
+		"%d repositories planned for this batch were not in its repository listing (deleted since the plan, or a listing that drifted); they are unread: %s", len(missing), scopeNames(missing)))
+}
+
+func scopeNames(names []string) string {
+	names = slices.Sorted(slices.Values(names))
+	listed := strings.Join(names[:min(len(names), 5)], ", ")
+	if len(names) > 5 {
+		listed += fmt.Sprintf(" and %d more", len(names)-5)
+	}
+	return listed
 }
 
 // PlanScopes implements collect.ScopedCollector: one unit for the
@@ -202,9 +212,23 @@ func (c *Collector) Join(ctx context.Context, _ map[string]string, parts []colle
 // reported, no part was cut and the repository listing was whole: each claim
 // retires whatever stored row its listing no longer returns, so it may only
 // rest on every repository's part.
-func (c *Collector) join(_ context.Context, parts []collect.Part, unread []string) (collect.Result, error) {
+func (c *Collector) join(ctx context.Context, parts []collect.Part, unread []string) (collect.Result, error) {
 	res := collect.MergeParts(parts)
 	res.Assets = dedupeAssets(res.Assets)
+	if len(unread) > 0 {
+		budgetOnly := collect.BudgetCutUnits(ctx) && (!res.Partial || res.BudgetOnly)
+		res.Partial, res.BudgetOnly = true, budgetOnly
+		res.PartialReasons = append(res.PartialReasons, fmt.Sprintf("scope units did not report; unread: %s", scopeNames(unread)))
+		res.UnreadScopes = append(res.UnreadScopes, unread...)
+		res.ReadScopes = slices.DeleteFunc(res.ReadScopes, func(s string) bool { return slices.Contains(unread, s) })
+		res.DropCompleteIn(unread)
+	}
+	seenUnread := map[string]bool{}
+	res.UnreadScopes = slices.DeleteFunc(res.UnreadScopes, func(s string) bool {
+		seen := seenUnread[s]
+		seenUnread[s] = true
+		return seen
+	})
 	var inst *partCarry
 	workflowsComplete, workflowCounts, cut := true, map[string]int{}, false
 	appsComplete := true
@@ -234,7 +258,7 @@ func (c *Collector) join(_ context.Context, parts []collect.Part, unread []strin
 			res.Partial, res.BudgetOnly = true, false
 			res.UnreadScopes = append(res.UnreadScopes, missing...)
 			res.PartialReasons = append(res.PartialReasons, fmt.Sprintf(
-				"%d repositories the installation lists were read by no batch (missing from the plan, or from a batch's listing); they are unread", len(missing)))
+				"%d repositories the installation lists were read by no batch (missing from the plan, or from a batch's listing); they are unread: %s", len(missing), scopeNames(missing)))
 		}
 	}
 	if inst != nil && !cut && len(unread) == 0 && len(res.UnreadScopes) == 0 && !inst.ReposPartial {
@@ -259,6 +283,7 @@ func missingFromListing(listed []string, accounted ...[]string) []string {
 	for _, name := range listed {
 		if !have[name] {
 			missing = append(missing, name)
+			have[name] = true
 		}
 	}
 	return missing

@@ -14,6 +14,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
 	"github.com/vulngraph/vulngraph/internal/graphschema"
+	purlpkg "github.com/vulngraph/vulngraph/internal/purl"
 	dbutil "github.com/vulngraph/vulngraph/pkg/db"
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
@@ -118,6 +119,8 @@ type VMVulnWorker struct {
 	// fleet that left collection is gone, not merely uncollected. nil
 	// leaves only the absence fallback.
 	deletions DeletionRecords
+	// rekey carries a re-keyed finding's human state (rekey_carry.go).
+	rekey rekeyCarry
 }
 
 func (VMVulnWorker) Timeout(_ *river.Job[RefreshVMVulnArgs]) time.Duration {
@@ -188,8 +191,12 @@ type vmVulnRun struct {
 // finding the pass did not reproduce can tell an upgrade from a removal.
 type fleetPackages map[string]map[string]bool
 
+// The key leaves out the distro qualifier, so a finding raised before its
+// package's release joined the purl still meets the release-scoped purl its
+// fleet runs now (rekeyedTo).
 func fleetPurlKey(fleet, purl string) string {
-	key, _ := purlParts(purl)
+	unqualified, _ := purlpkg.WithoutDistro(purl)
+	key, _ := purlParts(unqualified)
 	return fleet + "\x00" + key
 }
 
@@ -232,9 +239,12 @@ func (w *VMVulnWorker) Work(ctx context.Context, _ *river.Job[RefreshVMVulnArgs]
 		found = append(found, fleetFinding(g, exposed, open[fleetFindingID(g)].ResourceID, now))
 	}
 	for start := 0; start < len(found); start += vmVulnRecordBatch {
-		if err := w.findings.RecordObserved(ctx, found[start:min(start+vmVulnRecordBatch, len(found))]); err != nil {
+		batch := found[start:min(start+vmVulnRecordBatch, len(found))]
+		carry := w.rekey.carry(ctx, batch)
+		if err := w.findings.RecordObserved(ctx, batch); err != nil {
 			return fmt.Errorf("Work: record: %w", err)
 		}
+		carry()
 	}
 	if len(found) > 0 {
 		enqueueEnrich(ctx, found)
@@ -249,6 +259,7 @@ func (w *VMVulnWorker) Work(ctx context.Context, _ *river.Job[RefreshVMVulnArgs]
 	}
 	resolved := 0
 	if openErr == nil {
+		w.sweepRekeys(ctx, open, found)
 		run.deletedMembers = w.unlistedMemberDeletions(ctx, run, open)
 		if resolved, err = w.reconcile(ctx, run, open, seen, found); err != nil {
 			logger.Warn().Err(err).Msg("vm_vuln: reconcile skipped")

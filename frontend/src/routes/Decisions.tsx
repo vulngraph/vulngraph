@@ -62,10 +62,16 @@ function parse(details?: string): DecisionDetail {
 export function Decisions() {
   const [outcome, setOutcome] = useState("");
   const [actionClass, setActionClass] = useState("");
+  const [scanCursors, setScanCursors] = useState<string[]>([""]);
+  const changeActionClass = (value: string) => {
+    setActionClass(value);
+    setScanCursors([""]);
+  };
   const [showLegend, setShowLegend] = useState(false);
   const [selectedDecision, setSelectedDecision] = useState<Decision | null>(null);
   const isAdmin = useIsAdmin();
-  const queue = useQueue(actionClass);
+  const firstQueue = useQueue(actionClass);
+  const queue = useQueue(actionClass, scanCursors[scanCursors.length - 1]);
   const queueItems = queue.data?.items ?? [];
   // The unfiltered queue for the banner, so it matches Home whatever action
   // class the list below is narrowed to.
@@ -136,8 +142,8 @@ export function Decisions() {
   // counts that queue's proposals, not the all-time escalations on the trail.
   // Unknown until the queue loads, so no count rather than a guess, and a
   // floor ("N+") when the queue's scan was cut.
-  const needsAction = queue.data
-    ? `${queueVerdicts(queueItems).proposals.toLocaleString()}${queue.data.truncated ? "+" : ""}`
+  const needsAction = firstQueue.data
+    ? `${queueVerdicts(firstQueue.data.items).proposals.toLocaleString()}${firstQueue.data.truncated ? "+" : ""}`
     : undefined;
 
   return (
@@ -161,7 +167,7 @@ export function Decisions() {
           )}
           {queued.proposals > 0 && (
             // Opens the queue it counts: unfiltered, as the count is.
-            <button onClick={() => { setActionClass(""); setOutcome("needs_action"); }} className="font-medium text-red hover:underline">
+            <button onClick={() => { changeActionClass(""); setOutcome("needs_action"); }} className="font-medium text-red hover:underline">
               {/* A cut scan counts a floor, as Home's verdicts card says. */}
               {allQueue.data?.truncated ? "At least " : ""}
               {queued.verdicts.toLocaleString()} {queued.verdicts === 1 ? "verdict awaits" : "verdicts await"} you, covering{" "}
@@ -277,7 +283,7 @@ export function Decisions() {
         {/* Action-class pills — same 5 values as the legend, same order. */}
         <div className="flex items-center gap-1">
           <button
-            onClick={() => setActionClass("")}
+            onClick={() => changeActionClass("")}
             className={`rounded px-2 py-1 text-[11px] transition-colors ${
               actionClass === "" ? "bg-surface-3 text-text" : "text-text-3 hover:text-text-2"
             }`}
@@ -300,7 +306,7 @@ export function Decisions() {
             return (
               <button
                 key={a.value}
-                onClick={() => setActionClass(active ? "" : a.value)}
+                onClick={() => changeActionClass(active ? "" : a.value)}
                 title={a.description}
                 className={`rounded px-2 py-1 text-[11px] font-medium transition-colors ${
                   active ? t.accent : "text-text-3 hover:text-text-2"
@@ -343,12 +349,15 @@ export function Decisions() {
             <div role="status" className="mb-3 rounded-lg border border-border-subtle bg-surface px-4 py-3 text-xs text-text-2">
               This queue is built from {queue.data.decisions_read.toLocaleString()} of{" "}
               {queue.data.decisions_total.toLocaleString()} pending decisions, read isolate, destroy, remediate, modify, then observe.
-              Clusters of the last classes read may be missing or short; pick an action class to read all of that class.
+              Clusters may be missing or short. Scan another window or pick an action class to narrow the scan.
+              Decisions can move between windows as they change, so they may be repeated or missed.
             </div>
           )}
           {queueItems.length === 0 && !queue.isLoading && !queue.isError && (
             <div className="rounded-lg border border-border-subtle bg-surface p-6 text-center text-xs text-text-3">
-              No decisions waiting for action. Nothing runs without an approval, so anything proposed will appear here.
+              {queue.data?.truncated || scanCursors.length > 1
+                ? "No decisions waiting for action in this scanned window; others may still be waiting."
+                : "No decisions waiting for action. Nothing runs without an approval, so anything proposed will appear here."}
             </div>
           )}
           {queueItems.length > 0 && (
@@ -379,6 +388,18 @@ export function Decisions() {
               })}
             </div>
           )}
+          {(scanCursors.length > 1 || queue.data?.next_scan_cursor) && (
+            <div className="mt-4 flex justify-center gap-2">
+              {scanCursors.length > 1 && (
+                <Button onClick={() => setScanCursors((cursors) => cursors.slice(0, -1))}>Previous scan window</Button>
+              )}
+              {queue.data?.next_scan_cursor && !queue.isError && (
+                <Button onClick={() => setScanCursors((cursors) => [...cursors, queue.data!.next_scan_cursor!])} disabled={queue.isFetching}>
+                  Next scan window
+                </Button>
+              )}
+            </div>
+          )}
         </div>
       )}
 
@@ -398,13 +419,13 @@ export function Decisions() {
               {outcome === "parked_for_approval" && (
                 <p className="text-[11px] text-text-3">
                   This counts decisions recorded as parked; escalated verdicts waiting for a person are under{" "}
-                  <button onClick={() => { setActionClass(""); setOutcome("needs_action"); }} className="text-teal hover:underline">
+                  <button onClick={() => { changeActionClass(""); setOutcome("needs_action"); }} className="text-teal hover:underline">
                     Needs action
                   </button>
                   .
                 </p>
               )}
-              <button onClick={() => { setOutcome(""); setActionClass(""); }} className="inline-block mt-2 text-[11px] text-teal hover:underline">
+              <button onClick={() => { setOutcome(""); changeActionClass(""); }} className="inline-block mt-2 text-[11px] text-teal hover:underline">
                 Show all decisions
               </button>
             </div>

@@ -137,15 +137,19 @@ type Queue struct {
 	// verdict already covers. DecisionsRead is how many the scan read.
 	DecisionsTotal int
 	DecisionsRead  int
+	// NextScanCursor, set when the scan was cut, is where a queue built from
+	// the decisions past the cap starts (Service.QueueFrom).
+	NextScanCursor string
 	// cut: the scan found a row past its cap.
 	cut bool
 	// teaching: Items are in the teaching-value order (queueRank).
 	teaching bool
 }
 
-// Truncated reports whether the scan read fewer decisions than are pending:
-// clusters of the lowest-ranked classes may then be missing, or short of
-// some of their findings.
+// Truncated reports whether the scan read fewer decisions than are pending
+// (it was cut, or it resumed from a scan cursor): clusters of the
+// lowest-ranked classes and least urgent decisions may then be missing, or
+// short of some of their findings.
 func (q Queue) Truncated() bool { return q.cut || q.DecisionsRead < q.DecisionsTotal }
 
 // ResolveInput is a governor's verdict on a queued cluster. Only FindingIDs

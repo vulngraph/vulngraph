@@ -15,7 +15,7 @@ import (
 // resolveShown resolves as the queue card does: with the digest of the plan
 // its decisions show now (QueueItem.PlanDigest).
 func resolveShown(s *Service, in ResolveInput) error {
-	pend, _ := s.pending.ListPending(context.Background(), pendingScanLimit, "")
+	pend, _ := s.pending.ListPending(context.Background(), reasoncache.PendingQuery{Limit: pendingScanLimit})
 	var shown []reasoncache.PlanShown
 	for _, e := range pend {
 		if slices.Contains(in.FindingIDs, e.FindingID) {
@@ -192,4 +192,42 @@ func TestBoundTo(t *testing.T) {
 	require.True(t, boundTo("fp-before", parkedEntry("fp-before", "ev1", "modify")), "a legacy verdict holds on its fingerprint")
 	require.False(t, boundTo("fp-before", parkedEntry("fp-after", "ev1", "modify")))
 	require.False(t, boundTo("", reasoncache.Entry{FindingID: "f1"}), "no verdict fingerprint holds nothing")
+}
+
+// legacyConcernEntry is a decision recorded under 0871058d: it carries the
+// dependents concern in its old wording.
+func legacyConcernEntry(ev string) reasoncache.Entry {
+	e := parkedEntry("fp-1", ev, "remediate")
+	e.CoVeConcerns = []string{reasoncache.NoDependentsConcern + "its dependents were not measured as zero: 8"}
+	return e
+}
+
+// A verdict stored, or a link signed, before ConcernDigest keyed the
+// dependents concern by its lead carries the binding of that time. It still
+// holds for the unchanged decision: the change reworded a concern, not the
+// decision. An unrelated binding, or new evidence, still does not.
+func TestLegacyConcernBindingStillBinds(t *testing.T) {
+	e := legacyConcernEntry("ev1")
+	legacy := e.LegacyBinding()
+	require.NotEqual(t, e.Binding(), legacy, "the digest change moved the binding")
+	require.True(t, boundTo(legacy, e))
+	require.False(t, boundTo("unrelated", e))
+	require.False(t, boundTo(legacy, legacyConcernEntry("ev2")), "new evidence re-surfaces the finding")
+
+	// The queue keeps the verdict: the decision does not re-enter.
+	q, err := svc(&fakeVerdicts{resolved: map[string]string{"f1": legacy}}, fakePending{entries: []reasoncache.Entry{e}}, s3Findings("f1"), &fakeOutcomes{}, &fakeAudit{}).
+		Queue(context.Background(), "")
+	require.NoError(t, err)
+	require.Empty(t, q.Items)
+
+	// An emailed link signed with the legacy binding still resolves.
+	link := bindingLink(e)
+	link.SetHash = decisionSetHash([]string{"f1"}, map[string]string{"f1": legacy})
+	link.PlanDigest = reasoncache.PlanDigest([]reasoncache.PlanShown{e.LegacyShown()})
+	verdicts := &statefulVerdicts{resolved: map[string]string{}}
+	require.NoError(t, linkSvc(verdicts, e).ResolveByLink(context.Background(), link))
+	require.Equal(t, map[string]string{"f1": e.Binding()}, verdicts.resolved, "the new verdict is stored with the binding of now")
+
+	other := bindingLink(legacyConcernEntry("ev2"))
+	require.ErrorIs(t, linkSvc(&statefulVerdicts{resolved: map[string]string{}}, e).ResolveByLink(context.Background(), other), ErrTargetMismatch)
 }

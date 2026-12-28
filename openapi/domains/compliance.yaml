@@ -211,7 +211,7 @@ components:
           description: Present when the page was full; the cursor for the next page.
     ComplianceResourceFinding:
       type: object
-      required: [finding_id, title, severity, score, score_band, must_fix_class, must_fix_reason, known_exploited,
+      required: [finding_id, title, severity, score, score_known, score_band, must_fix_class, must_fix_reason, known_exploited,
         resource_id, resource_name, resource_type, account_id, asset_known, region, environment,
         owner_team, owner_source, owner_confidence, evidence, description, remediation, fix_target, fix_in_code, intended]
       properties:
@@ -219,6 +219,7 @@ components:
         title: { type: string }
         severity: { type: string }
         score: { type: integer }
+        score_known: { type: boolean, description: 'False for missing or stale scores.' }
         score_band: { type: string }
         must_fix_class: { type: string }
         must_fix_reason: { type: string }

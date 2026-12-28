@@ -51,6 +51,8 @@ const notCollectedSpend = {
   basis: "AWS Cost Explorer AmortizedCost, USD: credits, refunds and tax are excluded.",
   currency: "USD",
   collected: false,
+  totals_complete: false,
+  partial_reason: "no spend is stored; some connectors have no stored spend",
   window_days: 30,
   accounts_billed: 0,
   connectors_total: 1,
@@ -94,7 +96,7 @@ function useCost(...handlers: Parameters<typeof server.use>) {
     ...handlers,
     http.get("/api/cost/summary", () => HttpResponse.json(notCollectedSpend)),
     http.get("/api/cost/opportunities", () => HttpResponse.json(noSavings)),
-    http.get("/api/cost/anomalies", () => HttpResponse.json({ items: [] })),
+    http.get("/api/cost/anomalies", () => HttpResponse.json({ items: [], collection_known: true, uncovered_connectors: [] })),
   );
 }
 
@@ -105,6 +107,7 @@ function day(i: number) {
 const collectedSpend = {
   ...notCollectedSpend,
   collected: true,
+  partial_reason: "some connectors have no stored spend",
   window_start: day(0),
   window_end: day(29),
   last_collected_at: "2026-12-30T10:00:00Z",
@@ -238,7 +241,7 @@ test("a failing connector is shown even when others have billing data", async ()
         collection_state: "enabled",
       }),
     ),
-    http.get("/api/cost/anomalies", () => HttpResponse.json({ items: [] })),
+    http.get("/api/cost/anomalies", () => HttpResponse.json({ items: [], collection_known: true, uncovered_connectors: [] })),
     connectorsHandler,
   );
 
@@ -296,6 +299,18 @@ test("a failed rollup says so instead of showing a clean zero", async () => {
   expect(screen.getAllByText("unknown").length).toBeGreaterThan(0);
 });
 
+test("old anomalies do not make failed collection look clean", async () => {
+  useCost(
+    meHandler("viewer"), costAtRiskHandler(), costStatusHandler(true), connectorsHandler,
+    http.get("/api/cost/summary", () => HttpResponse.json({ ...collectedSpend, connectors_not_priced: 0 })),
+    http.get("/api/cost/anomalies", () => HttpResponse.json({ items: [], collection_known: false, uncovered_connectors: ["c-1"] })),
+  );
+  renderApp("/investigate/cost");
+  expect(await screen.findByText(/Anomaly collection is unknown for: aws-prod/)).toBeInTheDocument();
+  expect(screen.getByText(/Anomalies are unknown for connectors without current billing collection/)).toBeInTheDocument();
+  expect(screen.queryByText(/Billing data is being collected and no service/)).not.toBeInTheDocument();
+});
+
 test("billed spend is labelled actual, with its source, period and unpriced accounts", async () => {
   useCost(
     meHandler("viewer"),
@@ -318,6 +333,7 @@ test("billed spend is labelled actual, with its source, period and unpriced acco
   // The coverage count is the server's, as MCP reads it: enabled AWS
   // connectors, not the browser's connector list.
   expect(screen.getByText(/1 AWS account · 1 of 2 connectors reporting · 1 not priced/)).toBeInTheDocument();
+  expect(screen.getByText("Incomplete total: some connectors have no stored spend.")).toBeInTheDocument();
   expect(screen.getByText(/amortized; credits, refunds and tax excluded/)).toBeInTheDocument();
   expect(screen.getByText("123456789012")).toBeInTheDocument();
   expect(screen.getByText(/AWS Cost Explorer · collected/)).toBeInTheDocument();

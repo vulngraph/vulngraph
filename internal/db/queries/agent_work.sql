@@ -19,12 +19,14 @@ RETURNING *;
 SELECT * FROM agent_proposals WHERE id = @id;
 
 -- name: ListAgentProposals :many
--- Newest first, optionally by status and by the agent that proposed them.
+-- Newest first, optionally by status and by the agent that proposed them,
+-- after the cursor (the last row of the page before) when one is given.
 SELECT * FROM agent_proposals
 WHERE (cardinality(@statuses::text[]) = 0 OR status = ANY(@statuses::text[]))
   AND (@agent::text = '' OR agent = @agent::text)
   AND (@finding_id::text = '' OR finding_id = @finding_id::text)
-ORDER BY created_at DESC
+  AND (sqlc.narg('cursor_ts')::timestamptz IS NULL OR (created_at, id) < (sqlc.narg('cursor_ts')::timestamptz, sqlc.narg('cursor_id')::uuid))
+ORDER BY created_at DESC, id DESC
 LIMIT @lim;
 
 -- name: CountOpenAgentProposals :one
@@ -88,6 +90,11 @@ RETURNING *;
 -- name: ListAgentProposalReviews :many
 SELECT * FROM agent_proposal_reviews WHERE proposal_id = @proposal_id ORDER BY created_at;
 
+-- name: ListAgentProposalReviewsFor :many
+-- The reviews of a page of proposals in one read. Each proposal holds at
+-- most MaxReviewsPerProposal, so the read is bounded by the page.
+SELECT * FROM agent_proposal_reviews WHERE proposal_id = ANY(@proposal_ids::uuid[]) ORDER BY proposal_id, created_at;
+
 -- name: CountAgentProposalReviews :one
 SELECT count(*) FROM agent_proposal_reviews WHERE proposal_id = @proposal_id;
 
@@ -125,10 +132,12 @@ ORDER BY created_at
 LIMIT @lim;
 
 -- name: ListAgentWorkItems :many
--- Every item, newest first, optionally by status: what a person sees.
+-- Every item, newest first, optionally by status: what a person sees. After
+-- the cursor (the last row of the page before) when one is given.
 SELECT * FROM agent_work_items
 WHERE (cardinality(@statuses::text[]) = 0 OR status = ANY(@statuses::text[]))
-ORDER BY created_at DESC
+  AND (sqlc.narg('cursor_ts')::timestamptz IS NULL OR (created_at, id) < (sqlc.narg('cursor_ts')::timestamptz, sqlc.narg('cursor_id')::uuid))
+ORDER BY created_at DESC, id DESC
 LIMIT @lim;
 
 -- name: ClaimAgentWorkItem :one

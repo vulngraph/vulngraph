@@ -1,0 +1,456 @@
+Package: adduser
+Status: install ok installed
+Version: 3.118+deb11u1
+
+Package: apt
+Status: install ok installed
+Version: 2.2.4
+
+Package: base-files
+Status: install ok installed
+Version: 11.1+deb11u11
+
+Package: base-passwd
+Status: install ok installed
+Version: 3.5.51
+
+Package: bash
+Status: install ok installed
+Version: 5.1-2+deb11u1
+
+Package: bsdutils
+Status: install ok installed
+Source: util-linux (2.36.1-8+deb11u2)
+Version: 1:2.36.1-8+deb11u2
+
+Package: coreutils
+Status: install ok installed
+Source: coreutils (8.32-4)
+Version: 8.32-4+b1
+
+Package: dash
+Status: install ok installed
+Version: 0.5.11+git20200708+dd9ef66-5
+
+Package: debconf
+Status: install ok installed
+Version: 1.5.77
+
+Package: debian-archive-keyring
+Status: install ok installed
+Version: 2021.1.1+deb11u1
+
+Package: debianutils
+Status: install ok installed
+Version: 4.11.2
+
+Package: diffutils
+Status: install ok installed
+Version: 1:3.7-5
+
+Package: dpkg
+Status: install ok installed
+Version: 1.20.14
+
+Package: e2fsprogs
+Status: install ok installed
+Version: 1.46.2-2+deb11u1
+
+Package: findutils
+Status: install ok installed
+Version: 4.8.0-1
+
+Package: gcc-10-base
+Status: install ok installed
+Source: gcc-10
+Version: 10.2.1-6
+
+Package: gcc-9-base
+Status: install ok installed
+Source: gcc-9
+Version: 9.3.0-22
+
+Package: gpgv
+Status: install ok installed
+Source: gnupg2
+Version: 2.2.27-2+deb11u3
+
+Package: grep
+Status: install ok installed
+Version: 3.6-1+deb11u1
+
+Package: gzip
+Status: install ok installed
+Version: 1.10-4+deb11u1
+
+Package: hostname
+Status: install ok installed
+Version: 3.23
+
+Package: init-system-helpers
+Status: install ok installed
+Version: 1.60
+
+Package: libacl1
+Status: install ok installed
+Source: acl
+Version: 2.2.53-10
+
+Package: libapt-pkg6.0
+Status: install ok installed
+Source: apt
+Version: 2.2.4
+
+Package: libattr1
+Status: install ok installed
+Source: attr
+Version: 1:2.4.48-6
+
+Package: libaudit-common
+Status: install ok installed
+Source: audit
+Version: 1:3.0-2
+
+Package: libaudit1
+Status: install ok installed
+Source: audit
+Version: 1:3.0-2
+
+Package: libblkid1
+Status: install ok installed
+Source: util-linux
+Version: 2.36.1-8+deb11u2
+
+Package: libbz2-1.0
+Status: install ok installed
+Source: bzip2
+Version: 1.0.8-4
+
+Package: libc-bin
+Status: install ok installed
+Source: glibc
+Version: 2.31-13+deb11u14
+
+Package: libc6
+Status: install ok installed
+Source: glibc
+Version: 2.31-13+deb11u14
+
+Package: libcap-ng0
+Status: install ok installed
+Source: libcap-ng (0.7.9-2.2)
+Version: 0.7.9-2.2+b1
+
+Package: libcom-err2
+Status: install ok installed
+Source: e2fsprogs
+Version: 1.46.2-2+deb11u1
+
+Package: libcrypt1
+Status: install ok installed
+Source: libxcrypt
+Version: 1:4.4.18-4
+
+Package: libdb5.3
+Status: install ok installed
+Source: db5.3
+Version: 5.3.28+dfsg1-0.8
+
+Package: libdebconfclient0
+Status: install ok installed
+Source: cdebconf
+Version: 0.260
+
+Package: libext2fs2
+Status: install ok installed
+Source: e2fsprogs
+Version: 1.46.2-2+deb11u1
+
+Package: libffi7
+Status: install ok installed
+Source: libffi
+Version: 3.3-6
+
+Package: libgcc-s1
+Status: install ok installed
+Source: gcc-10
+Version: 10.2.1-6
+
+Package: libgcrypt20
+Status: install ok installed
+Version: 1.8.7-6
+
+Package: libgmp10
+Status: install ok installed
+Source: gmp
+Version: 2:6.2.1+dfsg-1+deb11u1
+
+Package: libgnutls30
+Status: install ok installed
+Source: gnutls28
+Version: 3.7.1-5+deb11u10
+
+Package: libgpg-error0
+Status: install ok installed
+Source: libgpg-error
+Version: 1.38-2
+
+Package: libgssapi-krb5-2
+Status: install ok installed
+Source: krb5
+Version: 1.18.3-6+deb11u8
+
+Package: libhogweed6
+Status: install ok installed
+Source: nettle
+Version: 3.7.3-1
+
+Package: libidn2-0
+Status: install ok installed
+Source: libidn2
+Version: 2.3.0-5
+
+Package: libk5crypto3
+Status: install ok installed
+Source: krb5
+Version: 1.18.3-6+deb11u8
+
+Package: libkeyutils1
+Status: install ok installed
+Source: keyutils
+Version: 1.6.1-2
+
+Package: libkrb5-3
+Status: install ok installed
+Source: krb5
+Version: 1.18.3-6+deb11u8
+
+Package: libkrb5support0
+Status: install ok installed
+Source: krb5
+Version: 1.18.3-6+deb11u8
+
+Package: liblz4-1
+Status: install ok installed
+Source: lz4
+Version: 1.9.3-2
+
+Package: liblzma5
+Status: install ok installed
+Source: xz-utils
+Version: 5.2.5-2.1~deb11u2
+
+Package: libmount1
+Status: install ok installed
+Source: util-linux
+Version: 2.36.1-8+deb11u2
+
+Package: libnettle8
+Status: install ok installed
+Source: nettle
+Version: 3.7.3-1
+
+Package: libnsl2
+Status: install ok installed
+Source: libnsl
+Version: 1.3.0-2
+
+Package: libp11-kit0
+Status: install ok installed
+Source: p11-kit
+Version: 0.23.22-1
+
+Package: libpam-modules
+Status: install ok installed
+Source: pam
+Version: 1.4.0-9+deb11u2
+
+Package: libpam-modules-bin
+Status: install ok installed
+Source: pam
+Version: 1.4.0-9+deb11u2
+
+Package: libpam-runtime
+Status: install ok installed
+Source: pam
+Version: 1.4.0-9+deb11u2
+
+Package: libpam0g
+Status: install ok installed
+Source: pam
+Version: 1.4.0-9+deb11u2
+
+Package: libpcre2-8-0
+Status: install ok installed
+Source: pcre2
+Version: 10.36-2+deb11u1
+
+Package: libpcre3
+Status: install ok installed
+Source: pcre3
+Version: 2:8.39-13
+
+Package: libseccomp2
+Status: install ok installed
+Source: libseccomp
+Version: 2.5.1-1+deb11u1
+
+Package: libselinux1
+Status: install ok installed
+Source: libselinux
+Version: 3.1-3
+
+Package: libsemanage-common
+Status: install ok installed
+Source: libsemanage
+Version: 3.1-1
+
+Package: libsemanage1
+Status: install ok installed
+Source: libsemanage (3.1-1)
+Version: 3.1-1+b2
+
+Package: libsepol1
+Status: install ok installed
+Source: libsepol
+Version: 3.1-1+deb11u1
+
+Package: libsmartcols1
+Status: install ok installed
+Source: util-linux
+Version: 2.36.1-8+deb11u2
+
+Package: libss2
+Status: install ok installed
+Source: e2fsprogs
+Version: 1.46.2-2+deb11u1
+
+Package: libssl1.1
+Status: install ok installed
+Source: openssl
+Version: 1.1.1w-0+deb11u8
+
+Package: libstdc++6
+Status: install ok installed
+Source: gcc-10
+Version: 10.2.1-6
+
+Package: libsystemd0
+Status: install ok installed
+Source: systemd
+Version: 247.3-7+deb11u8
+
+Package: libtasn1-6
+Status: install ok installed
+Version: 4.16.0-2+deb11u2
+
+Package: libtinfo6
+Status: install ok installed
+Source: ncurses
+Version: 6.2+20201114-2+deb11u2
+
+Package: libtirpc-common
+Status: install ok installed
+Source: libtirpc
+Version: 1.3.1-1+deb11u1
+
+Package: libtirpc3
+Status: install ok installed
+Source: libtirpc
+Version: 1.3.1-1+deb11u1
+
+Package: libudev1
+Status: install ok installed
+Source: systemd
+Version: 247.3-7+deb11u8
+
+Package: libunistring2
+Status: install ok installed
+Source: libunistring
+Version: 0.9.10-4
+
+Package: libuuid1
+Status: install ok installed
+Source: util-linux
+Version: 2.36.1-8+deb11u2
+
+Package: libxxhash0
+Status: install ok installed
+Source: xxhash
+Version: 0.8.0-2
+
+Package: libzstd1
+Status: install ok installed
+Source: libzstd
+Version: 1.4.8+dfsg-2.1
+
+Package: login
+Status: install ok installed
+Source: shadow
+Version: 1:4.8.1-1+deb11u1
+
+Package: logsave
+Status: install ok installed
+Source: e2fsprogs
+Version: 1.46.2-2+deb11u1
+
+Package: lsb-base
+Status: install ok installed
+Source: lsb
+Version: 11.1.0
+
+Package: mawk
+Status: install ok installed
+Version: 1.3.4.20200120-2
+
+Package: mount
+Status: install ok installed
+Source: util-linux
+Version: 2.36.1-8+deb11u2
+
+Package: ncurses-base
+Status: install ok installed
+Source: ncurses
+Version: 6.2+20201114-2+deb11u2
+
+Package: ncurses-bin
+Status: install ok installed
+Source: ncurses
+Version: 6.2+20201114-2+deb11u2
+
+Package: passwd
+Status: install ok installed
+Source: shadow
+Version: 1:4.8.1-1+deb11u1
+
+Package: perl-base
+Status: install ok installed
+Source: perl
+Version: 5.32.1-4+deb11u5
+
+Package: sed
+Status: install ok installed
+Version: 4.7-1
+
+Package: sysvinit-utils
+Status: install ok installed
+Source: sysvinit
+Version: 2.96-7+deb11u1
+
+Package: tar
+Status: install ok installed
+Version: 1.34+dfsg-1+deb11u1
+
+Package: tzdata
+Status: install ok installed
+Version: 2026b-0+deb11u1
+
+Package: util-linux
+Status: install ok installed
+Version: 2.36.1-8+deb11u2
+
+Package: zlib1g
+Status: install ok installed
+Source: zlib
+Version: 1:1.2.11.dfsg-2+deb11u2
+

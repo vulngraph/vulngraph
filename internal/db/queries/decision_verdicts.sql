@@ -15,3 +15,14 @@ ON CONFLICT (finding_id) DO UPDATE SET
 -- the queue can re-surface a resolved finding whose fingerprint has since changed.
 SELECT finding_id, fingerprint FROM decision_verdicts
 WHERE finding_id = ANY(@finding_ids::text[]);
+
+-- name: CarryDecisionVerdictFrom :execrows
+-- Copies a re-keyed finding's standing verdict to the finding that supersedes
+-- it (internal/app/supersede), fingerprint included: the reasoning
+-- fingerprints hash the re-keyed finding's stable identity
+-- (finding.Predecessor), so the verdict still binds. A verdict the new
+-- finding already has is kept.
+INSERT INTO decision_verdicts (finding_id, cluster_key, verdict, actor, note, created_at, fingerprint)
+SELECT @new_id::text, v.cluster_key, v.verdict, v.actor, v.note, v.created_at, v.fingerprint
+FROM decision_verdicts v WHERE v.finding_id = @old_id::text
+ON CONFLICT DO NOTHING;

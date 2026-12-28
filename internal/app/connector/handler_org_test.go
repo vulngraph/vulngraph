@@ -3,6 +3,7 @@ package connector
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -68,11 +69,13 @@ func TestOrgAccountsHandler(t *testing.T) {
 
 	require.Equal(t, http.StatusOK, rec.Code)
 	require.NotContains(t, rec.Body.String(), "AKIAHUB")
-	var got []OrgAccountResponse
+	var got orgAccountsListingResponse
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
-	require.Len(t, got, 2)
+	require.True(t, got.DiscoveryKnown)
+	require.NotNil(t, got.DiscoveredAt)
+	require.Len(t, got.Accounts, 2)
 	byID := map[string]OrgAccountResponse{}
-	for _, a := range got {
+	for _, a := range got.Accounts {
 		byID[a.AccountID] = a
 	}
 	require.Equal(t, "active", byID["222222222222"].Status)
@@ -81,6 +84,35 @@ func TestOrgAccountsHandler(t *testing.T) {
 	require.NotEmpty(t, byID["222222222222"].Child.Health, "the member carries the list's health")
 	require.Equal(t, "suspended", byID["333333333333"].Status)
 	require.Nil(t, byID["333333333333"].Child)
+}
+
+func TestOrgAccountsHandler_DiscoveryKnown(t *testing.T) {
+	h, _, disc, org := newOrgHandler(t)
+	read := func() orgAccountsListingResponse {
+		req := httptest.NewRequest(http.MethodGet, "/api/connectors/"+org.ID+"/org-accounts", nil)
+		req.SetPathValue("id", org.ID)
+		rec := httptest.NewRecorder()
+		h.OrgAccounts(rec, req)
+		require.Equal(t, http.StatusOK, rec.Code)
+		var got orgAccountsListingResponse
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
+		return got
+	}
+	initial := read()
+	require.False(t, initial.DiscoveryKnown)
+	require.Equal(t, "discovery_not_run", initial.Reason)
+	require.Empty(t, initial.Accounts)
+	_, err := h.svc.ReconcileOrg(context.Background(), org.ID)
+	require.NoError(t, err)
+	require.True(t, read().DiscoveryKnown)
+	disc.err = errors.New("listing failed")
+	_, err = h.svc.ReconcileOrg(context.Background(), org.ID)
+	require.Error(t, err)
+	failed := read()
+	require.False(t, failed.DiscoveryKnown)
+	require.Equal(t, "discovery_failed", failed.Reason)
+	require.NotNil(t, failed.DiscoveredAt)
+	require.Len(t, failed.Accounts, 2)
 }
 
 func TestOrgAccountsHandler_Errors(t *testing.T) {

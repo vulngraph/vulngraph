@@ -116,7 +116,7 @@
   "examples.cypher workload-roles": "ok [\"a\",\"r\",\"role\"] rows=50 sha=97892a8a792db8a0",
   "examples.cypher zombie-lbs": "ok [\"dns\",\"p\",\"lb\"] rows=0 sha=e3b0c44298fc1c14",
   "frontend.cypher frontend/src/components/CypherEditor.tsx#CypherEditor": "ok [\"n\",\"r\",\"m\"] rows=50 sha=bd8c69b5ce91dade",
-  "frontend.cypher frontend/src/components/DataClassification.tsx#useAssetClassification": "ok [\"encrypted\",\"public\",\"public_tier\",\"exposed\",\"classes\"] rows=0 sha=e3b0c44298fc1c14",
+  "frontend.cypher frontend/src/components/DataClassification.tsx#useAssetClassification": "ok [\"encrypted\",\"public\",\"public_tier\",\"exposed\",\"classes\",\"inferred\",\"floored\"] rows=0 sha=e3b0c44298fc1c14",
   "frontend.cypher frontend/src/lib/queries.ts#useEscalationPaths": "ok [\"target\"] rows=0 sha=e3b0c44298fc1c14",
   "frontend.cypher frontend/src/routes/DSPM.tsx#exposed": "ok [\"a\",\"r\",\"dc\"] rows=25 sha=9696ba8f6be993e5",
   "frontend.cypher frontend/src/routes/DSPM.tsx#landscape": "ok [\"a\",\"r\",\"dc\"] rows=60 sha=709e5546b9a7ce81",

@@ -19,6 +19,18 @@ func (s *scenario) handler() *Handler {
 		WithLimits(unlimited{}, unlimited{}).WithKnowledge(s.svc).WithProposals(s.svc)
 }
 
+type truncatedKnowledge struct{ note.KnowledgeSource }
+
+func (truncatedKnowledge) SearchKnowledge(context.Context, note.Search) (*note.Knowledge, error) {
+	return &note.Knowledge{Truncated: true}, nil
+}
+
+func TestSearchKnowledge_TruncationIsOnTheWire(t *testing.T) {
+	h := newHandler().WithKnowledge(truncatedKnowledge{})
+	out := fencedBody(t, callTool(t, viewerCtx(), h, "search_knowledge", nil))
+	require.Equal(t, true, out["truncated"])
+}
+
 // unfence returns the JSON between the result fence markers.
 func unfence(t *testing.T, text string) map[string]any {
 	t.Helper()

@@ -536,6 +536,18 @@ function CensusTiles({ census }: { census: IdentityCensus }) {
         />
       </div>
 
+      {!roles.roles_known && (
+        <div className="flex items-start gap-2 rounded-lg border border-amber/30 bg-amber/5 px-3 py-2 text-[11px] text-amber">
+          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+          <span>
+            Role and workload counts are a lower bound: the IAM role listing of {roles.accounts_unread.length} account
+            {roles.accounts_unread.length === 1 ? "" : "s"} was not read in full
+            (<span className="font-mono">{roles.accounts_unread.slice(0, 5).join(", ")}</span>
+            {roles.accounts_unread.length > 5 ? ` and ${roles.accounts_unread.length - 5} more` : ""}).
+          </span>
+        </div>
+      )}
+
       {workloads.trust_only_unknown_reason && (
         <div className="rounded-lg border border-border-subtle bg-surface px-3 py-2 text-[11px] text-text-3">
           <span className="font-medium text-text-2">Workload (trust only, cluster not connected):</span>{" "}
@@ -628,11 +640,13 @@ function StalenessBanner({ staleness }: { staleness: IdentityCensus["staleness"]
   if (accounts.length === 0) return null;
   const worst = accounts[0];
   const total = accounts.reduce((s, a) => s + a.count, 0);
+  const n = staleness.stale_accounts_total;
   return (
     <div className="flex items-start gap-2 rounded-lg border border-amber/30 bg-amber/5 px-3 py-2 text-[11px] text-amber">
       <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
       <span>
-        {accounts.length} account{accounts.length > 1 ? "s" : ""} stopped being collected —{" "}
+        {n} account{n > 1 ? "s" : ""} stopped being collected —{" "}
+        {staleness.stale_accounts_truncated ? "at least " : ""}
         {total.toLocaleString()} identities above are last-known state, not current.
         Worst: <span className="font-mono">{worst.account_id}</span> ({worst.count.toLocaleString()} identities,
         last seen {worst.age_days}d ago).

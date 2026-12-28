@@ -102,6 +102,45 @@ func fingerprintInput(f finding.Finding, br asset.BlastRadius, pack ContextPack,
 		in.PlanInputs = append(in.PlanInputs, "mustfix:class="+f.MustFixClass)
 	}
 	in.MemberNames = memberNames(br)
+	return stableIdentity(f, in)
+}
+
+// stableIdentity fingerprints a re-keyed finding (a package whose distro
+// release joined its purl, ADR 057) under the identity it had before: its
+// predecessor's id, and its predecessor's resource wherever the input names
+// its own. The carried plan and verdict were fingerprinted under that
+// identity, so the first decide after the carry reuses the plan and the
+// verdict still binds, instead of every re-keyed finding being reasoned and
+// asked about again. Every other finding's fingerprint is unchanged.
+func stableIdentity(f finding.Finding, in reasoncache.FingerprintInput) reasoncache.FingerprintInput {
+	oldID, oldResource, ok := finding.Predecessor(f)
+	if !ok {
+		return in
+	}
+	in.FindingID = oldID
+	if oldResource == f.ResourceID {
+		return in
+	}
+	if in.SeedID == f.ResourceID {
+		in.SeedID = oldResource
+	}
+	ids := make([]string, len(in.BlastAssetIDs))
+	for i, id := range in.BlastAssetIDs {
+		if id == f.ResourceID {
+			id = oldResource
+		}
+		ids[i] = id
+	}
+	in.BlastAssetIDs = ids
+	// A member whose facts were unread counts by id (blastKinds).
+	kinds := make([]string, len(in.BlastKinds))
+	for i, k := range in.BlastKinds {
+		if k == "id="+f.ResourceID {
+			k = "id=" + oldResource
+		}
+		kinds[i] = k
+	}
+	in.BlastKinds = kinds
 	return in
 }
 

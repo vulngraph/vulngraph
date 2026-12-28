@@ -143,7 +143,7 @@ func (s *Service) checkCounts(ctx context.Context, controlID, checkID string, ex
 
 func (s *Service) resourceFinding(fnd finding.Finding, a asset.Asset, known bool) ResourceFinding {
 	rf := ResourceFinding{
-		FindingID: fnd.ID, Title: fnd.Title, Severity: string(fnd.Severity), Score: fnd.Score, ScoreBand: fnd.ScoreBand,
+		FindingID: fnd.ID, Title: fnd.Title, Severity: string(fnd.Severity), Score: fnd.Score, ScoreKnown: finding.ScoreKnown(fnd), ScoreBand: fnd.ScoreBand,
 		MustFixClass: fnd.MustFixClass, MustFixReason: fnd.MustFixReason, KnownExploited: fnd.KnownExploited,
 		ResourceID: fnd.ResourceID, ResourceName: fnd.ResourceName, ResourceType: fnd.ResourceType, Region: fnd.Region,
 		Environment: fnd.Environment, OwnerTeam: fnd.OwnerTeam, OwnerSource: fnd.OwnerSource, OwnerConfidence: fnd.OwnerConfidence,

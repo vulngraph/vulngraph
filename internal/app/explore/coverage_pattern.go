@@ -22,6 +22,14 @@ type TypeFilter struct {
 	// the asked ones the inventory holds, the answer is flagged as a
 	// substitution and the asked types compared too.
 	Asked []string
+	// Mentioned are the types the question mentions by a single word or a
+	// synonym (QuestionMentions): they say what the answer is about
+	// (packages, Kubernetes), never that it substituted a type.
+	Mentioned []string
+	// Structured: the answer is a structured traversal spec's, not Cypher's,
+	// and a spec serves the package inventory on demand, so naming packages
+	// is no gap there.
+	Structured bool
 	// whole are the types the query's own filter keeps whole in the graph,
 	// left out when a pattern resolves to them.
 	whole []string
@@ -94,8 +102,96 @@ var (
 	distinctWord  = regexp.MustCompile(`(?i)^\s*DISTINCT\b`)
 	bareTypeItem  = regexp.MustCompile(`(?i)^\s*[A-Za-z_]\w*\.type\s*(?:AS\s+\w+\s*)?(?:ASC|DESC|ASCENDING|DESCENDING)?\s*$`)
 	spaces        = regexp.MustCompile(`\s+`)
-	nodeLabel     = regexp.MustCompile(`:\s*([A-Za-z_]\w*)`)
+	nodePattern   = regexp.MustCompile(`\(\s*(?:[A-Za-z_]\w*\s*)?:\s*[A-Za-z_]\w*(?:\s*(?:\||:)\s*:?\s*[A-Za-z_]\w*)*`)
+	nodeLabel     = regexp.MustCompile(`[:|]\s*:?\s*([A-Za-z_]\w*)`)
 )
+
+func skipWSAndComments(s string) string {
+	for len(s) > 0 {
+		switch {
+		case s[0] == ' ' || s[0] == '\t' || s[0] == '\r' || s[0] == '\n':
+			s = s[1:]
+		case strings.HasPrefix(s, "//"):
+			end := strings.IndexByte(s, '\n')
+			if end < 0 {
+				return ""
+			}
+			s = s[end+1:]
+		case strings.HasPrefix(s, "/*"):
+			end := strings.Index(s[2:], "*/")
+			if end < 0 {
+				return ""
+			}
+			s = s[end+4:]
+		default:
+			return s
+		}
+	}
+	return ""
+}
+
+// Normalize only quoted variables in node patterns and property accesses.
+// Strings and quoted property names must retain their original meaning.
+func normalizeQuotedVariables(text string) string {
+	var b strings.Builder
+	for i := 0; i < len(text); {
+		switch {
+		case strings.HasPrefix(text[i:], "//"):
+			end := strings.IndexByte(text[i:], '\n')
+			if end < 0 {
+				b.WriteByte(' ')
+				return b.String()
+			}
+			b.WriteByte(' ')
+			i += end
+		case strings.HasPrefix(text[i:], "/*"):
+			end := strings.Index(text[i+2:], "*/")
+			if end < 0 {
+				b.WriteByte(' ')
+				return b.String()
+			}
+			end += i + 4
+			b.WriteByte(' ')
+			i = end
+		case text[i] == '\'' || text[i] == '"' || text[i] == '`':
+			end := i + quotedLen(text[i:])
+			before := strings.TrimRight(b.String(), " \t\r\n")
+			after := skipWSAndComments(text[end:])
+			if text[i] == '`' && !strings.HasSuffix(before, ".") &&
+				(strings.HasPrefix(after, ".") || strings.HasPrefix(after, "[") || (strings.HasSuffix(before, "(") && strings.HasPrefix(after, ":"))) {
+				b.WriteString("coverage_var")
+			} else {
+				b.WriteString(text[i:end])
+			}
+			i = end
+		default:
+			b.WriteByte(text[i])
+			i++
+		}
+	}
+	return b.String()
+}
+
+// matchedNodeLabels reads node patterns, not relationship types or text in literals.
+func matchedNodeLabels(text string) []string {
+	text = normalizeQuotedVariables(text)
+	masked, quoted := maskCypher(text)
+	for i, value := range quoted {
+		if strings.HasPrefix(value, "'") || strings.HasPrefix(value, `"`) {
+			quoted[i] = " "
+		}
+	}
+	text = unmaskCypher(masked, quoted)
+	var labels []string
+	for _, pattern := range nodePattern.FindAllString(text, -1) {
+		for _, m := range nodeLabel.FindAllStringSubmatch(pattern, -1) {
+			if !slices.Contains(labels, m[1]) {
+				labels = append(labels, m[1])
+			}
+		}
+	}
+	return labels
+}
 
 // typeAnalysis is what typeTypes reads from a query's text.
 type typeAnalysis struct {
@@ -113,6 +209,7 @@ type typeAnalysis struct {
 // t) only shapes the result, so beside a read filter it adds nothing; with
 // none, the answer spans every type and is opaque too.
 func typeTypes(text string) typeAnalysis {
+	text = normalizeQuotedVariables(text)
 	text = typeAccess.ReplaceAllString(text, "$1.type")
 	var out typeAnalysis
 	addOpaque := func(s string) {

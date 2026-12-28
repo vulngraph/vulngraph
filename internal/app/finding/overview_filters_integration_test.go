@@ -34,7 +34,7 @@ func TestOverviewCombinedFiltersAndCursors(t *testing.T) {
 		if i == 2 {
 			owner = "other"
 		}
-		require.NoError(t, repo.UpsertEnrichment(ctx, []Enrichment{{ID: rows[i].ID, Score: score, OwnerTeam: owner, OwnerSource: "tag", Environment: "prod", SafetyClass: "safe", MustFixClass: "must_fix", EnrichedAt: base.Add(time.Duration(i+1) * 100 * time.Millisecond)}}))
+		require.NoError(t, repo.UpsertEnrichment(ctx, []Enrichment{{ID: rows[i].ID, Score: score, ScoreBand: "high", OwnerTeam: owner, OwnerSource: "tag", Environment: "prod", SafetyClass: "safe", MustFixClass: "must_fix", EnrichedAt: base.Add(time.Duration(i+1) * 100 * time.Millisecond)}}))
 	}
 	filter := Filter{Source: prefix + "source", ResourceID: prefix + "resource", CheckID: "CVE-2026-0001", CVEIn: []string{"cve-2026-0001"}, Severity: SeverityHigh, Owner: "team", Environment: "prod", MinScore: 50, SafeOnly: true, MustFixOnly: true, DetectedAfter: base.Add(-time.Second), DetectedBefore: base.Add(time.Second), SortByScore: true, Limit: 1}
 	page, err := repo.List(ctx, filter)
@@ -74,7 +74,7 @@ func TestOverviewCombinedFiltersAndCursors(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []string{rows[0].ID}, keys.IDs)
 	filter.Cursor = keys.Cursor
-	require.NoError(t, repo.UpsertEnrichment(ctx, []Enrichment{{ID: rows[0].ID, Score: 70, OwnerTeam: "team", OwnerSource: "tag", Environment: "prod", SafetyClass: "safe", MustFixClass: "must_fix", EnrichedAt: base.Add(500 * time.Millisecond)}}))
+	require.NoError(t, repo.UpsertEnrichment(ctx, []Enrichment{{ID: rows[0].ID, Score: 70, ScoreBand: "high", OwnerTeam: "team", OwnerSource: "tag", Environment: "prod", SafetyClass: "safe", MustFixClass: "must_fix", EnrichedAt: base.Add(500 * time.Millisecond)}}))
 	keys, err = repo.EnrichmentCandidates(ctx, filter)
 	require.NoError(t, err)
 	require.Equal(t, []string{rows[1].ID}, keys.IDs)

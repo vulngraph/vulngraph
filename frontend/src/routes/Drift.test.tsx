@@ -328,3 +328,29 @@ test("hiding a single change hides that exact name, never its siblings", async (
   expect(posted).toMatchObject({ name: "prod-db-01" });
   expect(posted?.name_mask).toBeUndefined();
 });
+
+test("switching the window withholds the previous window's counts until the new ones load", async () => {
+  let open: () => void = () => {};
+  const gate = new Promise<void>((r) => { open = r; });
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/drift/view", async ({ request }) => {
+      if (new URL(request.url).searchParams.get("since") === "168h") {
+        await gate;
+        return HttpResponse.json(view({ since: "168h", total: 900, by_kind: [{ value: "new_asset", count: 900 }] }));
+      }
+      return HttpResponse.json(view());
+    }),
+  );
+  renderApp("/investigate/drift");
+  expect(await screen.findByRole("button", { name: /First seen 48/ })).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole("button", { name: "7d" }));
+  expect(await screen.findByText(/Updating… the counts and rows below are the previous view's/)).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /First seen 48/ })).not.toBeInTheDocument();
+  expect(screen.queryByText(/matching the filters/)).not.toBeInTheDocument();
+
+  open();
+  expect(await screen.findByRole("button", { name: /First seen 900/ })).toBeInTheDocument();
+  expect(screen.queryByText(/Updating…/)).not.toBeInTheDocument();
+});

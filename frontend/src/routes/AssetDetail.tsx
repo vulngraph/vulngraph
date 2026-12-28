@@ -554,7 +554,7 @@ function AssetChangeTimeline({ assetId }: { assetId: string }) {
     );
   }
   const changes = data?.changes ?? [];
-  if (changes.length === 0) return null;
+  if (changes.length === 0 && !data?.truncated) return null;
   return (
     <>
       <h2 className="mb-2 mt-6 font-display text-sm text-text">
@@ -562,6 +562,7 @@ function AssetChangeTimeline({ assetId }: { assetId: string }) {
         <span className="ml-2 text-[11px] text-text-3">{changeCountLabel(changes)}</span>
       </h2>
       <AssetChangeRows changes={changes} />
+      {data?.truncated && <p className="text-text-3">History is truncated to the first 100 records.</p>}
     </>
   );
 }

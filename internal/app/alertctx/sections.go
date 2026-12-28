@@ -288,7 +288,7 @@ func summarizeFindings(list []finding.Finding, truncated bool) Findings {
 
 func findingRef(f finding.Finding) FindingRef {
 	return FindingRef{
-		ID: f.ID, Title: clean(f.Title), Severity: string(f.Severity), Score: f.Score,
+		ID: f.ID, Title: clean(f.Title), Severity: string(f.Severity), Score: f.Score, ScoreKnown: finding.ScoreKnown(f),
 		CheckID: clean(f.CheckID), MustFixClass: f.MustFixClass, MustFixReason: clean(f.MustFixReason),
 	}
 }

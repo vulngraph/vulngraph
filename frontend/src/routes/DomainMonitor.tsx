@@ -271,6 +271,7 @@ function CandidatesTab() {
   const pendingEmpty =
     domains.isError ? "No pending phishing candidates, but the monitored-domain list could not be read, so whether any domain is being scanned is unknown."
     : monitored === 0 ? "Phishing monitoring is not running: no domain is monitored, so there is nothing to compare certificates against. Add a domain in the Monitored Domains tab to start the CT-log scan."
+    : !data?.scan_known ? "No pending candidates are recorded, but CT scan coverage is unknown."
     : autoCount > 0 ? `No domains are awaiting review. ${autoCount} look-alike${autoCount === 1 ? " was" : "s were"} cleared automatically — see "Cleared".`
     : "No pending phishing candidates. Look-alike domains of the domains you monitor appear here when found in CT logs.";
 
@@ -299,6 +300,10 @@ function CandidatesTab() {
 
       {isError && (
         <ErrorNote message="Could not load phishing candidates — the service may be temporarily busy. Refresh to retry." />
+      )}
+
+      {data && !data.scan_known && data.monitoring && (
+        <ErrorNote message={`CT scan coverage is unknown (${data.scan_unknown_reason ?? "scan state unavailable"}).`} />
       )}
 
       {!isLoading && !isError && candidates.length === 0 && (status !== "pending" || !domains.isLoading) && (

@@ -120,10 +120,11 @@ func TestBuildContextPack_NoSeed_EmptyProvenance(t *testing.T) {
 // outErr when set. Its exposure is assessed over out, unknown for why when
 // no edge draws it.
 type fakeLineage struct {
-	edges  []asset.Edge
-	out    []asset.Edge
-	outErr error
-	why    asset.ExposureUnknown
+	edges   []asset.Edge
+	out     []asset.Edge
+	outErr  error
+	intoErr error
+	why     asset.ExposureUnknown
 }
 
 func (f fakeLineage) ExposureAssessByID(context.Context, string) (string, asset.ExposureUnknown, error) {
@@ -150,7 +151,28 @@ func (f fakeLineage) EdgesOut(context.Context, string, string) ([]asset.Edge, er
 }
 
 func (f fakeLineage) EdgesInto(context.Context, string, string) ([]asset.Edge, error) {
-	return f.edges, nil
+	return f.edges, f.intoErr
+}
+
+func TestSourceCandidatesKnownOnlyWhenRead(t *testing.T) {
+	for _, tc := range []struct {
+		src   *fakeLineage
+		known bool
+	}{
+		{nil, false},
+		{&fakeLineage{intoErr: errors.New("unavailable")}, false},
+		{&fakeLineage{}, true},
+	} {
+		svc := packSvc()
+		if tc.src != nil {
+			svc.lineage = *tc.src
+		} else {
+			svc.lineage = nil
+		}
+		p := Provenance{}
+		svc.addSourceRepo(context.Background(), finding.Finding{ResourceID: "resource"}, &p)
+		require.Equal(t, tc.known, p.SourceCandidatesKnown)
+	}
 }
 
 func (f fakeLineage) EdgesIntoTypes(context.Context, string, []string) ([]asset.Edge, error) {

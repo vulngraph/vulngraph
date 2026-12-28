@@ -112,6 +112,18 @@ func TestScopeRun_FailedScopeStaysPartial(t *testing.T) {
 	assert.Len(t, res.CompletedEnumerations, 2, "the scopes that reported keep their claims")
 }
 
+func TestScopeRun_CompletedUnitWithoutPartIsNotBudgetOnly(t *testing.T) {
+	split := fakeSplit{scopes: scopeNames(2)}
+	store, jobs, run := finishedRun(t, split)
+	store.unit(run.ID, 1).part = nil
+	res, _, err := collectScopeRun(t.Context(), store, jobs, &syncPhases{}, split, nil, run)
+	require.NoError(t, err)
+	require.True(t, res.Partial)
+	require.False(t, res.BudgetOnly)
+	require.Contains(t, res.UnreadScopes, "r1")
+	require.Contains(t, strings.Join(res.PartialReasons, "; "), "completed unit has no spooled part")
+}
+
 // Retirement acts only on scopes proven complete, whatever the collector's
 // Join says: a Join that drops the unread list and keeps a claim naming an
 // unread scope is overruled at the chokepoint.

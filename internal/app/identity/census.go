@@ -126,10 +126,12 @@ type Workloads struct {
 	// but genuinely workload identities, so they are visible on this side rather
 	// than lost between the two tiles.
 	ProgrammaticIAMUsers int `json:"programmatic_iam_users"`
-	// RolesReferencedNotCollected is roles a fresh workload edge
-	// (WorkloadRoleEdgeTypes) points at that have no inventory row. Nonzero
-	// means a workload runs as an identity in an account we are not
-	// collecting — a coverage hole, not a rounding error.
+	// RolesReferencedNotCollected is the IAM roles a fresh workload edge
+	// (WorkloadRoleEdgeTypes) points at, or a live workload declares it runs
+	// as (exec_role, as the blast walk's floor reads it), that have no
+	// inventory row. Nonzero means a workload runs as a role the census
+	// cannot see: one in an account we are not collecting, or one deleted or
+	// misspelled in a collected account. A gap, not a rounding error.
 	RolesReferencedNotCollected int `json:"roles_referenced_not_collected"`
 	// TrustOnlyRoles is the IAM roles classed RoleWorkloadTrustOnly: an EKS
 	// cluster's OIDC provider may assume them, but no edge names the service
@@ -154,6 +156,12 @@ type Roles struct {
 	// complete role listing no longer returned (Role.Unlisted): very likely
 	// deleted and awaiting retirement, so still counted, never as current.
 	UnlistedByClass map[string]int `json:"unlisted_by_class"`
+	// RolesKnown is false when some swept AWS account's role listing was not
+	// read in full by its recent sweeps (AccountsUnread): Total and ByClass
+	// then hold only the roles read, a lower bound, never "no roles" there.
+	RolesKnown         bool     `json:"roles_known"`
+	AccountsUnread     []string `json:"accounts_unread"`
+	RolesUnknownReason string   `json:"roles_unknown_reason,omitempty"`
 }
 
 // Staleness makes "current" falsifiable. Without it a single account that
@@ -175,6 +183,10 @@ type Staleness struct {
 	// the threshold — i.e. collection stopped, so every identity they contribute
 	// is a historical claim.
 	StaleAccounts []StaleAccount `json:"stale_accounts"`
+	// StaleAccountsTotal is every stale account; StaleAccountsTruncated is
+	// true when StaleAccounts lists fewer (maxStaleAccounts).
+	StaleAccountsTotal     int  `json:"stale_accounts_total"`
+	StaleAccountsTruncated bool `json:"stale_accounts_truncated"`
 }
 
 // StaleAccount is one account that has stopped being collected.
@@ -262,7 +274,13 @@ func buildCensus(in censusInput, now time.Time) Census {
 			unlistedByClass[cls]++
 		}
 	}
-	c.Roles = Roles{Total: len(in.Roles), ByClass: byClass, StaleByClass: staleByClass, UnlistedByClass: unlistedByClass}
+	c.Roles = Roles{Total: len(in.Roles), ByClass: byClass, StaleByClass: staleByClass, UnlistedByClass: unlistedByClass,
+		AccountsUnread: unreadRoleAccounts(in.Roles, in.AccountSweeps, now)}
+	c.Roles.RolesKnown = len(c.Roles.AccountsUnread) == 0
+	if !c.Roles.RolesKnown {
+		c.Roles.RolesUnknownReason = fmt.Sprintf("the IAM role listing of %d enabled or swept AWS account(s) was not read in full by their recent sweeps (accounts_unread), "+
+			"so their roles are missing or from an older listing: the role and workload counts are a lower bound", len(c.Roles.AccountsUnread))
+	}
 	c.Admins = buildAdmins(in.Principals, in.Roles)
 
 	// ── Federation ────────────────────────────────────────────────────────────
@@ -342,15 +360,18 @@ func buildCensus(in censusInput, now time.Time) Census {
 		}
 		return accounts[i].AccountID < accounts[j].AccountID
 	})
-	if len(accounts) > maxStaleAccounts {
+	truncated := len(accounts) > maxStaleAccounts
+	if truncated {
 		accounts = accounts[:maxStaleAccounts]
 	}
 	c.Staleness = Staleness{
-		ThresholdDays:  int(StaleAfter / (24 * time.Hour)),
-		StaleByType:    staleByType,
-		UnlistedByType: unlistedByType,
-		TotalByType:    totalByType,
-		StaleAccounts:  accounts,
+		ThresholdDays:          int(StaleAfter / (24 * time.Hour)),
+		StaleByType:            staleByType,
+		UnlistedByType:         unlistedByType,
+		TotalByType:            totalByType,
+		StaleAccounts:          accounts,
+		StaleAccountsTotal:     len(in.StaleAccounts),
+		StaleAccountsTruncated: truncated,
 	}
 	return c
 }

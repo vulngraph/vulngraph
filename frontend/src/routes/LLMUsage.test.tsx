@@ -15,6 +15,7 @@ const summary = {
   interactive_spent_usd: 2.5,
   background_spent_usd: 40,
   unrecorded_usd: 0,
+  unrecorded_known: false,
   default_price_used_for_models: ["llama3"],
   default_priced_usd: 12,
   price_source_known: true,
@@ -51,6 +52,7 @@ test("admins see spend against each monthly budget", async () => {
   expect(screen.getByText("/ unlimited")).toBeInTheDocument();
   expect(screen.getByText("(3 est.)")).toBeInTheDocument();
   expect(screen.getByText("llama3")).toBeInTheDocument();
+  expect(screen.getByText(/Recorded spend is a lower bound/)).toBeInTheDocument();
 });
 
 test("calls recorded before the price source was stored read as unknown, not as table-priced", async () => {

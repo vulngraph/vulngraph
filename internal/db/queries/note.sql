@@ -61,6 +61,17 @@ WHERE relation = @relation::text
 ORDER BY created_at DESC, id
 LIMIT @max_rows::int;
 
+-- name: ListActiveRelationPage :many
+SELECT * FROM notes
+WHERE relation = @relation::text
+  AND (@subject_kind::text = '' OR subject_kind = @subject_kind::text)
+  AND (@subject_id::text = '' OR subject_id = @subject_id::text)
+  AND expires_at > @now::timestamptz
+  AND (relation = 'note' OR status = 'confirmed')
+  AND (sqlc.narg('cursor_ts')::timestamptz IS NULL OR (created_at, id) < (sqlc.narg('cursor_ts')::timestamptz, sqlc.narg('cursor_id')::uuid))
+ORDER BY created_at DESC, id DESC
+LIMIT @max_rows::int;
+
 -- An agent's proposal is returned only to the credential that made it (@viewer; '' is nobody);
 -- a claim read from a repo's file (origin <> '') is a lead for everyone who may see it.
 -- name: ListActiveClaimsForSubjects :many
@@ -172,12 +183,13 @@ WITH creds AS (
   WHERE day >= @since::date
   GROUP BY subject_kind, subject_id
 ), looks AS (
-  SELECT subject_kind, subject_id, max(account)::text AS account, sum(lookups)::bigint AS lookups
+  SELECT subject_kind, subject_id, max(account)::text AS account, sum(lookups)::bigint AS lookups,
+         bool_or(cardinality(credentials) >= @max_credentials::int)::boolean AS credentials_at_least
   FROM knowledge_gaps
   WHERE day >= @since::date
   GROUP BY subject_kind, subject_id
 )
-SELECT l.subject_kind, l.subject_id, l.account, l.lookups, c.n AS credentials
+SELECT l.subject_kind, l.subject_id, l.account, l.lookups, c.n AS credentials, l.credentials_at_least
 FROM looks l JOIN creds c USING (subject_kind, subject_id)
 WHERE c.n >= @min_credentials::bigint
 ORDER BY l.lookups DESC, l.subject_id
@@ -271,3 +283,12 @@ SELECT * FROM notes
 WHERE relation <> 'note' AND status = 'confirmed' AND origin = '' AND expires_at > @now::timestamptz
 ORDER BY subject_kind, subject_id, relation, created_at, id
 LIMIT @max_rows::int;
+
+-- name: CarryFindingNotesFrom :execrows
+-- Copies a re-keyed finding's unexpired notes and claims to the finding that
+-- supersedes it (internal/app/supersede). Each copy's id is derived from the
+-- note and the new finding, so a second run inserts nothing.
+INSERT INTO notes (id, subject_kind, subject_id, body, author, author_kind, status, created_at, expires_at, confirmed_by, confirmed_at, relation, value, audience, verify_by, content_hash, evidence, proposer_credential, proposer_credential_name, proposer_user_id, citations, verified_by_outcome_at, origin, origin_ref, origin_ref_id, origin_name, anchor, source_unread_at)
+SELECT md5(n.id::text || '/' || @new_id::text)::uuid, n.subject_kind, @new_id::text, n.body, n.author, n.author_kind, n.status, n.created_at, n.expires_at, n.confirmed_by, n.confirmed_at, n.relation, n.value, n.audience, n.verify_by, n.content_hash, n.evidence, n.proposer_credential, n.proposer_credential_name, n.proposer_user_id, n.citations, n.verified_by_outcome_at, n.origin, n.origin_ref, n.origin_ref_id, n.origin_name, n.anchor, n.source_unread_at
+FROM notes n WHERE n.subject_kind = 'finding' AND n.subject_id = @old_id::text AND n.expires_at > now()
+ON CONFLICT DO NOTHING;

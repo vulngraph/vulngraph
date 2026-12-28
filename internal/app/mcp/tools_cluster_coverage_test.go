@@ -77,3 +77,32 @@ func TestClusterCoverage_UnreadIsUnknownNeverCovered(t *testing.T) {
 		})
 	}
 }
+
+// k8sSummary holds no Kubernetes asset at all.
+type k8sSummary struct{}
+
+func (k8sSummary) Summary(context.Context) (asset.Summary, error) {
+	return asset.Summary{ByType: map[string]int{"eks_cluster": 2}}, nil
+}
+
+// A Kubernetes count or list while no Kubernetes connector reads inside a
+// managed cluster says the 0 is not a count, on run_cypher and list_assets
+// alike; a list of another type says nothing about clusters.
+func TestKubernetesAnswersNameUncoveredClusters(t *testing.T) {
+	cc := fakeClusterCoverage{report: uncoveredReport()}
+	h := cypherHandler(runsCountCypher{}).WithAssetSummary(k8sSummary{}).WithClusterCoverage(cc).WithAssetList(&fakeLister{})
+	gap := uncoveredReport().CollectionGap(nil)
+	require.Contains(t, gap, "1 of the 2 known managed clusters have no Kubernetes connector")
+
+	out := toolResult(t, h, "run_cypher", map[string]any{"query": "MATCH (w:K8sWorkload) RETURN count(w) AS c"})
+	require.Contains(t, out["warnings"], gap)
+
+	list := fencedBody(t, rpcCtx(t, viewerCtx(), h, toolCall(t, "list_assets", map[string]any{"type": "k8s_deployment"})))
+	require.Equal(t, gap, list["collection_gap"])
+	list = fencedBody(t, rpcCtx(t, viewerCtx(), h, toolCall(t, "list_assets", map[string]any{"type": "ec2_instance"})))
+	require.NotContains(t, list, "collection_gap")
+
+	failed := cypherHandler(runsCountCypher{}).WithClusterCoverage(fakeClusterCoverage{err: errors.New("ch down")}).WithAssetList(&fakeLister{})
+	list = fencedBody(t, rpcCtx(t, viewerCtx(), failed, toolCall(t, "list_assets", map[string]any{"provider": "kubernetes"})))
+	require.Equal(t, asset.ClusterCoverageUnreadGap, list["collection_gap"], "unread coverage is unknown, never covered")
+}

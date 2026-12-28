@@ -675,7 +675,7 @@ function ClusterView({ band, source, provider, category, search, checks = [], mo
 function ClusterCard({ cluster: c, isAdmin }: { cluster: FindingCluster; isAdmin: boolean }) {
   const [open, setOpen] = useState(false);
   const fix = clusterFixText(c);
-  const isEnriching = (!c.max_score || c.max_score === 0) && c.instances > 0;
+  const isEnriching = !c.max_score_known;
 
   const bandAccent = c.worst_band === 'page' ? '#ef4444' : c.worst_band === 'high' ? '#f97316' : c.worst_band === 'pipeline' ? '#f59e0b' : 'var(--graph-border)';
 
@@ -695,7 +695,7 @@ function ClusterCard({ cluster: c, isAdmin }: { cluster: FindingCluster; isAdmin
         <div className="flex flex-col items-center gap-0.5 shrink-0">
           {isEnriching ? (
             <div className="flex h-9 w-9 items-center justify-center rounded border border-border-subtle bg-surface-2">
-              <span className="animate-pulse text-[11px] text-text-3">···</span>
+              <span className="text-[11px] text-text-3">unknown</span>
             </div>
           ) : (
             <ScoreBadge score={c.max_score} band={c.worst_band} />
@@ -792,7 +792,7 @@ function ClusterCard({ cluster: c, isAdmin }: { cluster: FindingCluster; isAdmin
               onClick={(e) => {
                 e.stopPropagation();
                 const facts = [`check: ${c.check_id}`, `${c.resources} affected resource${c.resources !== 1 ? "s" : ""}`];
-                if ((c.max_score ?? 0) > 0) facts.push(`score: ${c.max_score}`);
+                if (c.max_score_known) facts.push(`score: ${c.max_score}`);
                 if (c.known_exploited) facts.push("CISA KEV — known exploited");
                 if (c.remediation) facts.push(`suggested fix: ${c.remediation}`);
                 else if (c.remediation_differs) facts.push("the instances carry different fixes");

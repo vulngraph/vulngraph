@@ -12,6 +12,7 @@ import (
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
+	"github.com/vulngraph/vulngraph/internal/app/supersede"
 	"github.com/vulngraph/vulngraph/internal/db/sqlcgen"
 	"github.com/vulngraph/vulngraph/internal/distro"
 	"github.com/vulngraph/vulngraph/internal/intel/osv"
@@ -92,6 +93,8 @@ type OSVWorker struct {
 	// judged on (package_departure.go). A missing reader proves nothing: no
 	// departure resolves except by aging out.
 	departures departureReaders
+	// rekey carries a re-keyed finding's human state (rekey_carry.go).
+	rekey rekeyCarry
 }
 
 func (w *OSVWorker) Work(ctx context.Context, job *river.Job[RefreshOSVArgs]) error {
@@ -168,8 +171,15 @@ func (w *OSVWorker) Work(ctx context.Context, job *river.Job[RefreshOSVArgs]) er
 	// queryable here, asked by binary name, or incomplete this run. An upgrade
 	// onto one is not claimed as a fix (resolveDepartures) until it is read.
 	unverified := map[string]bool{}
+	// releaseUnknown: distribution packages whose release was not read
+	// (distro.ReleaseUnknown), by purl.
+	releaseUnknown := map[string]bool{}
+	// asked: the live purls refresh_osv has ever asked about, this run or
+	// under a stamp (the re-key withdrawal's aged-out fallback).
+	asked := map[string]bool{}
 	rescan := map[osv.Package]bool{}
 	queue := func(p osv.Package, h heldPurl) {
+		asked[h.id] = true
 		purlFor[p] = append(purlFor[p], h.id)
 		binaryName[h.id] = h.binary
 		if h.unsourced {
@@ -184,6 +194,14 @@ func (w *OSVWorker) Work(ctx context.Context, job *river.Job[RefreshOSVArgs]) er
 				// 0.0.0 is GitHub's placeholder for indirect deps with no pinned version —
 				// OSV can't match without a real version, so skip rather than burn quota.
 				unverified[a.ID] = true
+				continue
+			}
+			if state == asset.AdvisoryReleaseUnknown {
+				// Never asked: the release-less ecosystem is every release's
+				// advisories at once. What an earlier run raised on it is
+				// withdrawn by the reconcile (reconcileScope.releaseUnknown).
+				unverified[a.ID] = true
+				releaseUnknown[a.ID] = true
 				continue
 			}
 			if state == asset.AdvisoryOtherFeed {
@@ -204,6 +222,7 @@ func (w *OSVWorker) Work(ctx context.Context, job *river.Job[RefreshOSVArgs]) er
 			}
 			if scannedAt, ok := alreadyScanned[p]; ok {
 				held[p] = append(held[p], h)
+				asked[a.ID] = true
 				// A zero FirstSeen is unknown: keep the skip rather than rescan
 				// every node without one on every run, except for a remapped
 				// kernel (stampedRemaps).
@@ -294,7 +313,7 @@ func (w *OSVWorker) Work(ctx context.Context, job *river.Job[RefreshOSVArgs]) er
 		// Still reconcile packages that left the inventory, and still regroup:
 		// VM inventories change between refreshes even when no package needed
 		// a fresh advisory lookup.
-		err := w.reconcile(ctx, inv, reconcileScope{stampedRemaps: stampedRemaps}, nil)
+		err := w.reconcile(ctx, inv, reconcileScope{stampedRemaps: stampedRemaps, releaseUnknown: releaseUnknown, asked: asked}, nil)
 		enqueueVMVuln(ctx)
 		enqueueBaseImages(ctx)
 		if err != nil {
@@ -324,7 +343,7 @@ func (w *OSVWorker) Work(ctx context.Context, job *river.Job[RefreshOSVArgs]) er
 		logger.Info().Int("packages", len(unsourced)).
 			Msg("osv refresh: source-keyed distro packages without a source name (asked by binary name or inferred kernel source) — lower bound; only findings raised by that same question are reconciled")
 	}
-	scope := reconcileScope{purlFor: purlFor, incomplete: incomplete, unsourced: unsourced, stampedRemaps: stampedRemaps}
+	scope := reconcileScope{purlFor: purlFor, incomplete: incomplete, unsourced: unsourced, stampedRemaps: stampedRemaps, releaseUnknown: releaseUnknown, asked: asked}
 	if err := w.reconcile(ctx, inv, scope, pass.recorded); err != nil {
 		// Nothing is stamped: the stamp skips a package for osvRescanAfter, so
 		// a reconcile lost after it would leave its withdrawn advisories open
@@ -378,13 +397,16 @@ func (w *OSVWorker) markScanned(ctx context.Context, pkgs []osv.Package, incompl
 }
 
 // reconcileScope is what one run's answers can close: the packages asked this
-// run (purlFor, minus incomplete), how each unsourced purl was asked, and the
-// stamped remapped kernels not asked this run (stampedRemaps).
+// run (purlFor, minus incomplete), how each unsourced purl was asked, the
+// stamped remapped kernels not asked this run (stampedRemaps), and the live
+// packages whose release was not read (releaseUnknown).
 type reconcileScope struct {
-	purlFor       map[osv.Package][]string
-	incomplete    map[osv.Package]bool
-	unsourced     map[string]string
-	stampedRemaps map[string]unsourcedQuestion
+	purlFor        map[osv.Package][]string
+	incomplete     map[osv.Package]bool
+	unsourced      map[string]string
+	stampedRemaps  map[string]unsourcedQuestion
+	releaseUnknown map[string]bool
+	asked          map[string]bool
 }
 
 // reconcile runs reconcileSupplyChain and logs its outcome. A list or resolve
@@ -419,7 +441,9 @@ func (w *OSVWorker) reconcile(ctx context.Context, inv packageInventory, scope r
 // A third way withdraws: a finding the binary-name question raised on a
 // remapped kernel whose new question is stamped answered (stampedRemaps).
 // The run that stamped it recorded every finding the new question raises,
-// so one still carrying the old question was not raised by it.
+// so one still carrying the old question was not raised by it. So is every
+// finding on a live package whose release was not read (releaseUnknown), and
+// a proven departure of a package re-keyed under its release (splitRekeyed).
 //
 // recorded holds the ids of the findings this run recorded. Returns the
 // counts resolved.
@@ -450,13 +474,21 @@ func (w *OSVWorker) reconcileSupplyChain(ctx context.Context, inv packageInvento
 	var (
 		toFix, toWithdraw, departed []finding.Finding
 		cursor                      string
+		// listed (open finding id → first detection) and successors find the
+		// re-keyed pairs (rekeyCarry.sweep); unknownRelease holds the findings
+		// on live packages whose release was not read.
+		listed         = map[string]time.Time{}
+		successors     []supersede.Pair
+		unknownRelease []finding.Finding
 	)
 	for {
 		batch, err := w.findings.List(ctx, finding.Filter{Source: "supply_chain", Limit: osvReconcilePageLimit, Cursor: cursor})
 		if err != nil {
 			return 0, 0, fmt.Errorf("reconcileSupplyChain: list: %w", err)
 		}
+		successors = append(successors, pairsOf(batch)...)
 		for _, f := range batch {
+			listed[f.ID] = firstSeenOf(f)
 			switch {
 			case inv.gone(f):
 				departed = append(departed, f)
@@ -468,6 +500,14 @@ func (w *OSVWorker) reconcileSupplyChain(ctx context.Context, inv packageInvento
 				toWithdraw = append(toWithdraw, f)
 			case scope.stampedRemaps[f.ResourceID].asked != "" && !recorded[f.ID] && supersededQuestion(f, scope.stampedRemaps[f.ResourceID]):
 				toWithdraw = append(toWithdraw, f)
+			case scope.releaseUnknown[f.ResourceID] && f.ResourceType == "package":
+				// Raised by matching the release-less ecosystem, or by a
+				// release-scoped producer before the release joined the id
+				// (which raises it again on its own node): either way no
+				// release's advisories stand behind it on this node. Withdrawn
+				// only once nothing on a read release runs the node
+				// (rekeyWithdrawals).
+				unknownRelease = append(unknownRelease, f)
 			}
 		}
 		if len(batch) < osvReconcilePageLimit {
@@ -478,6 +518,16 @@ func (w *OSVWorker) reconcileSupplyChain(ctx context.Context, inv packageInvento
 	verified := func(purl string) bool { return inv.ids[purl] && !inv.unverified[purl] }
 	upgraded, toGone := resolveDepartures(ctx, w.departures, "refresh_osv", departed, verified, time.Now())
 	toFix = append(toFix, upgraded...)
+	rekeyed, toGone := splitRekeyed(toGone, inv)
+	// Before any predecessor is withdrawn, its human state is carried to every
+	// open finding that supersedes it: the periodic half of the carry-over.
+	// A predecessor whose carry is not recorded stays open.
+	carried, err := w.rekey.sweep(ctx, successors, listed)
+	if err != nil {
+		log.FromContext(ctx).Warn().Err(err).Msg("osv: supersessions unreadable; no re-keyed finding withdrawn this run")
+	} else {
+		toWithdraw = append(toWithdraw, w.rekeyWithdrawals(ctx, inv, rekeyRead{inv: inv, unsourced: askedUnsourced, asked: scope.asked}, rekeyed, unknownRelease, listed, carried)...)
+	}
 	if err := w.findings.Resolve(ctx, toFix, finding.ReasonFixed); err != nil {
 		return 0, 0, fmt.Errorf("reconcileSupplyChain: resolve fixed: %w", err)
 	}

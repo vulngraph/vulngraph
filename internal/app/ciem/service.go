@@ -37,6 +37,18 @@ type AnalysisResult struct {
 	// Admin is the admin signal of every AWS IAM role and user in the input,
 	// keyed by asset id; StampAdmin writes them onto the assets.
 	Admin map[string]AdminVerdict
+	// Refused are the holder and target pairs of assume-chain paths whose
+	// target's read trust policy refuses the holder (noteReach): no
+	// can_escalate_to edge stands between them, whatever else the sweep read.
+	Refused []EscalationPair
+	// RefusedByTrust are the findings (rule on a principal) whose assume-chain
+	// path every target's read trust policy refuses, with no grant left
+	// unresolved: refuted by what was read, not by what was missing.
+	RefusedByTrust []EscalationPair
+
+	// reaches maps each principal to every principal its detected paths name
+	// as a target, refuted or not (SourcesReaching).
+	reaches map[string][]string
 
 	// pending are the assume-chain findings, kept so ResolveExternalTargets
 	// can re-decide the unknown ones against other connectors' principals.
@@ -107,7 +119,7 @@ func AnalyzeIAMAssetsWith(ctx context.Context, assets []asset.Asset, external Ex
 // read as "no escalation".
 func AnalyzeIAMAssetsWithin(ctx context.Context, assets []asset.Asset, external ExternalReads) (AnalysisResult, error) {
 	logger := log.FromContext(ctx)
-	result := AnalysisResult{scoring: map[string]scoringInput{}}
+	result := AnalysisResult{scoring: map[string]scoringInput{}, reaches: map[string][]string{}}
 
 	// Applicability is principal-specific: SCPs do not constrain management
 	// accounts or service-linked roles, and missing inventory is unknown.
@@ -222,6 +234,10 @@ func AnalyzeIAMAssetsWithin(ctx context.Context, assets []asset.Asset, external 
 		return AnalysisResult{}, err
 	}
 	pathsByAsset := map[string][]PrivescResult{}
+	edgeSource := make(map[string]bool, len(result.EdgeSources))
+	for _, id := range result.EdgeSources {
+		edgeSource[id] = true
+	}
 	for _, d := range detected {
 		result.proof.escalates[d.asset.ID] = true
 		result.proof.identityAdmin[d.asset.ID] = d.identityAdmin
@@ -230,6 +246,7 @@ func AnalyzeIAMAssetsWithin(ctx context.Context, assets []asset.Asset, external 
 		if err := analysisStopped(ctx); err != nil {
 			return AnalysisResult{}, err
 		}
+		result.noteReach(d, edgeSource[d.asset.ID])
 		a, perms, paths := d.asset, d.perms, refuteAssumeChains(d, result.proof)
 		if len(paths) == 0 {
 			continue

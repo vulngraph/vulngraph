@@ -91,11 +91,18 @@ const DefaultListLimit = 100
 // NextCursorHeader carries the cursor of the next page of a claims listing; it is absent on the last page.
 const NextCursorHeader = "X-Next-Cursor"
 
+type relationListResponse struct {
+	Notes      []Response `json:"notes"`
+	Count      int        `json:"count"`
+	Truncated  bool       `json:"truncated"`
+	NextCursor string     `json:"next_cursor,omitempty"`
+}
+
 // List returns unexpired rows, newest first. Any signed-in user, except
 // claims=proposed, which is an admin's session only. Four forms:
 //   - subject_kind and subject_id (asset or finding): that subject's plain notes;
 //   - relation=<relation>: that relation's rows across subjects, optionally
-//     narrowed by subject_kind and subject_id;
+//     narrowed by subject_kind and subject_id, paged by limit and cursor;
 //   - claims=all: every claim relation, optionally narrowed by subject_kind
 //     and subject_id, paged by limit (1 to 200, default 100) and cursor; the
 //     next page's cursor is in the X-Next-Cursor header;
@@ -109,8 +116,34 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 		h.listProposals(w, r)
 		return
 	}
-	if q.Get("claims") == "" && (q.Has("limit") || q.Has("cursor")) {
-		errs.WriteHTTPError(w, errs.InvalidInput("limit and cursor apply to claims=all"))
+	if q.Get("claims") == "" && q.Get("relation") == "" && (q.Has("limit") || q.Has("cursor")) {
+		errs.WriteHTTPError(w, errs.InvalidInput("limit and cursor apply to claims=all or relation"))
+		return
+	}
+	if q.Get("relation") != "" && q.Get("claims") == "" {
+		limit := MaxListRows
+		if raw := q.Get("limit"); raw != "" {
+			var err error
+			limit, err = strconv.Atoi(raw)
+			if err != nil {
+				writeInputError(w, ErrInvalidLimit)
+				return
+			}
+		}
+		rows, next, err := h.svc.ListRelationPage(r.Context(), q.Get("relation"), q.Get("subject_kind"), q.Get("subject_id"), q.Get("cursor"), limit)
+		if writeInputError(w, err) {
+			return
+		}
+		if err != nil {
+			log.FromContext(r.Context()).Error().Err(err).Msg("list notes failed")
+			errs.WriteHTTPError(w, errs.Internal("failed to list notes"))
+			return
+		}
+		out := make([]Response, len(rows))
+		for i, row := range rows {
+			out[i] = NewResponse(row, IsReviewer(r.Context()))
+		}
+		writeJSON(r.Context(), w, http.StatusOK, relationListResponse{Notes: out, Count: len(out), Truncated: next != "", NextCursor: next})
 		return
 	}
 	switch {
@@ -119,8 +152,6 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 		if rows == nil && err == nil {
 			return
 		}
-	case q.Get("relation") != "":
-		rows, err = h.svc.ListByRelation(r.Context(), q.Get("relation"), q.Get("subject_kind"), q.Get("subject_id"))
 	default:
 		var notes []Note
 		notes, err = h.svc.ForSubject(r.Context(), q.Get("subject_kind"), q.Get("subject_id"))

@@ -16,7 +16,8 @@ type GapResponse struct {
 	Account     string `json:"account"`
 	Lookups     int    `json:"lookups"`
 	// Credentials is how many distinct credentials looked it up (at most 8 a day).
-	Credentials int `json:"credentials"`
+	Credentials        int  `json:"credentials"`
+	CredentialsAtLeast bool `json:"credentials_at_least"`
 	// Suggestion is the deploys_from claim the account's IaC supports, if there is one.
 	Suggestion *SuggestionResponse `json:"suggestion"`
 }
@@ -26,6 +27,7 @@ type GapsResponse struct {
 	WindowDays     int           `json:"window_days"`
 	MinCredentials int           `json:"min_credentials"`
 	Gaps           []GapResponse `json:"gaps"`
+	Truncated      bool          `json:"truncated"`
 	// SuggestionsKnown is false when the suggestions could not be read: a gap with no suggestion then says nothing.
 	SuggestionsKnown bool `json:"suggestions_known"`
 }
@@ -60,12 +62,12 @@ func (h *Handler) Gaps(w http.ResponseWriter, r *http.Request) {
 func NewGapsResponse(listing GapListing) GapsResponse {
 	out := GapsResponse{
 		WindowDays: int(GapWindow.Hours() / 24), MinCredentials: MinGapCredentials,
-		Gaps: make([]GapResponse, len(listing.Gaps)), SuggestionsKnown: listing.SuggestionsKnown,
+		Gaps: make([]GapResponse, len(listing.Gaps)), SuggestionsKnown: listing.SuggestionsKnown, Truncated: listing.Truncated,
 	}
 	for i, g := range listing.Gaps {
 		out.Gaps[i] = GapResponse{
 			SubjectKind: g.SubjectKind, SubjectID: g.SubjectID, Account: g.Account,
-			Lookups: g.Lookups, Credentials: g.Credentials,
+			Lookups: g.Lookups, Credentials: g.Credentials, CredentialsAtLeast: g.CredentialsAtLeast,
 		}
 		if g.Suggestion != nil {
 			s := toSuggestionResponse(*g.Suggestion)

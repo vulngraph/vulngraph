@@ -10,6 +10,30 @@ import (
 	"time"
 )
 
+const carryAlertStateFrom = `-- name: CarryAlertStateFrom :execrows
+INSERT INTO finding_alert_state (finding_id, score_band, must_fix_class, alerted_at)
+SELECT $1::text, a.score_band, a.must_fix_class, a.alerted_at
+FROM finding_alert_state a WHERE a.finding_id = $2::text
+ON CONFLICT DO NOTHING
+`
+
+type CarryAlertStateFromParams struct {
+	NewID string
+	OldID string
+}
+
+// Copies a re-keyed finding's alert high-water mark to the finding that
+// supersedes it (internal/app/supersede), so it does not page again at the
+// urgency the old one already alerted at. A mark the new finding already has
+// is kept.
+func (q *Queries) CarryAlertStateFrom(ctx context.Context, arg CarryAlertStateFromParams) (int64, error) {
+	result, err := q.db.Exec(ctx, carryAlertStateFrom, arg.NewID, arg.OldID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const countBackfillEnrichCache = `-- name: CountBackfillEnrichCache :one
 SELECT count(*) FROM enrich_cache c
 WHERE c.input_fp <> '' AND c.logic_version = $1::text AND EXISTS (

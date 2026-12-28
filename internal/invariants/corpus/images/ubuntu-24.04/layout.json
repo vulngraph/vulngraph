@@ -1,0 +1,45 @@
+{
+  "name": "ubuntu-24.04",
+  "image": "docker.io/library/ubuntu:24.04",
+  "digest": "sha256:2cdbdced2e493da98397988c0b9d4da21e8d4e4294a9bda51ee17d2df95e246a",
+  "platform": "linux/amd64",
+  "recorded": "2026-12-28",
+  "license": "Ubuntu packages: per package in /usr/share/doc/*/copyright; image: Docker Official Image, Canonical",
+  "origin": "https://hub.docker.com/_/ubuntu",
+  "layers": [
+    {
+      "digest": "sha256:973cd1c1109b3f09e66de7df94ff94586a69c1363c6fa3ceee2dc99f975cdd55",
+      "media_type": "application/vnd.oci.image.layer.v1.tar+gzip",
+      "compressed_bytes": 29795825,
+      "uncompressed_bytes": 80718848,
+      "paths": [
+        "usr/lib/os-release",
+        "var/lib/dpkg/status"
+      ]
+    }
+  ],
+  "files": [
+    {
+      "path": "usr/lib/os-release",
+      "layer": 0,
+      "stored": "files/usr/lib/os-release"
+    },
+    {
+      "path": "var/lib/dpkg/status",
+      "layer": 0,
+      "stored": "files/var/lib/dpkg/status",
+      "trimmed": "every field but Package, Version, Source and Status"
+    }
+  ],
+  "symlinks": [
+    {
+      "path": "etc/os-release",
+      "target": "../usr/lib/os-release",
+      "layer": 0
+    }
+  ],
+  "inventory": {
+    "ecosystem": "Ubuntu:24.04:LTS",
+    "packages": 92
+  }
+}

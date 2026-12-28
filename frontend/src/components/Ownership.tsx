@@ -128,6 +128,7 @@ export function OwnerEnvFilters({
           </option>
         ))}
       </select>
+      {data && !data.owner_config_known && <span className="text-text-3">Owner aliases unavailable; counts may be split.</span>}
       <select
         value={environment}
         onChange={(e) => onChange("environment", e.target.value)}

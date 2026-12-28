@@ -160,7 +160,7 @@ func TestPlanDecision_ResponseShape(t *testing.T) {
 		Run: &DecisionRun{Status: RunAwaitingSecondAdmin, Action: ActionEC2Stop, RequestedBy: "alice", RequestedByID: "u-alice",
 			Params: map[string]string{ParamInstanceID: "i-abc"}, GrantToken: "secret-grant", GrantExpiresAt: expires},
 		Audit:      []AuditEvent{{TS: expires, Actor: "alice", Action: AuditActionApprove, Details: `{"decision_id":"d-1"}`}},
-		AuditKnown: true,
+		AuditKnown: true, AuditTruncated: true, AuditNextCursor: "next",
 	}}
 	rec := httptest.NewRecorder()
 	newHandlerWithFake(svc).PlanDecision(rec, asRole(decisionReq(http.MethodGet, "/api/decisions/d-1/execution", ""), auth.RoleAdmin))
@@ -177,4 +177,6 @@ func TestPlanDecision_ResponseShape(t *testing.T) {
 	require.Equal(t, "2026-10-08T12:10:00Z", resp.Run.GrantExpiresAt)
 	require.Equal(t, "i-abc", resp.Run.ConfirmText, "what the second admin types")
 	require.Len(t, resp.Audit, 1)
+	require.True(t, resp.AuditTruncated)
+	require.Equal(t, "next", resp.NextCursor)
 }

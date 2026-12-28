@@ -393,6 +393,83 @@ test("a truncated queue says how many pending decisions it was built from", asyn
   fireEvent.change(screen.getByLabelText("Show:"), { target: { value: "needs_action" } });
 
   expect(await screen.findByText(/built from 1,000 of\s+1,722 pending decisions/)).toBeInTheDocument();
+  expect(screen.getByText(/No decisions waiting for action in this scanned window; others may still be waiting/)).toBeInTheDocument();
+  expect(screen.queryByText(/Nothing runs without an approval/)).not.toBeInTheDocument();
+});
+
+test("scans subsequent queue windows, goes back, and resets the cursor when the action class changes", async () => {
+  const requests: { cls: string | null; cursor: string | null }[] = [];
+  const item = {
+    cluster_key: "later", title: "Later pending decision", check_id: "later", action_class: "remediate", summary: "", outcome: "escalated",
+    confidence_band: "low", worst_score: 50, worst_band: "high", blast_radius: 1, blast_radius_known: true,
+    cove_concerns: [], safety_band: "review", unused_count: 0, count: 1, resources: [], finding_ids: ["later"], confidence_reason: "unknown",
+  };
+  server.use(
+    meHandler("viewer"), decisionsHandler(),
+    http.get("/api/decisions/summary", () => HttpResponse.json({
+      total: 3, observed: 0, escalated: 3, parked_for_approval: 0, quick_wins: 0, unique_resources: 1,
+      action_classes: { remediate: 3 }, confidence_bands: {}, suppressed_by_verdict: 0, escalation_reasons: {}, hotspots: [],
+    })),
+    http.get("/api/queue", ({ request }) => {
+      const params = new URL(request.url).searchParams;
+      const cls = params.get("action_class");
+      const cursor = params.get("scan_cursor");
+      requests.push({ cls, cursor });
+      if (cls && cursor) return HttpResponse.json({ detail: "wrong cursor" }, { status: 400 });
+      if (cls) return HttpResponse.json({ items: [], total: 0, truncated: false, decisions_total: 0, decisions_read: 0 });
+      if (cursor === "first +/") return HttpResponse.json({ items: [item], total: 1, truncated: true, decisions_total: 3, decisions_read: 1, next_scan_cursor: "second" });
+      if (cursor === "second") return HttpResponse.json({ items: [], total: 0, truncated: true, decisions_total: 3, decisions_read: 1 });
+      return HttpResponse.json({ items: [], total: 0, truncated: true, decisions_total: 3, decisions_read: 1, next_scan_cursor: "first +/" });
+    }),
+  );
+  renderApp("/decisions");
+  await screen.findByText("Escalated remediate");
+  fireEvent.change(screen.getByLabelText("Show:"), { target: { value: "needs_action" } });
+  expect(await screen.findByText(/others may still be waiting/)).toBeInTheDocument();
+  fireEvent.click(await screen.findByRole("button", { name: "Next scan window" }));
+  expect(await screen.findByText("Later pending decision")).toBeInTheDocument();
+  expect(requests).toContainEqual({ cls: null, cursor: "first +/" });
+  fireEvent.click(screen.getByRole("button", { name: "Next scan window" }));
+  expect(await screen.findByText(/others may still be waiting/)).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Next scan window" })).not.toBeInTheDocument();
+  expect(requests).toContainEqual({ cls: null, cursor: "second" });
+  fireEvent.click(screen.getByRole("button", { name: "Previous scan window" }));
+  expect(await screen.findByText("Later pending decision")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: /Remediate 3/ }));
+  expect(await screen.findByText(/No decisions waiting for action\. Nothing runs/)).toBeInTheDocument();
+  expect(requests).toContainEqual({ cls: "remediate", cursor: null });
+  expect(requests).not.toContainEqual({ cls: "remediate", cursor: "first +/" });
+  expect(screen.queryByRole("button", { name: "Previous scan window" })).not.toBeInTheDocument();
+});
+
+test("a filtered scan keeps its action class with its cursor and can return after a failed read", async () => {
+  const requests: { cls: string | null; cursor: string | null }[] = [];
+  server.use(
+    meHandler("viewer"), decisionsHandler(),
+    http.get("/api/decisions/summary", () => HttpResponse.json({
+      total: 3, observed: 0, escalated: 3, parked_for_approval: 0, quick_wins: 0, unique_resources: 1,
+      action_classes: { remediate: 3 }, confidence_bands: {}, suppressed_by_verdict: 0, escalation_reasons: {}, hotspots: [],
+    })),
+    http.get("/api/queue", ({ request }) => {
+      const params = new URL(request.url).searchParams;
+      const cls = params.get("action_class");
+      const cursor = params.get("scan_cursor");
+      requests.push({ cls, cursor });
+      if (cursor) return HttpResponse.json({ detail: "boom" }, { status: 500 });
+      return HttpResponse.json({ items: [], total: 0, truncated: true, decisions_total: 3, decisions_read: 1, next_scan_cursor: cls ? "filtered" : "unfiltered" });
+    }),
+  );
+  renderApp("/decisions");
+  await screen.findByText("Escalated remediate");
+  fireEvent.change(screen.getByLabelText("Show:"), { target: { value: "needs_action" } });
+  fireEvent.click(await screen.findByRole("button", { name: /Remediate 3/ }));
+  await waitFor(() => expect(requests).toContainEqual({ cls: "remediate", cursor: null }));
+  fireEvent.click(await screen.findByRole("button", { name: "Next scan window" }));
+  expect(await screen.findByText(/Could not load the decision queue/)).toBeInTheDocument();
+  expect(requests).toContainEqual({ cls: "remediate", cursor: "filtered" });
+  expect(screen.queryByText(/No decisions waiting for action\. Nothing runs/)).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Previous scan window" }));
+  expect(await screen.findByText(/others may still be waiting/)).toBeInTheDocument();
 });
 
 // At 390 px a long resource id beside the title widened the page to 571 px:

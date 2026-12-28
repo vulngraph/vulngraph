@@ -143,3 +143,14 @@ SELECT scope, enabled, allowed_tools, allowed_accounts FROM agent_identities WHE
 
 -- name: CodeFixGrantCredential :one
 SELECT scope, revoked_at, allowed_tools, allowed_accounts FROM oauth_grants WHERE id = @id::uuid;
+
+-- name: CarryCodeFixLinksFrom :execrows
+-- Copies a re-keyed finding's code-fix links to the finding that supersedes it
+-- (internal/app/supersede). Each copy's id is derived from the link and the
+-- new finding, so a second run inserts nothing. A link approved through a
+-- code_fix proposal is unique on that proposal, so it stays with the finding
+-- it was approved for.
+INSERT INTO code_fix_links (id, finding_id, asset_id, repo, path, pr_number, pr_url, gate, proposal_id, agent, linked_by, outside_files, pr_state, merge_commit, merged_at, outcome, outcome_at, last_polled_at, poll_error, created_at, updated_at, base_ref, pr_created_at, pr_author, outside_incomplete, files, files_complete)
+SELECT md5(l.id::text || '/' || @new_id::text)::uuid, @new_id::text, l.asset_id, l.repo, l.path, l.pr_number, l.pr_url, l.gate, l.proposal_id, l.agent, l.linked_by, l.outside_files, l.pr_state, l.merge_commit, l.merged_at, l.outcome, l.outcome_at, l.last_polled_at, l.poll_error, l.created_at, l.updated_at, l.base_ref, l.pr_created_at, l.pr_author, l.outside_incomplete, l.files, l.files_complete
+FROM code_fix_links l WHERE l.finding_id = @old_id::text
+ON CONFLICT DO NOTHING;

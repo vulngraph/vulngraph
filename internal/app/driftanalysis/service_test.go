@@ -68,6 +68,29 @@ func (f *fakeRepo) Get(_ context.Context, id string) (Batch, error) {
 	return Batch{}, ErrNotFound
 }
 func (f *fakeRepo) List(context.Context, time.Time, int) ([]Batch, error) { return nil, nil }
+
+type listRepo struct {
+	Repo
+	rows  []Batch
+	limit int
+}
+
+func (f *listRepo) List(_ context.Context, _ time.Time, limit int) ([]Batch, error) {
+	f.limit = limit
+	return f.rows[:min(limit, len(f.rows))], nil
+}
+
+func TestList_Truncated(t *testing.T) {
+	for _, n := range []int{0, 2, 3} {
+		r := &listRepo{rows: make([]Batch, n)}
+		s := &Service{repo: r, now: time.Now}
+		got, err := s.List(context.Background(), ListParams{Limit: 2})
+		require.NoError(t, err)
+		require.Equal(t, 3, r.limit)
+		require.Equal(t, n > 2, got.Truncated)
+		require.Len(t, got.Analyses, min(n, 2))
+	}
+}
 func (f *fakeRepo) ToRequeue(context.Context, time.Time, int, int) ([]Batch, error) {
 	return nil, nil
 }

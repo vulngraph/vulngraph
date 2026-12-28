@@ -43,8 +43,11 @@ function UsageBody({ data }: { data: LLMUsageSummary }) {
           gates="Caps chat, NL graph query and decision refine only. LLM_INTERACTIVE_MONTHLY_BUDGET_USD."
         />
       </div>
+      {!data.unrecorded_known && (
+        <ErrorNote message="Recorded spend is a lower bound: failed ledger writes in other processes or before a restart are not available." />
+      )}
       {data.unrecorded_usd > 0 && (
-        <ErrorNote message={`${usd(data.unrecorded_usd)} of spend could not be written to the ledger; it still counts against the budgets.`} />
+        <ErrorNote message={`${usd(data.unrecorded_usd)} of spend could not be written to the ledger in this process.`} />
       )}
       {data.default_price_used_for_models.length > 0 && (
         <p className="text-[11px] text-text-3">

@@ -116,6 +116,10 @@ type Result struct {
 	// budget note, which explains a deadline, leaves them out.
 	UnreachableScopes []string
 
+	// UnreachableReasons identifies the PartialReasons attributable solely to
+	// the unreachable scopes, so other budget failures cannot be hidden by a gap.
+	UnreachableReasons []string
+
 	// ReadScopes names the scopes this sweep read: the collection deadline did
 	// not cut them off (a scope whose calls failed for any other reason still
 	// counts), plus a scope it cut that led the sweep, which had the whole
@@ -393,13 +397,14 @@ func (r *Result) MarkCompleteFor(account, scope string, types []string, n int) {
 	})
 }
 
-// DropCompleteIn removes every claim on one of scopes ("<scope>/<family>"):
-// a split sweep's scope that no part read proves nothing (ADR 117). It only
-// removes, so it cannot record an unvalidated claim; with MarkCompleteFor it
-// is the only writer of CompletedEnumerations.
+// DropCompleteIn removes every claim matching one of scopes — either an exact
+// "<scope>/<family>" claim or every claim under "<scope>/" when a split sweep's
+// scope went unread (ADR 117). It only removes, so it cannot record an
+// unvalidated claim; with MarkCompleteFor it is the only writer of
+// CompletedEnumerations.
 func (r *Result) DropCompleteIn(scopes []string) {
 	r.CompletedEnumerations = slices.DeleteFunc(r.CompletedEnumerations, func(se ScopeEnumeration) bool {
-		return slices.ContainsFunc(scopes, func(s string) bool { return strings.HasPrefix(se.Scope, s+"/") })
+		return slices.ContainsFunc(scopes, func(s string) bool { return se.Scope == s || strings.HasPrefix(se.Scope, s+"/") })
 	})
 }
 

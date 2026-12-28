@@ -42,6 +42,9 @@ func (h *Handler) WithIdentitySummary(c IdentityCensus) *Handler {
 			"admins.unknown counts principals with no admin grant seen whose status is still unknown (admins.unknown_by_reason: policies_unread, unevaluable, not_evaluated). " +
 			"Zero confirmed admins with nonzero unconfirmed or unknown means admin is NOT KNOWN, never 'no admins'. " +
 			"roles.by_class: workload (an executes_as, has_role or federated_access edge proves it), workload_trust_only (trusts an EKS cluster's OIDC provider, no edge names the service account: the cluster is not connected; counted in workloads.trust_only_roles with workloads.trust_only_unknown_reason, not in workloads.total), human_federation, platform, unattributed. " +
+			"roles.roles_known false means some swept AWS account's IAM role listing was not read in full (roles.accounts_unread names them, roles.roles_unknown_reason says why): " +
+			"roles.total, roles.by_class and the workload counts are then a lower bound, never 'no roles' in those accounts. " +
+			"staleness.stale_accounts lists the 20 largest stale accounts; staleness.stale_accounts_total counts them all and stale_accounts_truncated says the list is cut. " +
 			"Use it for headline identity numbers instead of counting asset rows.",
 		InputSchema: objSchema(nil),
 		handler: func(ctx context.Context, _ map[string]any) (any, error) {
@@ -264,7 +267,7 @@ func (h *Handler) WithCostSummary(status CostStatusReader, atRisk CostAtRiskRead
 			"spend is GET /api/cost/summary: ACTUAL AWS spend from Cost Explorer (kind actual; basis states the metric: amortized cost without credits, refunds and tax, USD) over the last 30 stored days, " +
 			"by day, service and AWS account (each account counted once, whichever connector read it), with window_start/window_end and last_collected_at. " +
 			"A daily row with provisional true is some connector's newest day, which Cost Explorer may still revise. " +
-			"total_usd is absent when collected is false: unknown, never $0. connectors lists every enabled AWS connector; connectors_not_priced counts those with no stored spend in the window, whose accounts' spend is unknown unless another connector read them; connectors_stale counts those holding spend whose latest collection did not complete (it failed, or the run ran out of time before it: each connector's outcome says which), so their spend is from an older collection, and connectors_reporting excludes both. " +
+			"total_usd is absent when collected is false: unknown, never $0. totals_complete is false if nothing is collected or any connector is unpriced or stale; partial_reason explains why. connectors lists every enabled AWS connector; connectors_not_priced counts those with no stored spend in the window, whose accounts' spend is unknown unless another connector read them; connectors_stale counts those holding spend whose latest collection did not complete (it failed, or the run ran out of time before it: each connector's outcome says which), so their spend is from an older collection, and connectors_reporting excludes both. " +
 			"daily rows with accounts_reporting 0 have no data, not $0 spend. week compares the last 7 complete days with the 7 before only when known is true. " +
 			"savings is GET /api/cost/opportunities without its items: idle resources seen in the last 48 hours, category hygiene (orphaned or forgotten, billed while unused), by reason: " +
 			"unattached_volume (EBS volume attached to nothing; priced per GB-month), unassociated_ip (Elastic IP; priced per hour), " +
@@ -289,7 +292,7 @@ func (h *Handler) WithCostSummary(status CostStatusReader, atRisk CostAtRiskRead
 			"cost_at_risk is GET /api/findings/cost-at-risk at its defaults (min_score in the result, the high band floor): billed resource types carrying serious findings, " +
 			"a count with no dollar figure. total is the population; returned is only the page size. " +
 			"With connector_id (a connector from collection) it adds that connector's Cost page panels: anomalies (GET /api/cost/anomalies: a service whose latest daily cost departs from its rolling average, with delta_usd) " +
-			"and snapshots (GET /api/cost/snapshots: daily cost per account and service over days, default 30). Empty lists for a connector whose collection is not collected mean no data was stored, not zero spend.",
+			"and snapshots (GET /api/cost/snapshots: daily cost per account and service over days, default 30). anomalies_collection_known false and anomalies_uncovered_connectors identify missing or failed collection; old anomalies cannot establish a clean current result.",
 		InputSchema: objSchema(map[string]any{
 			"connector_id": strProp("optional: also return this connector's anomalies and daily snapshots"),
 			"days":         intProp(fmt.Sprintf("with connector_id: snapshot window in days (1-%d, default %d)", maxCostDays, defaultCostDays)),
@@ -376,7 +379,9 @@ func (h *Handler) WithCostSummary(status CostStatusReader, atRisk CostAtRiskRead
 			if err != nil {
 				return nil, fmt.Errorf("get_cost_summary: snapshots: %w", err)
 			}
-			out["anomalies"], out["snapshots"] = costdata.NewAnomaliesResponse(anomalies), costdata.NewSnapshotsResponse(snaps)
+			coverage := costdata.NewAnomaliesPage(anomalies, report, connectorID)
+			out["anomalies"], out["snapshots"] = coverage.Items, costdata.NewSnapshotsResponse(snaps)
+			out["anomalies_collection_known"], out["anomalies_uncovered_connectors"] = coverage.CollectionKnown, coverage.UncoveredConnectors
 			return out, nil
 		},
 	})
@@ -426,12 +431,12 @@ type LLMUsageReader interface {
 	Summary(ctx context.Context, month string) (llmusage.Summary, error)
 }
 
-// llmUsageResult is GET /api/llm/usage plus an explicit statement of which
-// budgets are set, since a budget of 0 means unlimited and reads as nothing left.
+// llmUsageResult is GET /api/llm/usage plus, with no monthly budget set, a
+// note for the agent that 0 means unlimited (monthly_budget_configured on the
+// response says so for every reader).
 type llmUsageResult struct {
 	llmusage.SummaryResponse
-	MonthlyBudgetConfigured bool   `json:"monthly_budget_configured"`
-	BudgetNote              string `json:"budget_note,omitempty"`
+	BudgetNote string `json:"budget_note,omitempty"`
 }
 
 const noLLMBudgetNote = "No monthly LLM budget is configured: monthly_budget_usd 0 means unlimited, not exhausted. Spend is still recorded."
@@ -444,6 +449,7 @@ func (h *Handler) WithLLMUsage(r LLMUsageReader) *Handler {
 		Annotations: annRead,
 		Description: "This month's LLM spend and budgets, as GET /api/llm/usage (admin only): spend by purpose and model, the interactive/background split, " +
 			"the monthly, interactive and per-user budgets, and unrecorded spend. A budget of 0 means unlimited; monthly_budget_configured says whether one is set. " +
+			"unrecorded_known is false: unrecorded_usd is process-local and may miss other processes or earlier failures; recorded spend totals are lower bounds. " +
 			"default_price_used_for_models lists the models whose recorded calls were charged at the high fallback price, from what each call stored; " +
 			"price_source_known false means some calls were recorded before that was stored, so the list is partial (unknown for earlier calls), never complete. " +
 			"unpriced_models lists the models the current LLM_PRICES leaves at the fallback.",
@@ -456,7 +462,7 @@ func (h *Handler) WithLLMUsage(r LLMUsageReader) *Handler {
 			if err != nil {
 				return nil, fmt.Errorf("get_llm_usage: %w", err)
 			}
-			out := llmUsageResult{SummaryResponse: llmusage.NewSummaryResponse(sum), MonthlyBudgetConfigured: sum.Budget.MonthlyMicroUSD > 0}
+			out := llmUsageResult{SummaryResponse: llmusage.NewSummaryResponse(sum)}
 			if !out.MonthlyBudgetConfigured {
 				out.BudgetNote = noLLMBudgetNote
 			}

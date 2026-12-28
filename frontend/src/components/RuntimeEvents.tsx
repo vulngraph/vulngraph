@@ -114,8 +114,11 @@ function RuntimeEventsPanel({ assetId, assetName }: { assetId: string; assetName
       )}
       {q.data && q.data.events.length === 0 && (
         <span className="text-[11px] text-text-3">
-          No runtime events in the last {q.data.window_days} days. That does not show the workload was quiet.
+          No runtime events in the last {q.data.window_days} days. Sensor coverage is unknown; this does not show the workload was quiet.
         </span>
+      )}
+      {q.data && q.data.events.length > 0 && !q.data.coverage_known && (
+        <span className="text-[11px] text-text-3">Sensor coverage over this window is unknown.</span>
       )}
       {events.length > 0 && (
         <ul className="flex flex-col gap-2">
@@ -432,4 +435,3 @@ function ActivityStrip({ hours, activeHours, tone }: { hours?: string[]; activeH
     </span>
   );
 }
-

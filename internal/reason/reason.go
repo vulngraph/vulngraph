@@ -481,7 +481,19 @@ func provenanceLine(p respond.Provenance) string {
 	// SourceRepo (a repo name anyone who can create a repo in the org chooses).
 	// Connector/AccountID/Region/AgeBucket/SourceConfidence are
 	// operator-configured or derived, not attacker-settable text.
-	if p.Environment != "" {
+	switch {
+	case p.RoutedEnvironment != "":
+		// The finding's environment is routed from where the resource is used;
+		// the classifier read the resource alone. Stating both, labelled, keeps
+		// the rationale from calling a prod finding's environment unknown.
+		classified := p.Environment
+		if classified == "" {
+			classified = "unknown"
+		}
+		parts = append(parts, "env="+fence(p.RoutedEnvironment)+
+			" (the finding's environment, routed from the hosts and workloads that run the resource; the resource's own tags and name classify it as "+
+			fence(classified)+")")
+	case p.Environment != "":
 		parts = append(parts, "env="+fence(p.Environment))
 	}
 	parts = append(parts, ownerPart(p))

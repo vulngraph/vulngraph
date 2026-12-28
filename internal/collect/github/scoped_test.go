@@ -121,6 +121,23 @@ func TestJoin_UnreportedBatchClaimsNothingInstallationWide(t *testing.T) {
 	}
 }
 
+func TestJoin_UnreportedBudgetAndFailedUnits(t *testing.T) {
+	parts := []collect.Part{{Carry: []byte(`{}`)}}
+	c := &Collector{}
+	ctx := collect.WithBudgetCutUnits(context.Background())
+	res, err := c.Join(ctx, nil, parts, []string{"org/repo"})
+	require.NoError(t, err)
+	require.True(t, res.Partial)
+	require.True(t, res.BudgetOnly)
+	parts[0].Result = collect.Result{Partial: true, BudgetOnly: false}
+	res, err = c.Join(ctx, nil, parts, []string{"org/repo"})
+	require.NoError(t, err)
+	require.False(t, res.BudgetOnly)
+	res, err = c.Join(context.Background(), nil, parts, []string{"org/repo"})
+	require.NoError(t, err)
+	require.False(t, res.BudgetOnly)
+}
+
 // A part its own deadline cut claims nothing installation-wide either, even
 // when it left no repository unread.
 func TestJoin_CutPartClaimsNothingInstallationWide(t *testing.T) {

@@ -196,7 +196,7 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	// The serve pod writes assets and edges too (package inventory submissions,
 	// the connector purge). They must reach the worker's load-set marker.
 	assetSvc := asset.NewService(assetCHRepo).WithLoadSetMarker(loadset.NewService(loadset.NewPGRepo(pool)))
-	connectorSvc := connector.NewService(connector.NewPGRepo(pool), cipher).WithKubernetesTester(eksTester{}).WithOrgDiscoverer(newAWSOrgDiscoverer()).
+	connectorSvc := connector.NewService(connector.NewPGRepo(pool), cipher).WithKubernetesTester(eksTester{}).WithOrgDiscoverer(newOrgDiscoverer()).
 		WithAudit(adminAudit)
 	assetSvc.WithDeletionProofs(connectorSvc).WithConnectorNames(connectorNames(connectorSvc)).
 		WithKubernetesScopes(kubernetesScopes(connectorSvc))
@@ -315,7 +315,7 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	if err != nil {
 		return fmt.Errorf("serve: %w", err)
 	}
-	identitySvc := identity.NewService(identity.NewCHRepo(ch)).WithSAMLDirectories(samlDirectories)
+	identitySvc := identity.NewService(identity.NewCHRepo(ch)).WithSAMLDirectories(samlDirectories).WithAWSAccounts(connectorSvc)
 	// An admin answer names what it leaves out with the identity census's numbers.
 	exploreOpts := []explore.Option{explore.WithAddressReader(chRepo), explore.WithAdminCensus(identityAdminCensus{identitySvc})}
 	if llmClient != nil {
@@ -344,7 +344,7 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	findingRead := newFindingReadService(workloadAwareBlast{BlastRadiusProvider: findingCtxBlast, workloads: newWorkloadBlast(assetSvc)}, findingSvc, assetSvc, signalRepo, serveEPSS(ctx, feeds), ownerTagKeys(getenv)).WithRisk(assetRisk)
 	findingCtxSvc := findingctx.NewService(findingSvc, findingRead, reasonCacheSvc, signalRepo).
 		WithSuppressions(suppressSvc) // detail toggle reflects the real suppression standing
-	findingCtxSvc.WithNotes(noteSvc).WithCodeLinks(assetSvc, findingSvc).WithInstalls(assetSvc).WithScoreLogic(enrichCache).
+	findingCtxSvc.WithNotes(noteSvc).WithCodeLinks(assetSvc, findingSvc).WithInstalls(assetSvc).WithInventory(assetSvc).WithSupersessions(supersedeService(pool)).WithScoreLogic(enrichCache).
 		WithRequeuer(enqueuer, llmClient != nil) // a plan decided under older reasoning logic is re-decided
 	// Alert context: resolves SIEM alert identifiers to assets and summarizes their
 	// graph context. Same blast provider as finding detail (graph engine when available).
@@ -357,7 +357,10 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	runtimeEventRepo := runtimeevent.NewCHRepo(ch)
 	runtimeExpectRepo := runtimeevent.NewExpectationPGRepo(pool)
 	runtimeEventReader := runtimeevent.NewReader(runtimeEventRepo, assetSvc).WithExpectations(runtimeExpectRepo)
-	packageRollupSvc := finding.NewPackageRollupService(assetSvc, findingRepo).WithSuppressions(suppressSvc)
+	kevRepo := kevwatch.NewPGRepo(pool)
+	kevSvc := kevwatch.NewService(kevRepo).WithFeedEnabled(feeds.KEV)
+	packageRollupSvc := finding.NewPackageRollupService(assetSvc, findingRepo).WithSuppressions(suppressSvc).
+		WithKEVFeed(kevSvc)
 	assetCtxSvc := assetctx.NewService(assetSvc, findingSvc).WithFindingCounts(findingSvc).WithSuppressions(suppressSvc).WithNotes(noteSvc).WithKnowledge(noteSvc).
 		WithRuntimeEvents(runtimeEventReader).WithWorkloads(assetSvc, findingSvc).WithRuntimeImpact(assetSvc).
 		WithFixLocations(assetSvc, ownerTagKeys(getenv)).WithPackageFindings(packageRollupSvc).WithRisk(assetRisk)
@@ -432,7 +435,8 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	governRepo := govern.NewPGRepo(pool)
 	memorySvc := memory.NewService(memory.NewPGRepo(pool))
 	governSvc := govern.NewService(governRepo, reasonCacheSvc, findingSvc, memorySvc, respond.NewCHRepo(ch)).
-		WithConfidence(memorySvc). // teaching-value queue ordering
+		WithConfidence(memorySvc).                 // teaching-value queue ordering
+		WithSupersessions(supersedeService(pool)). // a re-keyed successor carries the decision
 		// Pattern-level verdicts: the serve pod only WRITES these (via governor
 		// approve/deny actions below); the worker pod is what CONSULTS them,
 		// wiring its own respond.Service.WithPatternVerdicts over this same
@@ -584,13 +588,14 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	respondHandler := respond.NewHandler(respond.NewCHRepo(ch), findingSvc).
 		WithRemediationGuide(respond.RemediationGuideFunc(remediationGuide)).
 		WithCurrentPlans(reasonCacheSvc) // a trail row offers an approval only while it is the pending plan
-	intelSvc := intel.NewService(intel.NewPGRepo(pool), intel.NewCHRepo(ch), llmUsage.Client(llmClient, llmusage.PurposeCTTriage)).
+	intelSvc := intel.NewService(intel.NewPGRepo(pool), intel.NewCHRepo(ch), llmUsage.Client(llmClient, llmusage.PurposeCTTriage)).WithScanEnabled(feeds.DomainMonitor).
 		WithNotifier(notifySvc)
 	beliefSvc := belief.NewService(belief.NewCHRepo(ch)).WithFindings(findingSvc)
 	// Whether a package, or a repository's SBOM packages, were checked against
-	// advisories yet: the same reader for the asset page and get_asset_context.
+	// advisories yet: the same reader for the asset page, get_asset_context and
+	// investigate_resource's summary.
 	advisoryChecks := osv.NewCheckReader(sqlcgen.New(pool), assetSvc)
-	kevSvc := kevwatch.NewService(kevwatch.NewPGRepo(pool))
+	assetCtxSvc.WithAdvisoryChecks(advisoryChecks)
 	exploreHandler := func() *explore.Handler {
 		h := explore.NewHandler(exploreSvc, cypherRunner)
 		qs := make([]explore.NamedQueryEntry, len(graphstore.NamedQueries))
@@ -608,7 +613,7 @@ func serve(ctx context.Context, getenv func(string) string) error {
 		WithDriftAnalysis(driftAnalyses).WithPackageInventory(pkgInvSvc).WithEstateOverview(overviewSvc).WithFindingSummary(findingSvc).WithAssetSummary(assetSvc).WithQueueClusters(governSvc).
 		WithResourceRefresh(enqueuer, assetSvc, connectorSvc, auth.NewKeyedLimiter(1, 2)).
 		WithDiskScan(diskScanSvc, diskScanStamps{assets: assetSvc, scans: diskScanSvc}).WithGraphExamples(graphstore.AgentExamples()).
-		WithAgentWork(agentWorkSvc, executorSvc).WithCodeFix(codeFixSvc, agentWorkSvc).WithPrecedents(codeFixSvc).WithLocations(assetSvc).WithAssetDetail(assetSvc, assetRisk).WithWorkloadReach(assetctx.NewWorkloadReach(assetSvc)).WithAssetPackageRisk(httpsrv.AssetPackageRisk(packageRollupSvc)).WithAssetAdvisoryChecks(advisoryChecks).WithAssetPage(assetSvc).WithAssetList(assetList).WithPackageFindings(packageRollupSvc).WithSkills(skillSvc).
+		WithAgentWork(agentWorkSvc, executorSvc).WithDecisionExecution(executorSvc).WithCodeFix(codeFixSvc, agentWorkSvc).WithPrecedents(codeFixSvc).WithLocations(assetSvc).WithAssetDetail(assetSvc, assetRisk).WithWorkloadReach(assetctx.NewWorkloadReach(assetSvc)).WithAssetPackageRisk(httpsrv.AssetPackageRisk(packageRollupSvc)).WithAssetAdvisoryChecks(advisoryChecks).WithAssetPage(assetSvc).WithAssetList(assetList).WithPackageFindings(packageRollupSvc).WithSkills(skillSvc).
 		WithIdentitySummary(identitySvc).WithDSPMSummary(cypherRunner).WithCostSummary(costdataSvc, findingSvc, costdataSvc, costdataSvc).WithLLMUsage(llmUsage).
 		WithDecisions(respondHandler, governSvc).WithDriftEvents(driftSource).WithDriftView(driftView).WithSuppressionList(suppressSvc).
 		WithFindingClusters(findingSvc).WithBeliefs(beliefSvc).WithSavedQueries(savedQuerySvc).WithPolicy(policySvc).WithOwnershipSettings(ownerCfgSvc).WithIntel(intelSvc).WithNoteReads(noteSvc).

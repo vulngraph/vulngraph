@@ -140,7 +140,7 @@ class CIPolicyTest(unittest.TestCase):
     # deliberate change here too.
     every_event = {"changes", "lint", "unit", "race", "generated", "guard-mutation", "secret-scan", "frontend", "helm", "docs"}
     pr_only = {"dependency-review", "migration-order"}
-    queue_only = {"govulncheck", "integration", "release-stack", "docker-build", "pipeline-throughput"}
+    queue_only = {"govulncheck", "integration", "invariants", "release-stack", "docker-build", "pipeline-throughput"}
     docs_blind = {"lint", "race", "frontend", "helm"}
 
     def test_release_reuses_main_ci_instead_of_rerunning_it(self):
@@ -201,6 +201,12 @@ class CIPolicyTest(unittest.TestCase):
 
     def test_actual_event_policy(self):
         self.assertEqual([], performance_policy_errors(self.ci, self.pipeline, self.trends))
+
+    def test_invariant_report_directory_exists_before_suite(self):
+        job = self.job_block("invariants")
+        self.assertIn('mkdir -p "$INVARIANT_REPORT_DIR"', job)
+        self.assertIn("INVARIANT_REPORT_DIR:", job)
+        self.assertLess(job.index('mkdir -p "$INVARIANT_REPORT_DIR"'), job.index("go test -tags=integration ./cmd/graph"))
 
     def test_policy_rejects_performance_regressions(self):
         runner_if = "    if: github.event_name == 'merge_group' || github.event_name == 'push' || github.event_name == 'workflow_dispatch'\n"

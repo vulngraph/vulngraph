@@ -239,11 +239,13 @@ func readAlpineRelease(root fs.FS) string {
 // (distroRating) never matches — an "unimportant" glibc CVE reads at NVD's
 // severity.
 //
-// An undetectable release still falls back to the unqualified ecosystem: it is
-// over-inclusive but keeps coverage. This is a property of the "Debian"
-// ecosystem specifically and does NOT generalise: OSV publishes no unqualified
-// "Alpine" ecosystem, so the equivalent Alpine fallback loses coverage entirely
-// (see alpineEcosystem).
+// An undetectable release falls back to the unqualified ecosystem, which names
+// the family and no release. Nothing is matched against it
+// (distro.ReleaseUnknown): it is the union of every release's advisories, so a
+// package would be held against other releases' fixed versions — the fixed
+// libbrotli1 of Debian 12 reported open under an older release's advisory. The
+// root reports the gap instead (OSCVEGap: unknown_release, or scan_incomplete
+// for a walk that lost the base layer).
 func debianEcosystem(rel osRelease) string {
 	switch family(rel) {
 	case "ubuntu":
@@ -267,7 +269,7 @@ func debianEcosystem(rel osRelease) string {
 // under (https://wiki.debian.org/DebianReleases). Only releases OSV already
 // publishes are listed: a query for a release it does not know returns no
 // advisories, which would read as clean, so a codename missing here falls back
-// to the unqualified ecosystem instead.
+// to the unqualified ecosystem instead, which reports the release unknown.
 var debianCodenames = map[string]string{
 	"buster": "10", "bullseye": "11", "bookworm": "12", "trixie": "13", "forky": "14",
 }

@@ -40,6 +40,11 @@ func (f fakeNotes) ListByRelation(_ context.Context, relation, kind, id string) 
 	return f.rows, f.err
 }
 
+func (f fakeNotes) ListRelationPage(_ context.Context, relation, kind, id, cursor string, limit int) ([]note.Evaluated, string, error) {
+	f.record("ListRelationPage", relation, kind, id, cursor, limit)
+	return f.rows, f.next, f.err
+}
+
 func (f fakeNotes) ListClaims(_ context.Context, kind, id, cursor string, limit int) ([]note.Evaluated, string, error) {
 	f.record("ListClaims", kind, id, cursor, limit)
 	return f.rows, f.next, f.err
@@ -92,7 +97,7 @@ func TestListNotes_PlainNotesMatchRESTAndAreMarkedUnconfirmed(t *testing.T) {
 
 	got := fencedBody(t, callTool(t, viewerCtx(), h, "list_notes", map[string]any{"subject_kind": "asset", "subject_id": "a1"}))
 	want := note.NewResponse(note.Evaluated{Note: f.notes[0]}, false)
-	require.Equal(t, asMap(t, map[string]any{"notes": []note.Response{want}, "count": 1}), got)
+	require.Equal(t, asMap(t, map[string]any{"notes": []note.Response{want}, "count": 1, "truncated": false}), got)
 	require.Equal(t, []string{"ForSubject"}, *f.called)
 	require.Equal(t, []any{"asset", "a1"}, *f.gotArgs)
 	require.Equal(t, "proposed", got["notes"].([]any)[0].(map[string]any)["status"], "a proposed note says so")
@@ -105,9 +110,10 @@ func TestListNotes_ByRelationAndAllClaims(t *testing.T) {
 	h := notesHandler(f)
 
 	got := fencedBody(t, callTool(t, viewerCtx(), h, "list_notes", map[string]any{"relation": "runbook", "subject_kind": "estate"}))
-	require.Equal(t, []string{"ListByRelation"}, *f.called)
-	require.Equal(t, []any{"runbook", "estate", ""}, *f.gotArgs)
-	require.NotContains(t, got, "next_cursor")
+	require.Equal(t, []string{"ListRelationPage"}, *f.called)
+	require.Equal(t, []any{"runbook", "estate", "", "", note.MaxListRows}, *f.gotArgs)
+	require.Equal(t, "cursor-2", got["next_cursor"])
+	require.Equal(t, true, got["truncated"])
 	require.Equal(t, "answer", got["notes"].([]any)[0].(map[string]any)["use"])
 
 	got = fencedBody(t, callTool(t, viewerCtx(), h, "list_notes", map[string]any{"claims": "all", "limit": 5, "cursor": "cursor-1"}))
@@ -218,6 +224,7 @@ func TestListNoteSuggestions_MatchesRESTAndPagesLikeIt(t *testing.T) {
 	require.Equal(t, []any{"000", 5}, *f.gotArgs)
 	require.Equal(t, "9 of 10 resources", got["suggestions"].([]any)[0].(map[string]any)["coverage"])
 	require.Equal(t, []any{"222"}, got["unread_accounts"], "accounts that could not be read are named, not silently dropped")
+	require.Equal(t, false, got["suggestions_known"])
 
 	callTool(t, adminCtx(), h, "list_note_suggestions", nil)
 	require.Equal(t, []any{"", note.DefaultSuggestionAccounts}, *f.gotArgs)

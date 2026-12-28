@@ -15,7 +15,8 @@ const cacheTTL = 5 * time.Minute
 
 // Service computes the identity census.
 type Service struct {
-	repo Repo
+	repo     Repo
+	accounts AWSAccountReader
 	// samlDirectories is the configured SAML provider → directory mapping.
 	samlDirectories map[string]string
 	// now is injectable so tests get a fixed staleness clock.
@@ -24,6 +25,15 @@ type Service struct {
 	mu     sync.Mutex
 	cached *Census
 	at     time.Time
+}
+
+type AWSAccountReader interface {
+	AccountsByConnector(context.Context) (map[string]string, error)
+}
+
+func (s *Service) WithAWSAccounts(accounts AWSAccountReader) *Service {
+	s.accounts = accounts
+	return s
 }
 
 func NewService(repo Repo) *Service {
@@ -53,6 +63,22 @@ func (s *Service) Census(ctx context.Context) (Census, error) {
 	in, err := s.repo.censusInput(ctx, now)
 	if err != nil {
 		return Census{}, fmt.Errorf("Census: %w", err)
+	}
+	if s.accounts != nil {
+		accounts, err := s.accounts.AccountsByConnector(ctx)
+		if err != nil {
+			return Census{}, fmt.Errorf("Census: AWS accounts: %w", err)
+		}
+		if in.AccountSweeps == nil {
+			in.AccountSweeps = map[string]time.Time{}
+		}
+		for _, account := range accounts {
+			if account != "" {
+				if prev, ok := in.AccountSweeps[account]; !ok || IsStale(prev, now) {
+					in.AccountSweeps[account] = now
+				}
+			}
+		}
 	}
 	in.SAMLDirectories = s.samlDirectories
 	c := buildCensus(in, now)

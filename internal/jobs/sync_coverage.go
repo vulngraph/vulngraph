@@ -117,6 +117,16 @@ func gapOnly(res collect.Result, gap []string, budgetNote, ciemUnread string) bo
 			return false
 		}
 	}
+	for _, s := range res.UnreachableScopes {
+		if !slices.Contains(gap, s) {
+			return false
+		}
+	}
+	for _, reason := range res.PartialReasons {
+		if !slices.Contains(res.UnreachableReasons, reason) {
+			return false
+		}
+	}
 	return true
 }
 

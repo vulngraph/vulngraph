@@ -42,7 +42,7 @@ type OrgAccountResponse struct {
 // OrgAccounts lists an aws_org connector's discovered accounts and the health
 // of each account's child connector.
 func (h *Handler) OrgAccounts(w http.ResponseWriter, r *http.Request) {
-	accts, err := h.svc.OrgAccounts(r.Context(), r.PathValue("id"))
+	listing, err := h.svc.OrgAccountsListing(r.Context(), r.PathValue("id"))
 	switch {
 	case errors.Is(err, ErrNotFound):
 		errs.WriteHTTPError(w, errs.NotFound("connector not found"))
@@ -55,7 +55,17 @@ func (h *Handler) OrgAccounts(w http.ResponseWriter, r *http.Request) {
 		errs.WriteHTTPError(w, errs.Internal("failed to list organization accounts"))
 		return
 	}
-	writeJSON(r.Context(), w, http.StatusOK, NewOrgAccountsResponse(accts, time.Now()))
+	writeJSON(r.Context(), w, http.StatusOK, orgAccountsListingResponse{
+		Accounts: NewOrgAccountsResponse(listing.Accounts, time.Now()), DiscoveryKnown: listing.DiscoveryKnown,
+		DiscoveredAt: listing.DiscoveredAt, Reason: listing.Reason,
+	})
+}
+
+type orgAccountsListingResponse struct {
+	Accounts       []OrgAccountResponse `json:"accounts"`
+	DiscoveryKnown bool                 `json:"discovery_known"`
+	DiscoveredAt   *time.Time           `json:"discovered_at"`
+	Reason         string               `json:"reason"`
 }
 
 // NewOrgAccountsResponse is GET /api/connectors/{id}/org-accounts, each

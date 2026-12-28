@@ -148,12 +148,14 @@ components:
           nothing.
         parameters:
           - { $ref: '../openapi.yaml#/components/parameters/IdPath' }
+          - { name: cursor, in: query, schema: { type: string, maxLength: 512 }, description: The previous audit page's next_cursor. }
         responses:
           '200':
             description: The plan.
             content:
               application/json:
                 schema: { $ref: '#/components/schemas/DecisionExecutionPlan' }
+          '400': { $ref: '../openapi.yaml#/components/responses/BadRequest' }
           '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
           '403': { $ref: '../openapi.yaml#/components/responses/Forbidden' }
           '404': { $ref: '../openapi.yaml#/components/responses/NotFound' }
@@ -432,7 +434,7 @@ components:
         updated_at: { type: string, format: date-time }
     DecisionExecutionPlan:
       type: object
-      required: [decision_id, state, params, inputs, requires_second_admin, audit, audit_known]
+      required: [decision_id, state, params, inputs, requires_second_admin, audit, audit_known, audit_truncated]
       properties:
         decision_id: { type: string }
         state:
@@ -459,6 +461,8 @@ components:
         audit_known:
           type: boolean
           description: False when the run's audit rows could not be read — an empty audit list is then not "no rows".
+        audit_truncated: { type: boolean, description: More audit rows exist after this page. }
+        next_cursor: { type: string, description: Cursor for the next audit page; absent when complete. }
     DecisionDryRun:
       type: object
       required: [action, connector_id, params, detail, destructive, confirm_text]

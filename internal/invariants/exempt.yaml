@@ -1,0 +1,71 @@
+# Exemptions and expected failures (ADR 118, docs/invariants.md). Every entry
+# has a reason and an expires_at (YYYY-MM-DD); an expired entry fails the
+# static check, so nothing stays excused by default. expected_fail names the
+# fix the check waits for (an audit item, or new-<slug> for a failure the
+# suite found that no fix covers yet): the check still runs, and the suite
+# fails if it unexpectedly PASSES, so the entry goes in the same change as the
+# fix.
+# Ids: K1..K4:<surface> <path>, P:<parity row>, C1/C2:<cap>, D4:<asset type>,
+# O:<oracle fact>, E:<surface>; D1..D5:<subject> (deletion and sweep stability),
+# CK:<provider> <check> (the conformance kit), C0:<site> (cap discovery),
+# Q:<label> <op> (Cypher coverage).
+version: 1
+exemptions:
+  # ── providers the conformance kit does not cover yet ────────────────────
+  # These predate the kit; each needs a protocol fixture and a
+  # conformance_test.go (docs/invariants.md, "Add a provider to the conformance kit").
+  - id: "CK:gcp kit"
+    reason: GCP predates the kit and is the next provider to get a fixture (ADR 118, the conformance kit).
+    expires_at: "2027-06-30"
+  - id: "CK:azure kit"
+    reason: Azure predates the kit; it follows GCP.
+    expires_at: "2027-06-30"
+  - id: "CK:kubernetes kit"
+    reason: The Kubernetes collector predates the kit; its fixture is an API server listing with continue tokens.
+    expires_at: "2027-06-30"
+  - id: "CK:oci kit"
+    reason: OCI predates the kit; it retires by terminal-state proof, which the kit's D1 rule already allows.
+    expires_at: "2027-06-30"
+  - id: "CK:cloudflare kit"
+    reason: Cloudflare predates the kit.
+    expires_at: "2027-06-30"
+  - id: "CK:okta kit"
+    reason: Okta predates the kit.
+    expires_at: "2027-06-30"
+  - id: "CK:google kit"
+    reason: Google Workspace predates the kit.
+    expires_at: "2027-06-30"
+  - id: "CK:demo kit"
+    reason: The demo collector returns a fixed synthetic estate and calls no API, so there is nothing to fault.
+    expires_at: "2027-12-31"
+  # ── not checkable in this estate ────────────────────────────────────────
+  - id: "E:mcp graph_query"
+    reason: graph_query writes its Cypher with an LLM, and the suite runs none; without one the tool fails by design.
+    expires_at: "2027-06-30"
+  - id: "K4:mcp graph_query"
+    reason: Needs an LLM (see E:mcp graph_query); its key paths cannot be recorded without one.
+    expires_at: "2027-06-30"
+  - id: "K4:mcp run_cypher"
+    reason: Its result is the caller's own query's columns; it has no fixed key paths to classify.
+    expires_at: "2027-06-30"
+  - id: "K4:mcp get_correctness_report"
+    reason: The estate holds no correctness report to read; a later phase files one.
+    expires_at: "2027-06-30"
+  - id: "K4:mcp get_drift_analysis"
+    reason: Drift analysis needs an LLM, so the estate holds no analysis batch to read.
+    expires_at: "2027-06-30"
+  - id: "K4:mcp get_proposal"
+    reason: The estate holds no agent proposal to read; a later phase files one.
+    expires_at: "2027-06-30"
+  - id: "K4:mcp get_resource_refresh_status"
+    reason: A refresh is a write the suite does not make, so there is no refresh to read.
+    expires_at: "2027-06-30"
+  - id: "K4:mcp get_skill"
+    reason: The estate installs no skill to read; a later phase adds one.
+    expires_at: "2027-06-30"
+  - id: "K3:GET /api/assets/{id}/blast-radius reachable"
+    reason: >-
+      The in, both and reached_by walks are always a floor, on every asset: who reaches an asset
+      through an identity policy grant is not modelled, and lower_bound says so. No subject can be a
+      clean twin for them, so K3 cannot hold here; K1 still checks the zero on a degraded subject.
+    expires_at: "2027-06-30"

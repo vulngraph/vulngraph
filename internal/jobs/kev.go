@@ -102,13 +102,30 @@ func (KEVWorker) Timeout(_ *river.Job[RefreshKEVArgs]) time.Duration {
 	return 5 * time.Minute
 }
 
-func (w *KEVWorker) Work(ctx context.Context, _ *river.Job[RefreshKEVArgs]) error {
+func (w *KEVWorker) Work(ctx context.Context, _ *river.Job[RefreshKEVArgs]) (runErr error) {
 	// Nil fetcher: the feed is switched off (INTEL_KEV_DISABLED / OFFLINE_MODE).
 	// The worker stays registered so a refresh the OSV and image-vuln workers
 	// still enqueue completes quietly instead of erroring on an unworkable kind.
 	if w.fetcher == nil {
 		log.FromContext(ctx).Debug().Msg("kev: feed disabled — skipping refresh")
 		return nil
+	}
+	completed := false
+	if status, ok := w.additions.(interface {
+		BeginFeedRefresh(context.Context, time.Time) error
+		FinishFeedRefresh(context.Context, time.Time, bool) error
+	}); ok {
+		started := time.Now().UTC()
+		if err := status.BeginFeedRefresh(ctx, started); err != nil {
+			return fmt.Errorf("Work: begin KEV status: %w", err)
+		}
+		defer func() {
+			wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			defer cancel()
+			if err := status.FinishFeedRefresh(wctx, started, completed && runErr == nil); err != nil {
+				runErr = fmt.Errorf("Work: finish KEV status: %w", err)
+			}
+		}()
 	}
 	cat, err := w.fetcher.Fetch(ctx)
 	if err != nil {
@@ -149,6 +166,7 @@ func (w *KEVWorker) Work(ctx context.Context, _ *river.Job[RefreshKEVArgs]) erro
 		Int("kev_catalog", cat.Len()).Int("escalated", len(escalated)).Int("kev_added", len(added)).
 		Int("scanned", len(found)).Time("date_released", cat.Released()).
 		Msg("kev catalog refreshed")
+	completed = true
 	return nil
 }
 
@@ -160,8 +178,9 @@ const kevWriteBatch = 500
 // flag writes KnownExploited for every found finding the catalog lists and
 // returns the ones it wrote. The flag goes to finding_enrichment only, built
 // from a ByIDs re-read taken immediately before the write — never from the
-// List read, which may be minutes old by now — so the other nine enrichment
-// outputs are carried forward as they stand. EnrichedAt is stamped now: that
+// List read, which may be minutes old by now — so the other enrichment outputs
+// are carried forward, except that the score band is cleared until rescoring.
+// EnrichedAt is stamped now: that
 // column is the argMax version, so reusing the stored value would tie with the
 // row being superseded (and a never-enriched zero would sit past the table TTL).
 func (w *KEVWorker) flag(ctx context.Context, cat *kev.Catalog, found []finding.Finding) ([]finding.Finding, error) {
@@ -185,6 +204,9 @@ func (w *KEVWorker) flag(ctx context.Context, cat *kev.Catalog, found []finding.
 		enrichments := make([]finding.Enrichment, len(flagged))
 		for i, f := range flagged {
 			f.EnrichedAt = now
+			// The write timestamp versions the KEV flag, not the score. Mark the
+			// old score unknown until the enqueued enrichment scores it again.
+			f.ScoreBand = ""
 			enrichments[i] = finding.EnrichmentOf(f)
 		}
 		if err := w.findings.RecordEnrichment(ctx, enrichments); err != nil {

@@ -35,6 +35,16 @@ func TestHandlerSummary(t *testing.T) {
 	require.Empty(t, got.PriceSourceNote)
 }
 
+func TestHandlerSummary_UnrecordedIsNotGloballyKnown(t *testing.T) {
+	h := NewHandler(newSvc(&fakeRepo{}, Budget{}))
+	rec := httptest.NewRecorder()
+	h.Summary(rec, httptest.NewRequest(http.MethodGet, "/api/llm/usage", nil))
+	var got map[string]any
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
+	require.Contains(t, got, "unrecorded_known")
+	require.Equal(t, false, got["unrecorded_known"])
+}
+
 // Calls recorded before the price source was stored make the default-price
 // list partial, and the response says so instead of an unqualified [].
 func TestHandlerSummary_PriceSourceUnknownForEarlierCalls(t *testing.T) {
@@ -61,4 +71,11 @@ func TestHandlerSummary_BadMonthIs400(t *testing.T) {
 	h.Summary(rec, httptest.NewRequest(http.MethodGet, "/api/llm/usage?month=13-2026", nil))
 	require.Equal(t, http.StatusBadRequest, rec.Code)
 	require.Equal(t, "application/problem+json", rec.Header().Get("Content-Type"))
+}
+
+// GET /api/llm/usage states whether a monthly budget is set, as get_llm_usage
+// does: monthly_budget_usd 0 is unlimited, never nothing left.
+func TestNewSummaryResponse_StatesWhetherABudgetIsSet(t *testing.T) {
+	require.False(t, NewSummaryResponse(Summary{}).MonthlyBudgetConfigured)
+	require.True(t, NewSummaryResponse(Summary{Budget: Budget{MonthlyMicroUSD: 1}}).MonthlyBudgetConfigured)
 }

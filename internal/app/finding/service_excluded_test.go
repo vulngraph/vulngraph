@@ -47,8 +47,7 @@ func TestService_LiveOnlyListExcludesAdminExcludedRegions(t *testing.T) {
 	require.Equal(t, [][]ExcludedScope{scopes, nil}, rec.got)
 }
 
-// Every compliance read drops the admin-excluded regions; an exclusion list
-// that cannot be read drops nothing, so those findings still fail controls.
+// Every compliance read drops the admin-excluded regions.
 func TestService_ComplianceReadsExcludeAdminExcludedRegions(t *testing.T) {
 	ctx := context.Background()
 	scopes := []ExcludedScope{{ConnectorID: "c1", Region: "ap-east-1"}}
@@ -61,10 +60,24 @@ func TestService_ComplianceReadsExcludeAdminExcludedRegions(t *testing.T) {
 	_, err = svc.OpenResourceSets(ctx, []string{"k"})
 	require.NoError(t, err)
 	require.Equal(t, [][]ExcludedScope{scopes, scopes, scopes}, rec.got)
+}
 
-	rec = &exclRecorder{fakeRepo: &fakeRepo{}}
-	svc = NewService(rec).WithExcludedScopes(ExcludedScopesFunc(func(context.Context) ([]ExcludedScope, error) { return nil, errors.New("pg down") }))
+func TestService_ComplianceExclusionsFailureIsAnError(t *testing.T) {
+	ctx := context.Background()
+	rec := &exclRecorder{fakeRepo: &fakeRepo{}}
+	boom := errors.New("pg down")
+	svc := NewService(rec).WithExcludedScopes(ExcludedScopesFunc(func(context.Context) ([]ExcludedScope, error) { return nil, boom }))
+	_, err := svc.List(ctx, Filter{LiveOnly: true})
+	require.ErrorIs(t, err, boom)
 	_, err = svc.OpenCheckIDs(ctx, "")
-	require.NoError(t, err)
-	require.Equal(t, [][]ExcludedScope{nil}, rec.got, "an unreadable list excludes nothing: unmeasured evidence still fails")
+	require.ErrorIs(t, err, boom)
+	_, err = svc.OpenResourcesByCheck(ctx, nil)
+	require.ErrorIs(t, err, boom)
+	_, _, err = svc.OpenResourceCounts(ctx, nil)
+	require.ErrorIs(t, err, boom)
+	_, err = svc.OpenGradeCounts(ctx, nil, nil)
+	require.ErrorIs(t, err, boom)
+	_, err = svc.OpenResourceSets(ctx, nil)
+	require.ErrorIs(t, err, boom)
+	require.Empty(t, rec.got)
 }

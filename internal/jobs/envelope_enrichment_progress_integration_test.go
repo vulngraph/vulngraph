@@ -62,7 +62,7 @@ func TestEnvelopeEnrichmentCommittedQueueReplay(t *testing.T) {
 	scores := make([]finding.Enrichment, len(rows))
 	old := time.Now().Add(-time.Hour).UTC().Truncate(time.Millisecond)
 	for i := range rows {
-		rows[i] = finding.Finding{ID: fmt.Sprintf("%s-%d", prefix, i), Source: prefix, ResourceID: prefix, Severity: finding.SeverityHigh, EnrichedAt: old}
+		rows[i] = finding.Finding{ID: fmt.Sprintf("%s-%d", prefix, i), Source: prefix, ResourceID: prefix, Severity: finding.SeverityHigh, Score: 30, ScoreBand: "monitor", EnrichedAt: old}
 		scores[i] = finding.EnrichmentOf(rows[i])
 	}
 	require.NoError(t, findings.RecordObserved(ctx, rows))

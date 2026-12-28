@@ -175,6 +175,26 @@ const NodeBudget = 430_000
 // Assets excluded by this filter are still in ClickHouse and returned by the
 // asset API; they are simply not traversable via Cypher. No named query
 // may reference a never-keep type.
+// engineKeeps applies each graphschema.LoadKeeps rule, so the rule the load
+// rule states and the rule the loader keeps by are one declaration.
+var engineKeeps = map[string]func(asset.Asset) bool{
+	graphschema.LoadKeepWorldOpenSG:       worldOpenGroup,
+	graphschema.LoadKeepUnreadTargetGroup: unreadTargetGroup,
+	graphschema.LoadKeepIPTargetGroup:     ipTargetGroup,
+	graphschema.LoadKeepUnreadClassicLB:   unreadClassicLB,
+	graphschema.LoadKeepReadCluster:       readCluster,
+}
+
+// keptByRule reports whether a graphschema.LoadKeeps rule keeps the asset.
+func keptByRule(a asset.Asset) bool {
+	for _, keep := range engineKeeps {
+		if keep(a) {
+			return true
+		}
+	}
+	return false
+}
+
 // worldOpenGroup is a security group whose ingress fails a world-open check.
 func worldOpenGroup(a asset.Asset) bool {
 	return a.Type == "security_group" && securityGroupPublicTier(a) == publicTierPossible
@@ -202,7 +222,7 @@ func filterEngineAssets(assets []asset.Asset, edges []asset.Edge) []asset.Asset 
 		if neverKeepTypes[a.Type] {
 			continue // hard exclude — never loaded into the graph engine
 		}
-		if hasSecurityEdge[a.ID] || a.RiskScore > 0 || alwaysKeepTypes[a.Type] || worldOpenGroup(a) || overlayTargetGroup(a) || readCluster(a) {
+		if hasSecurityEdge[a.ID] || a.RiskScore > 0 || alwaysKeepTypes[a.Type] || keptByRule(a) {
 			out = append(out, a)
 		}
 	}

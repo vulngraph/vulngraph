@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
+	"github.com/vulngraph/vulngraph/internal/graphschema"
 )
 
 var censusNow = time.Date(2026, 8, 21, 12, 0, 0, 0, time.UTC)
@@ -382,6 +384,30 @@ func TestWorkloadRoleQueriesReadInstanceProfiles(t *testing.T) {
 	}
 }
 
+// correlate draws executes_as only to a role the inventory holds, so a
+// workload running as an uncollected role shows it in its exec_role
+// declaration alone. The census reads that declaration, on every type the
+// blast walk's floor reads it on, so the census and the walk agree.
+func TestRolesReferencedNotCollectedReadsExecRoleDeclarations(t *testing.T) {
+	q := identityRolesReferencedNotCollected
+	require.Contains(t, q, "JSONExtractString(metadata, '"+graphschema.ExecRoleKey+"')")
+	for _, typ := range graphschema.ExecRoleTypes {
+		require.Contains(t, q, "'"+typ+"'")
+	}
+	require.Contains(t, q, "UNION ALL", "the edges stay a source too")
+	require.Equal(t, 2, strings.Count(q, execRoleTypes), "every exec_role type is read and judged at its newest version")
+	require.Contains(t, q, "match(role, '"+awsRoleARN+"')", "only IAM role declarations are counted")
+	require.NotContains(t, q, "FROM assets FINAL\n\t\t\tWHERE type IN", "the declarations are read in the argMax form")
+	require.Contains(t, q, "WHERE role NOT IN (SELECT id FROM assets FINAL WHERE type = 'iam_role'",
+		"both sources are compared with the collected roles")
+
+	re := regexp.MustCompile(awsRoleARN)
+	require.True(t, re.MatchString("arn:aws:iam::111111111111:role/forwarder-role"))
+	require.True(t, re.MatchString("arn:aws-us-gov:iam::111111111111:role/x"))
+	require.False(t, re.MatchString("serviceAccount:app@project.iam.gserviceaccount.com"), "a GCP service account is no IAM role")
+	require.False(t, re.MatchString("arn:aws:iam::111111111111:user/alice"))
+}
+
 // A long-stale account must be reported, ranked, and capped — the mechanism
 // that stops a dead account inflating a "current" figure invisibly.
 func TestBuildCensus_StalenessIsExposed(t *testing.T) {
@@ -424,6 +450,13 @@ func TestBuildCensus_StaleAccountsCapped(t *testing.T) {
 	c := buildCensus(in, censusNow)
 	assert.Len(t, c.Staleness.StaleAccounts, maxStaleAccounts)
 	assert.Equal(t, maxStaleAccounts+9, c.Staleness.StaleAccounts[0].Count, "ranked by size")
+	assert.Equal(t, maxStaleAccounts+10, c.Staleness.StaleAccountsTotal)
+	assert.True(t, c.Staleness.StaleAccountsTruncated, "a capped list says it is capped")
+
+	in.StaleAccounts = in.StaleAccounts[:maxStaleAccounts]
+	c = buildCensus(in, censusNow)
+	assert.Equal(t, maxStaleAccounts, c.Staleness.StaleAccountsTotal)
+	assert.False(t, c.Staleness.StaleAccountsTruncated, "a list that fits is whole")
 }
 
 // ── Service ──────────────────────────────────────────────────────────────────
@@ -432,6 +465,20 @@ type fakeRepo struct {
 	in    censusInput
 	err   error
 	calls int
+}
+
+type censusAWSAccounts map[string]string
+
+func (a censusAWSAccounts) AccountsByConnector(context.Context) (map[string]string, error) {
+	return a, nil
+}
+
+func TestCensus_FirstSweepWithoutGlobalServices(t *testing.T) {
+	svc := NewService(&fakeRepo{}).WithAWSAccounts(censusAWSAccounts{"connector": "123456789012"})
+	c, err := svc.Census(context.Background())
+	require.NoError(t, err)
+	require.False(t, c.Roles.RolesKnown)
+	require.Equal(t, []string{"123456789012"}, c.Roles.AccountsUnread)
 }
 
 func (f *fakeRepo) censusInput(context.Context, time.Time) (censusInput, error) {
@@ -486,6 +533,7 @@ func TestIdentityQueriesCountDistinctIDs(t *testing.T) {
 		"sso counts":       identitySSOCounts,
 		"stale accounts":   identityStaleAccounts,
 		"uncollected":      identityRolesReferencedNotCollected,
+		"account sweeps":   identityAccountSweeps,
 	}
 	for name, q := range assetReads {
 		t.Run(name, func(t *testing.T) {

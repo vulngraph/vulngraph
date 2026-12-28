@@ -14,6 +14,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/graphschema"
 	"github.com/vulngraph/vulngraph/internal/intel/rpmver"
 	"github.com/vulngraph/vulngraph/internal/obs"
+	purlpkg "github.com/vulngraph/vulngraph/internal/purl"
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
@@ -182,6 +183,16 @@ func purlParts(purl string) (key, version string) {
 		version = version[:q]
 	}
 	return key, version
+}
+
+// upgradeKey is purlParts over the purl without its distro qualifier: the
+// identity an upgrade is judged within. A package whose release joined its
+// purl in the same window it was upgraded (legacy 1.0 → 1.1?distro=debian-12)
+// is still the same package upgraded, and a host moved to another release at
+// a newer version is the package upgraded too.
+func upgradeKey(p string) (key, version string) {
+	unqualified, _ := purlpkg.WithoutDistro(p)
+	return purlParts(unqualified)
 }
 
 // versionNewer reports whether next is newer than prev under the purl type's
@@ -422,7 +433,7 @@ func upgradedPackages(ctx context.Context, d departureReaders, lineages *lineage
 	current, runnerFailed := currentPackages(ctx, d.assets, byEdgeType)
 	upgrades := map[string][]string{}
 	for _, p := range proven {
-		key, version := purlParts(p)
+		key, version := upgradeKey(p)
 		typ := purlType(p)
 		targets := map[string]bool{}
 		for id := range successors[p] {
@@ -430,7 +441,7 @@ func upgradedPackages(ctx context.Context, d departureReaders, lineages *lineage
 				failed[p] = true
 			}
 			for _, purl := range current[id] {
-				k, v := purlParts(purl)
+				k, v := upgradeKey(purl)
 				if k != key {
 					continue
 				}

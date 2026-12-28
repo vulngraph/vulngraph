@@ -12,12 +12,38 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/vulngraph/vulngraph/internal/app/finding"
+	"github.com/vulngraph/vulngraph/internal/app/kevwatch"
 	"github.com/vulngraph/vulngraph/internal/intel/kev"
 )
 
 type fakeKEVFetcher struct {
 	cat *kev.Catalog
 	err error
+}
+
+type fakeKEVStatus struct {
+	started bool
+	known   bool
+}
+
+func (f *fakeKEVStatus) Reconcile(context.Context, []kevwatch.Entry, map[string]int) ([]kevwatch.Addition, error) {
+	return nil, nil
+}
+func (f *fakeKEVStatus) BeginFeedRefresh(context.Context, time.Time) error {
+	f.started = true
+	return nil
+}
+func (f *fakeKEVStatus) FinishFeedRefresh(_ context.Context, _ time.Time, known bool) error {
+	f.known = known
+	return nil
+}
+
+func TestKEVWorker_FailedRefreshIsUnknown(t *testing.T) {
+	state := &fakeKEVStatus{known: true}
+	w := &KEVWorker{fetcher: fakeKEVFetcher{err: errors.New("fetch failed")}, additions: state}
+	require.Error(t, w.Work(context.Background(), nil))
+	require.True(t, state.started)
+	require.False(t, state.known)
 }
 
 func (f fakeKEVFetcher) Fetch(context.Context) (*kev.Catalog, error) {
@@ -174,7 +200,7 @@ func (f *fakeFindingStore) Resolve(_ context.Context, fs []finding.Finding, reas
 // since), and EnrichedAt is stamped now (the argMax version — reusing the
 // stored value ties with the row being superseded).
 func TestKEVWorker_FlagsEverySourceEnrichmentOnly(t *testing.T) {
-	now := time.Date(2026, 10, 7, 12, 0, 0, 0, time.UTC)
+	now := time.Now().UTC()
 	prior := now.Add(-time.Hour)
 	store := &fakeFindingStore{list: []finding.Finding{
 		{ID: "1", Source: "nuclei", CheckID: "CVE-2021-44228", Severity: finding.SeverityMedium},
@@ -203,6 +229,7 @@ func TestKEVWorker_FlagsEverySourceEnrichmentOnly(t *testing.T) {
 	for _, enr := range byID {
 		require.True(t, enr.KnownExploited)
 		require.Equal(t, now, enr.EnrichedAt, "EnrichedAt is stamped now, never reused or zero")
+		require.False(t, finding.ScoreKnown(finding.Finding{Score: enr.Score, ScoreBand: enr.ScoreBand, EnrichedAt: enr.EnrichedAt}), "a KEV write is not scoring")
 	}
 	require.Equal(t, uint8(70), byID["4"].Score, "the other enrichment outputs are carried forward")
 	require.Equal(t, "routine", byID["4"].MustFixClass)

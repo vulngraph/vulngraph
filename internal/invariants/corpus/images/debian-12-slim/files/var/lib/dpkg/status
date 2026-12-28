@@ -1,0 +1,417 @@
+Package: adduser
+Status: install ok installed
+Version: 3.134
+
+Package: apt
+Status: install ok installed
+Version: 2.6.2
+
+Package: base-files
+Status: install ok installed
+Version: 12.4+deb12u15
+
+Package: base-passwd
+Status: install ok installed
+Version: 3.6.1
+
+Package: bash
+Status: install ok installed
+Source: bash (5.2.15-2)
+Version: 5.2.15-2+b13
+
+Package: bsdutils
+Status: install ok installed
+Source: util-linux (2.38.1-5+deb12u4)
+Version: 1:2.38.1-5+deb12u4
+
+Package: coreutils
+Status: install ok installed
+Version: 9.1-1
+
+Package: dash
+Status: install ok installed
+Version: 0.5.12-2
+
+Package: debconf
+Status: install ok installed
+Version: 1.5.82
+
+Package: debian-archive-keyring
+Status: install ok installed
+Version: 2023.3+deb12u2
+
+Package: debianutils
+Status: install ok installed
+Version: 5.7-0.5~deb12u1
+
+Package: diffutils
+Status: install ok installed
+Version: 1:3.8-4
+
+Package: dpkg
+Status: install ok installed
+Version: 1.21.23
+
+Package: e2fsprogs
+Status: install ok installed
+Source: e2fsprogs (1.47.0-2)
+Version: 1.47.0-2+b2
+
+Package: findutils
+Status: install ok installed
+Version: 4.9.0-4
+
+Package: gcc-12-base
+Status: install ok installed
+Source: gcc-12
+Version: 12.2.0-14+deb12u1
+
+Package: gpgv
+Status: install ok installed
+Source: gnupg2
+Version: 2.2.40-1.1+deb12u2
+
+Package: grep
+Status: install ok installed
+Version: 3.8-5
+
+Package: gzip
+Status: install ok installed
+Version: 1.12-1
+
+Package: hostname
+Status: install ok installed
+Version: 3.23+nmu1
+
+Package: init-system-helpers
+Status: install ok installed
+Version: 1.65.2+deb12u1
+
+Package: libacl1
+Status: install ok installed
+Source: acl
+Version: 2.3.1-3
+
+Package: libapt-pkg6.0
+Status: install ok installed
+Source: apt
+Version: 2.6.2
+
+Package: libattr1
+Status: install ok installed
+Source: attr
+Version: 1:2.5.1-4
+
+Package: libaudit-common
+Status: install ok installed
+Source: audit
+Version: 1:3.0.9-1
+
+Package: libaudit1
+Status: install ok installed
+Source: audit
+Version: 1:3.0.9-1
+
+Package: libblkid1
+Status: install ok installed
+Source: util-linux
+Version: 2.38.1-5+deb12u4
+
+Package: libbz2-1.0
+Status: install ok installed
+Source: bzip2 (1.0.8-5)
+Version: 1.0.8-5+b1
+
+Package: libc-bin
+Status: install ok installed
+Source: glibc
+Version: 2.36-9+deb12u15
+
+Package: libc6
+Status: install ok installed
+Source: glibc
+Version: 2.36-9+deb12u15
+
+Package: libcap-ng0
+Status: install ok installed
+Source: libcap-ng (0.8.3-1)
+Version: 0.8.3-1+b3
+
+Package: libcap2
+Status: install ok installed
+Source: libcap2 (1:2.66-4+deb12u3)
+Version: 1:2.66-4+deb12u3+b1
+
+Package: libcom-err2
+Status: install ok installed
+Source: e2fsprogs (1.47.0-2)
+Version: 1.47.0-2+b2
+
+Package: libcrypt1
+Status: install ok installed
+Source: libxcrypt
+Version: 1:4.4.33-2
+
+Package: libdb5.3
+Status: install ok installed
+Source: db5.3
+Version: 5.3.28+dfsg2-1
+
+Package: libdebconfclient0
+Status: install ok installed
+Source: cdebconf
+Version: 0.270
+
+Package: libext2fs2
+Status: install ok installed
+Source: e2fsprogs (1.47.0-2)
+Version: 1.47.0-2+b2
+
+Package: libffi8
+Status: install ok installed
+Source: libffi
+Version: 3.4.4-1
+
+Package: libgcc-s1
+Status: install ok installed
+Source: gcc-12
+Version: 12.2.0-14+deb12u1
+
+Package: libgcrypt20
+Status: install ok installed
+Version: 1.10.1-3+deb12u1
+
+Package: libgmp10
+Status: install ok installed
+Source: gmp
+Version: 2:6.2.1+dfsg1-1.1
+
+Package: libgnutls30
+Status: install ok installed
+Source: gnutls28
+Version: 3.7.9-2+deb12u7
+
+Package: libgpg-error0
+Status: install ok installed
+Source: libgpg-error
+Version: 1.46-1
+
+Package: libhogweed6
+Status: install ok installed
+Source: nettle
+Version: 3.8.1-2
+
+Package: libidn2-0
+Status: install ok installed
+Source: libidn2 (2.3.3-1)
+Version: 2.3.3-1+b1
+
+Package: liblz4-1
+Status: install ok installed
+Source: lz4
+Version: 1.9.4-1
+
+Package: liblzma5
+Status: install ok installed
+Source: xz-utils
+Version: 5.4.1-1+deb12u2
+
+Package: libmd0
+Status: install ok installed
+Source: libmd
+Version: 1.0.4-2
+
+Package: libmount1
+Status: install ok installed
+Source: util-linux
+Version: 2.38.1-5+deb12u4
+
+Package: libnettle8
+Status: install ok installed
+Source: nettle
+Version: 3.8.1-2
+
+Package: libp11-kit0
+Status: install ok installed
+Source: p11-kit
+Version: 0.24.1-2
+
+Package: libpam-modules
+Status: install ok installed
+Source: pam
+Version: 1.5.2-6+deb12u3
+
+Package: libpam-modules-bin
+Status: install ok installed
+Source: pam
+Version: 1.5.2-6+deb12u3
+
+Package: libpam-runtime
+Status: install ok installed
+Source: pam
+Version: 1.5.2-6+deb12u3
+
+Package: libpam0g
+Status: install ok installed
+Source: pam
+Version: 1.5.2-6+deb12u3
+
+Package: libpcre2-8-0
+Status: install ok installed
+Source: pcre2
+Version: 10.42-1+deb12u2
+
+Package: libseccomp2
+Status: install ok installed
+Source: libseccomp
+Version: 2.5.4-1+deb12u1
+
+Package: libselinux1
+Status: install ok installed
+Source: libselinux (3.4-1)
+Version: 3.4-1+b6
+
+Package: libsemanage-common
+Status: install ok installed
+Source: libsemanage
+Version: 3.4-1
+
+Package: libsemanage2
+Status: install ok installed
+Source: libsemanage (3.4-1)
+Version: 3.4-1+b5
+
+Package: libsepol2
+Status: install ok installed
+Source: libsepol
+Version: 3.4-2.1
+
+Package: libsmartcols1
+Status: install ok installed
+Source: util-linux
+Version: 2.38.1-5+deb12u4
+
+Package: libss2
+Status: install ok installed
+Source: e2fsprogs (1.47.0-2)
+Version: 1.47.0-2+b2
+
+Package: libstdc++6
+Status: install ok installed
+Source: gcc-12
+Version: 12.2.0-14+deb12u1
+
+Package: libsystemd0
+Status: install ok installed
+Source: systemd
+Version: 252.39-1~deb12u2
+
+Package: libtasn1-6
+Status: install ok installed
+Version: 4.19.0-2+deb12u1
+
+Package: libtinfo6
+Status: install ok installed
+Source: ncurses
+Version: 6.4-4
+
+Package: libudev1
+Status: install ok installed
+Source: systemd
+Version: 252.39-1~deb12u2
+
+Package: libunistring2
+Status: install ok installed
+Source: libunistring
+Version: 1.0-2
+
+Package: libuuid1
+Status: install ok installed
+Source: util-linux
+Version: 2.38.1-5+deb12u4
+
+Package: libxxhash0
+Status: install ok installed
+Source: xxhash
+Version: 0.8.1-1
+
+Package: libzstd1
+Status: install ok installed
+Source: libzstd
+Version: 1.5.4+dfsg2-5+deb12u1
+
+Package: login
+Status: install ok installed
+Source: shadow
+Version: 1:4.13.1+dfsg1-0+deb12u1
+
+Package: logsave
+Status: install ok installed
+Source: e2fsprogs (1.47.0-2)
+Version: 1.47.0-2+b2
+
+Package: mawk
+Status: install ok installed
+Version: 1.3.4.20200120-3.1
+
+Package: mount
+Status: install ok installed
+Source: util-linux
+Version: 2.38.1-5+deb12u4
+
+Package: ncurses-base
+Status: install ok installed
+Source: ncurses
+Version: 6.4-4
+
+Package: ncurses-bin
+Status: install ok installed
+Source: ncurses
+Version: 6.4-4
+
+Package: passwd
+Status: install ok installed
+Source: shadow
+Version: 1:4.13.1+dfsg1-0+deb12u1
+
+Package: perl-base
+Status: install ok installed
+Source: perl
+Version: 5.36.0-7+deb12u4
+
+Package: sed
+Status: install ok installed
+Version: 4.9-1+deb12u1
+
+Package: sysvinit-utils
+Status: install ok installed
+Source: sysvinit
+Version: 3.06-4
+
+Package: tar
+Status: install ok installed
+Version: 1.34+dfsg-1.2+deb12u1
+
+Package: tzdata
+Status: install ok installed
+Version: 2026f-0+deb12u1
+
+Package: usr-is-merged
+Status: install ok installed
+Source: usrmerge
+Version: 37~deb12u1
+
+Package: util-linux
+Status: install ok installed
+Version: 2.38.1-5+deb12u4
+
+Package: util-linux-extra
+Status: install ok installed
+Source: util-linux
+Version: 2.38.1-5+deb12u4
+
+Package: zlib1g
+Status: install ok installed
+Source: zlib
+Version: 1:1.2.13.dfsg-1+deb12u1
+

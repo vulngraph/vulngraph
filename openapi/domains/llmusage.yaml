@@ -34,6 +34,7 @@ components:
         - since
         - until
         - monthly_budget_usd
+        - monthly_budget_configured
         - interactive_budget_usd
         - user_daily_budget_usd
         - user_monthly_budget_usd
@@ -41,6 +42,7 @@ components:
         - interactive_spent_usd
         - background_spent_usd
         - unrecorded_usd
+        - unrecorded_known
         - default_price_used_for_models
         - default_priced_usd
         - price_source_known
@@ -58,6 +60,9 @@ components:
           description: >
             LLM_MONTHLY_BUDGET_USD — the cap on ALL spend this month, which gates
             background work (reasoning, adjudication, CT triage, agents). 0 means unlimited.
+        monthly_budget_configured:
+          type: boolean
+          description: Whether a monthly budget is set. False with monthly_budget_usd 0 means unlimited, never nothing left.
         interactive_budget_usd:
           type: number
           description: >
@@ -74,9 +79,12 @@ components:
           description: >
             LLM_USER_MONTHLY_BUDGET_USD — the cap on one user's interactive spend
             per calendar month. 0 means unlimited.
-        spent_usd: { type: number, description: 'Estimated spend this month across every purpose.' }
-        interactive_spent_usd: { type: number }
-        background_spent_usd: { type: number }
+        spent_usd: { type: number, description: 'Recorded estimated spend across every purpose; a lower bound when unrecorded_known is false.' }
+        interactive_spent_usd: { type: number, description: 'Recorded interactive spend; a lower bound when unrecorded_known is false.' }
+        background_spent_usd: { type: number, description: 'Recorded background spend; a lower bound when unrecorded_known is false.' }
+        unrecorded_known:
+          type: boolean
+          description: False because failed ledger writes are held in process memory and may be lost on restart or belong to another process.
         unrecorded_usd:
           type: number
           description: >

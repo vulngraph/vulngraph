@@ -48,7 +48,8 @@ func (h *Handler) WithAssetList(l AssetLister) *Handler {
 			"sort=risk or findings, and kev, must_fix, risk_band and min_risk, are cut from the top 2000 resources with findings of the type, else the kind, asked for (estate-wide with neither); the other filters narrow within those, and rank_truncated says the ranking stopped there (always true for an account-limited credential), and rank_unranked_types names the types the ranking and those filters cannot place by their risk (container images: kev, must_fix and min_risk do not select an image by the findings its packages carry, and risk_band never selects one, since the band of its own worst finding is not its band). sort=risk or findings without those finding filters then lists every other matching asset: for risk by the risk score each row shows (graph_base_score), highest first, then by id, assets with no score at all last, ending 10,000 assets past the ranking with tail_truncated and tail_truncated_reason, never as a complete list (a cursor into it is cursor_stale once a sweep republishes or the ranking changes); for findings newest first. " +
 			"environment and owner are decided per asset, so they filter a bounded scan of rows in the page order: scan_partial true (with scan_partial_note) says the scan stopped before the page filled, so a SHORT OR EMPTY page with a next_cursor is not the end and not 'no matches': keep paging until next_cursor is absent. " +
 			"An account-limited credential gets only its accounts' assets, and no owners or footprints (both cross accounts). " +
-			"metadata_omitted maps an asset id to the metadata keys left out of its row because its metadata was over the per-row budget (largest values first); get_asset_context has a larger budget.",
+			"metadata_omitted maps an asset id to the metadata keys left out of its row because its metadata was over the per-row budget (largest values first); get_asset_context has a larger budget. " +
+			"collection_gap (on a Kubernetes type, or provider kubernetes) names the managed clusters no Kubernetes connector reads inside: their assets were never collected, so an empty or short list is not a count.",
 		InputSchema: objSchema(map[string]any{
 			"query":       strProp("optional search: IP, CIDR, ARN, instance id, image digest or repo:tag, name@version, org/name, DNS name or free text"),
 			"kind":        strProp("optional: resource, code, software or identity"),
@@ -107,6 +108,9 @@ func (h *Handler) WithAssetList(l AssetLister) *Handler {
 			out := assetPage{AssetListResponse: resp, MetadataOmitted: map[string][]string{}}
 			if resp.ScanPartial {
 				out.ScanPartialNote = scanPartialNote
+			}
+			if asset.IsKubernetesType(req.Type) || req.Provider == "kubernetes" {
+				out.CollectionGap = h.kubernetesCollectionGap(ctx)
 			}
 			trimRows(out.Items, out.MetadataOmitted)
 			return out, nil

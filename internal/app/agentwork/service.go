@@ -33,7 +33,7 @@ type Repo interface {
 	InsertWorkItem(ctx context.Context, w NewWorkItem, byKind, by string, expires, now time.Time, maxOpen int) (WorkItem, error)
 	GetWorkItem(ctx context.Context, id string) (WorkItem, error)
 	ListWorkForAgent(ctx context.Context, agent string, kinds []string, assignedOnly bool, now time.Time, limit int) ([]WorkItem, error)
-	ListWorkItems(ctx context.Context, statuses []string, limit int) ([]WorkItem, error)
+	ListWorkItems(ctx context.Context, statuses []string, after *PageCursor, limit int) ([]WorkItem, error)
 	Claim(ctx context.Context, id, agent string, assignedOnly bool, lease, now time.Time) (WorkItem, error)
 	Complete(ctx context.Context, id, agent, result string, now time.Time) (WorkItem, error)
 	Release(ctx context.Context, id, agent string) (WorkItem, error)
@@ -358,36 +358,46 @@ func (s *Service) proposalInScope(ctx context.Context, c caller, p Proposal) err
 	return nil
 }
 
-// List returns proposals, newest first. mine limits an agent to its own. full
-// reports that the read returned as many proposals as its limit, counted
-// before the scope filter drops any, so more may exist.
-func (s *Service) List(ctx context.Context, f ProposalFilter, mine bool) (ps []Proposal, full bool, err error) {
+// ProposalPage is one page of List. Truncated says more proposals exist past
+// it, counted before the scope filter drops any; NextCursor (ProposalFilter
+// After, decoded) reads them, and is "" when nothing more exists.
+type ProposalPage struct {
+	Items      []Proposal
+	Truncated  bool
+	NextCursor string
+}
+
+// List returns proposals, newest first, with their reviews. mine limits an
+// agent to its own.
+func (s *Service) List(ctx context.Context, f ProposalFilter, mine bool) (ProposalPage, error) {
 	c, err := callerFrom(ctx)
 	if err != nil {
-		return nil, false, fmt.Errorf("List: %w", err)
+		return ProposalPage{}, fmt.Errorf("List: %w", err)
 	}
 	if mine {
 		if c.agent == "" {
-			return nil, false, fmt.Errorf("List: %w", ErrNeedsAgent)
+			return ProposalPage{}, fmt.Errorf("List: %w", ErrNeedsAgent)
 		}
 		f.Agent = c.agent
 	}
 	for _, st := range f.Statuses {
 		if !validProposalStatus(st) {
-			return nil, false, fmt.Errorf("List: %w: unknown status %q", ErrInvalid, st)
+			return ProposalPage{}, fmt.Errorf("List: %w: unknown status %q", ErrInvalid, st)
 		}
 	}
-	f.Limit = clampLimit(f.Limit)
-	out, err := s.repo.ListProposals(ctx, f)
-	full = len(out) >= f.Limit
+	limit := clampLimit(f.Limit)
+	f.Limit = limit + 1 // the extra row says whether more exist
+	rows, err := s.repo.ListProposals(ctx, f)
 	if err != nil {
-		return nil, false, fmt.Errorf("List: %w", err)
+		return ProposalPage{}, fmt.Errorf("List: %w", err)
 	}
+	var p ProposalPage
+	p.Items, p.Truncated, p.NextCursor = cutPage(rows, limit, proposalKey)
 	if _, scoped := estatescope.From(ctx); scoped {
 		// A code fix names a repo, which belongs to no account: not another agent's, and not even a listing's.
-		out = slices.DeleteFunc(out, func(p Proposal) bool { return p.Kind == ProposalCodeFix && p.Agent != c.agent })
+		p.Items = slices.DeleteFunc(p.Items, func(p Proposal) bool { return p.Kind == ProposalCodeFix && p.Agent != c.agent })
 	}
-	return out, full, nil
+	return p, nil
 }
 
 func validProposalStatus(s string) bool {

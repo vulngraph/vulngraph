@@ -27,6 +27,7 @@ func TestCollectScopes_PlannedRepoMissingFromItsListingIsUnread(t *testing.T) {
 	assert.True(t, p.Result.Partial)
 	assert.False(t, p.Result.BudgetOnly, "a listing that dropped a repository is no budget")
 	assert.Contains(t, p.Result.ReadScopes, "org/repo0")
+	assert.Contains(t, strings.Join(p.Result.PartialReasons, " "), "org/gone")
 }
 
 // The installation's listings are claimed only when the parts together read
@@ -45,6 +46,7 @@ func TestJoin_ClaimsOnlyWhenThePartsReadEveryListedRepo(t *testing.T) {
 	assert.Equal(t, []string{"org/repo5"}, res.UnreadScopes, "no part named it unread; the join does, from the listing")
 	assert.True(t, res.Partial, "a sweep that left a listed repository unread is partial")
 	assert.False(t, res.BudgetOnly, "a repository read by no batch is a gap, not a budget")
+	assert.Contains(t, strings.Join(res.PartialReasons, " "), "org/repo5")
 	for _, se := range res.CompletedEnumerations {
 		assert.False(t, strings.HasPrefix(se.Scope, testInstallation+"/"), "an installation-wide claim with a listed repository unread: %s", se.Scope)
 	}
@@ -54,6 +56,38 @@ func TestJoin_ClaimsOnlyWhenThePartsReadEveryListedRepo(t *testing.T) {
 	assert.True(t, slices.ContainsFunc(complete.CompletedEnumerations, func(se collect.ScopeEnumeration) bool {
 		return se.Scope == testInstallation+"/github:workflows" || se.Scope == testInstallation+"/github:repos"
 	}), "with every listed repository read the claims stand")
+}
+
+func TestJoin_UnreadUnitsArePartialAndNotComplete(t *testing.T) {
+	part := collect.Part{Carry: []byte(`{}`), Result: collect.Result{
+		Partial: true, BudgetOnly: true, PartialReasons: []string{"budget"},
+		UnreadScopes: []string{"org/a", "org/a"}, ReadScopes: []string{"org/b", "org/c"},
+	}}
+	part.Result.MarkComplete("org/b/github:sbom", []string{"package"}, 0)
+	part.Result.MarkComplete("org/c/github:sbom", []string{"package"}, 0)
+	res, err := New().Join(context.Background(), nil, []collect.Part{part}, []string{"org/b", "org/a", "org/b"})
+	require.NoError(t, err)
+	assert.True(t, res.Partial)
+	assert.False(t, res.BudgetOnly)
+	assert.Equal(t, []string{"org/a", "org/b"}, res.UnreadScopes)
+	assert.Equal(t, []string{"org/c"}, res.ReadScopes)
+	assert.Contains(t, strings.Join(res.PartialReasons, " "), "org/b")
+	require.Len(t, res.CompletedEnumerations, 1)
+	assert.Equal(t, "org/c/github:sbom", res.CompletedEnumerations[0].Scope)
+}
+
+func TestUnreadRepositoryNamesAreSortedAndBounded(t *testing.T) {
+	names := []string{"org/z", "org/f", "org/d", "org/c", "org/b", "org/a", "org/e"}
+	selection := unitSelection{repos: map[string]bool{}}
+	for _, name := range names {
+		selection.repos[name] = true
+	}
+	var result collect.Result
+	unlisted(&result, selection)
+	require.Equal(t, []string{"org/a", "org/b", "org/c", "org/d", "org/e", "org/f", "org/z"}, result.UnreadScopes)
+	assert.Contains(t, result.PartialReasons[0], "org/a, org/b, org/c, org/d, org/e and 2 more")
+	assert.NotContains(t, result.PartialReasons[0], "org/z")
+	assert.Equal(t, "org/a, org/b, org/c, org/d, org/e and 2 more", scopeNames(names))
 }
 
 // The sync checks a claim's count against each type it names, so every

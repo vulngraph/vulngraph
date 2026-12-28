@@ -81,7 +81,8 @@ var nativeQueryInputs = map[sqlUse]string{
 // sqlc's output, are Postgres and need no entry: there only the kinds Postgres
 // has no syntax for (ALTER TABLE ... DELETE or UPDATE, OPTIMIZE) count.
 var notClickHouse = map[string]string{
-	"internal/migrate/scanner.go": "the scanner role's Postgres grants (database/sql with the pgx driver)",
+	"internal/migrate/scanner.go":      "the scanner role's Postgres grants (database/sql with the pgx driver)",
+	"cmd/image-layout-record/rpmdb.go": "builds an rpmdb SQLite file for the recorded image layouts with the sqlite3 tool; never talks to ClickHouse",
 }
 
 // dynamicTables are the statements whose table is filled in at run time, with

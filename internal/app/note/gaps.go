@@ -40,11 +40,12 @@ type Gap struct {
 // GapRow is a subject's lookups over the window, and by how many distinct
 // credentials (bounded per day, so a count past the bound reads as the bound).
 type GapRow struct {
-	SubjectKind string
-	SubjectID   string
-	Account     string
-	Lookups     int
-	Credentials int
+	SubjectKind        string
+	SubjectID          string
+	Account            string
+	Lookups            int
+	Credentials        int
+	CredentialsAtLeast bool
 }
 
 // GapStore persists gap counts. *PGRepo implements it.
@@ -130,7 +131,8 @@ type GapView struct {
 
 // GapListing is the gaps over the window.
 type GapListing struct {
-	Gaps []GapView
+	Gaps      []GapView
+	Truncated bool
 	// SuggestionsKnown is false when the suggestions could not be read: a gap
 	// without one then says nothing about whether one exists.
 	SuggestionsKnown bool
@@ -150,11 +152,15 @@ func (s *Service) Gaps(ctx context.Context) (GapListing, error) {
 	if s.gapStore == nil {
 		return GapListing{}, fmt.Errorf("Gaps: %w", ErrGapsUnavailable)
 	}
-	rows, err := s.gapStore.TopGaps(ctx, s.now().Add(-GapWindow), MinGapCredentials, MaxGapRows)
+	rows, err := s.gapStore.TopGaps(ctx, s.now().Add(-GapWindow), MinGapCredentials, MaxGapRows+1)
 	if err != nil {
 		return GapListing{}, fmt.Errorf("Gaps: %w", err)
 	}
-	out := GapListing{Gaps: make([]GapView, len(rows)), SuggestionsKnown: true}
+	truncated := len(rows) > MaxGapRows
+	if truncated {
+		rows = rows[:MaxGapRows]
+	}
+	out := GapListing{Gaps: make([]GapView, len(rows)), SuggestionsKnown: true, Truncated: truncated}
 	var accounts []string
 	for i, r := range rows {
 		out.Gaps[i] = GapView{GapRow: r}
@@ -165,12 +171,13 @@ func (s *Service) Gaps(ctx context.Context) (GapListing, error) {
 	if len(accounts) == 0 {
 		return out, nil
 	}
-	items, _, err := s.suggestionsFor(ctx, accounts)
+	items, unread, err := s.suggestionsFor(ctx, accounts)
 	if err != nil {
 		log.FromContext(ctx).Warn().Err(err).Msg("note: gap suggestions unavailable")
 		out.SuggestionsKnown = false
 		return out, nil
 	}
+	out.SuggestionsKnown = len(unread) == 0
 	for i, g := range out.Gaps {
 		for j, it := range items {
 			if it.Account == g.Account && it.Relation == RelationDeploysFrom {

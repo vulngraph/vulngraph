@@ -19,7 +19,7 @@ const (
 		argMax(f.resolved_at,f.synced_at) AS current_resolved,
 		coalesce(fe.enr_at,toDateTime64(0,3)) AS current_enriched
 		FROM findings f LEFT JOIN
-		(SELECT id,max(enriched_at) AS enr_at FROM finding_enrichment WHERE id IN (%s) GROUP BY id) fe ON fe.id=f.id
+		(SELECT id,if(argMax(score_band,enriched_at)='',toDateTime64(0,3),max(enriched_at)) AS enr_at FROM finding_enrichment WHERE id IN (%s) GROUP BY id) fe ON fe.id=f.id
 		WHERE f.source=? AND f.id IN (%s) GROUP BY f.id,fe.enr_at
 		HAVING current_resolved < toDateTime('2000-01-01') AND %s`
 )

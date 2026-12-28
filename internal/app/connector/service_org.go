@@ -212,6 +212,30 @@ func (s *Service) OrgAccounts(ctx context.Context, orgID string) ([]OrgAccount, 
 	return out, nil
 }
 
+// OrgAccountsListing pairs the stored accounts with the last discovery outcome.
+func (s *Service) OrgAccountsListing(ctx context.Context, orgID string) (OrgAccountListing, error) {
+	org, err := s.getOrg(ctx, orgID)
+	if err != nil {
+		return OrgAccountListing{}, fmt.Errorf("OrgAccountsListing: %w", err)
+	}
+	accounts, err := s.repo.ListOrgAccounts(ctx, orgID)
+	if err != nil {
+		return OrgAccountListing{}, fmt.Errorf("OrgAccountsListing: %w", err)
+	}
+	out := OrgAccountListing{Accounts: accounts, DiscoveredAt: org.LastSuccessAt}
+	switch {
+	case !org.Enabled:
+		out.Reason = "discovery_disabled"
+	case org.LastSuccessAt == nil && org.LastSyncedAt == nil:
+		out.Reason = "discovery_not_run"
+	case org.SyncStatus != SyncOK || org.LastSuccessAt == nil:
+		out.Reason = "discovery_failed"
+	default:
+		out.DiscoveryKnown = true
+	}
+	return out, nil
+}
+
 // TestOrg runs the aws_org connection test.
 func (s *Service) TestOrg(ctx context.Context, orgID string) (OrgTestReport, error) {
 	if s.org == nil {

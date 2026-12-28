@@ -25,7 +25,7 @@ type Correctness interface {
 	Move(ctx context.Context, id, to, note, fixProposalID string) (correctness.Report, error)
 	Pin(ctx context.Context, in correctness.NewTruthCase) (correctness.TruthCase, error)
 	Cases(ctx context.Context, f correctness.CaseFilter) ([]correctness.TruthCase, bool, error)
-	RecheckNow(ctx context.Context, ids []string, limit int) ([]correctness.Outcome, error)
+	RecheckNow(ctx context.Context, ids []string, limit int) (correctness.RecheckResult, error)
 	Unpin(ctx context.Context, id string) error
 }
 
@@ -214,7 +214,7 @@ func (h *Handler) WithCorrectness(svc Correctness) *Handler {
 		Annotations: annRead,
 		Description: "Run truth cases' probes now and return pass, fail or unknown per case, with what was observed: unknown means the probe could not read, or Vulngraph marks the field not measured, and is never a pass. " +
 			"Read-only: it records nothing and moves no state (the scheduled re-check does). case_ids picks cases (up to " + fmt.Sprint(correctness.MaxRecheckNow) + "); without it, the first limit cases. " +
-			"Any signed-in role; each case costs one token of a per-user budget.",
+			"total_cases counts matching cases and truncated says whether limit excluded some. Any signed-in role; each case costs one token of a per-user budget.",
 		InputSchema: objSchema(map[string]any{
 			"case_ids": strListProp("truth case ids to run; empty runs the first limit"),
 			"limit":    intProp(fmt.Sprintf("at most this many (1-%d, default %d; outside that is refused)", correctness.MaxRecheckNow, correctness.MaxRecheckNow)),

@@ -55,10 +55,10 @@ func TestOSCVEGap_DegradedRoots(t *testing.T) {
 		{"dpkg packages without os-release", fstest.MapFS{
 			dpkgStatusPath: {Data: []byte(dpkg)},
 		}, "Debian", asset.CVEGapUnknownRelease},
-		{"debian testing has a real os-release with no VERSION_ID", fstest.MapFS{
+		{"debian with an os-release naming no release", fstest.MapFS{
 			osReleasePath:  {Data: []byte("ID=debian\n")},
 			dpkgStatusPath: {Data: []byte(dpkg)},
-		}, "Debian", ""},
+		}, "Debian", asset.CVEGapUnknownRelease},
 		{"distroless: status.d paragraphs are a database", fstest.MapFS{
 			usrOSReleasePath:                       {Data: []byte("PRETTY_NAME=\"Distroless\"\nID=debian\nVERSION_ID=\"12\"\n")},
 			"var/lib/dpkg/status.d/base-files":     {Data: []byte("Package: base-files\nVersion: 12.4+deb12u5\n\n")},
@@ -138,7 +138,7 @@ func TestInventoryPackages_ReadsChiselManifest(t *testing.T) {
 	pkgs := InventoryPackages(context.Background(), root).Packages
 	require.Len(t, pkgs, 2)
 	require.Equal(t, "Ubuntu:22.04:LTS", pkgs[0].Ecosystem)
-	require.Equal(t, "pkg:deb/ubuntu/libssl3@3.0.2-0ubuntu1.18", PURL(pkgs[1]))
+	require.Equal(t, "pkg:deb/ubuntu/libssl3@3.0.2-0ubuntu1.18?distro=ubuntu-22.04-lts", PURL(pkgs[1]))
 
 	_, gap, _ := OSCVEGap(root, pkgs, allFeeds, time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
 	require.Equal(t, asset.CVEGapNoSourceNames, gap)

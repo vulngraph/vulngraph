@@ -167,6 +167,19 @@ func TestProvenanceLine(t *testing.T) {
 	require.Contains(t, src, "deployed_from=<<<UNTRUSTED>>>example/payments-api<<<END UNTRUSTED>>> (high confidence)")
 }
 
+// A finding routed to an environment its resource's classifier did not see
+// states the routed one, where it came from and the classified one beside
+// it, so the rationale never calls a prod finding's environment unknown.
+func TestProvenanceLine_RoutedEnvironment(t *testing.T) {
+	got := provenanceLine(respond.Provenance{Connector: "aws", Environment: "unknown", RoutedEnvironment: "prod"})
+	require.Contains(t, got, "env=<<<UNTRUSTED>>>prod<<<END UNTRUSTED>>> (the finding's environment, routed from the hosts and workloads that run the resource;"+
+		" the resource's own tags and name classify it as <<<UNTRUSTED>>>unknown<<<END UNTRUSTED>>>)")
+	require.NotContains(t, got, "env=<<<UNTRUSTED>>>unknown")
+
+	plain := provenanceLine(respond.Provenance{Connector: "aws", Environment: "staging"})
+	require.Contains(t, plain, "env=<<<UNTRUSTED>>>staging<<<END UNTRUSTED>>>, ", "without a routed one the line is as before")
+}
+
 // Anything below high reaches the reasoner as a hint with its reason, and a
 // tie between repos as unknown — never as a bare repo name.
 func TestProvenanceLine_DeployedFromByConfidence(t *testing.T) {

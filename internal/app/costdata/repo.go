@@ -92,13 +92,13 @@ func (r *PGRepo) AWSConnectors(ctx context.Context) ([]ConnectorRef, error) {
 // connector's rows are not reported: nothing collects for it any more.
 func (r *PGRepo) SnapshotCounts(ctx context.Context) (map[string]SnapshotCount, error) {
 	const q = `
-SELECT s.connector_id, count(*)::bigint, max(s.collected_at)
+SELECT s.connector_id, count(*)::bigint, max(s.collected_at) FILTER (WHERE s.metric = $1), max(s.period_date) FILTER (WHERE s.metric = $1)
 FROM cost_snapshots AS s
 JOIN connectors AS c ON c.id::text = s.connector_id
 WHERE c.enabled
 GROUP BY s.connector_id`
 
-	rows, err := r.pool.Query(ctx, q)
+	rows, err := r.pool.Query(ctx, q, CurrentMetric)
 	if err != nil {
 		return nil, fmt.Errorf("SnapshotCounts: %w", err)
 	}
@@ -110,13 +110,17 @@ GROUP BY s.connector_id`
 			connectorID string
 			n           int64
 			last        *time.Time
+			period      *time.Time
 		)
-		if err := rows.Scan(&connectorID, &n, &last); err != nil {
+		if err := rows.Scan(&connectorID, &n, &last, &period); err != nil {
 			return nil, fmt.Errorf("SnapshotCounts: scan: %w", err)
 		}
 		c := SnapshotCount{Rows: int(n)}
 		if last != nil {
 			c.LastCollectedAt = *last
+		}
+		if period != nil {
+			c.LatestPeriod = *period
 		}
 		out[connectorID] = c
 	}

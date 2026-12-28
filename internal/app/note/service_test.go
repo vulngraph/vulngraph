@@ -175,6 +175,30 @@ func (f *fakeRepo) ListByRelation(_ context.Context, relation, kind, id string, 
 	return out, nil
 }
 
+func (f *fakeRepo) ListRelationPage(ctx context.Context, relation, kind, id string, now time.Time, after *PageCursor, limit int) ([]Note, error) {
+	rows, err := f.ListByRelation(ctx, relation, kind, id, now, len(f.rows)+1)
+	if err != nil {
+		return nil, err
+	}
+	sort.Slice(rows, func(i, j int) bool {
+		if rows[i].CreatedAt.Equal(rows[j].CreatedAt) {
+			return rows[i].ID > rows[j].ID
+		}
+		return rows[i].CreatedAt.After(rows[j].CreatedAt)
+	})
+	var out []Note
+	for _, row := range rows {
+		if after != nil && (row.CreatedAt.After(after.CreatedAt) || (row.CreatedAt.Equal(after.CreatedAt) && row.ID >= after.ID)) {
+			continue
+		}
+		out = append(out, row)
+		if len(out) == limit {
+			break
+		}
+	}
+	return out, nil
+}
+
 // SearchClaims filters like the Postgres query, with every word of the text
 // contained in the value standing in for full text search; newest first.
 func (f *fakeRepo) SearchClaims(_ context.Context, flt ClaimFilter, now time.Time, limit int) ([]Note, error) {

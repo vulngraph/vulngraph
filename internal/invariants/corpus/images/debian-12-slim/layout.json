@@ -1,0 +1,45 @@
+{
+  "name": "debian-12-slim",
+  "image": "docker.io/library/debian:12-slim",
+  "digest": "sha256:89752e4ca018819124905ecbc6990f385c0e2aab3b7cf7ccb104d7ad3fc5ab5b",
+  "platform": "linux/amd64",
+  "recorded": "2026-12-28",
+  "license": "Debian packages: DFSG-free licences, per package in /usr/share/doc/*/copyright; image: Docker Official Image",
+  "origin": "https://hub.docker.com/_/debian",
+  "layers": [
+    {
+      "digest": "sha256:4f533ded413922a274cb1da49863b31e97ccade8007d1238b7644a7534bc3200",
+      "media_type": "application/vnd.oci.image.layer.v1.tar+gzip",
+      "compressed_bytes": 28253783,
+      "uncompressed_bytes": 77936640,
+      "paths": [
+        "usr/lib/os-release",
+        "var/lib/dpkg/status"
+      ]
+    }
+  ],
+  "files": [
+    {
+      "path": "usr/lib/os-release",
+      "layer": 0,
+      "stored": "files/usr/lib/os-release"
+    },
+    {
+      "path": "var/lib/dpkg/status",
+      "layer": 0,
+      "stored": "files/var/lib/dpkg/status",
+      "trimmed": "every field but Package, Version, Source and Status"
+    }
+  ],
+  "symlinks": [
+    {
+      "path": "etc/os-release",
+      "target": "../usr/lib/os-release",
+      "layer": 0
+    }
+  ],
+  "inventory": {
+    "ecosystem": "Debian:12",
+    "packages": 88
+  }
+}

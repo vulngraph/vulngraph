@@ -257,6 +257,12 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 	// What was read is written in a window of its own (sync_window.go).
 	ctx, window := openWriteWindow(ctx, time.Now())
 	defer window.close()
+	// Tell admission the peak held by a successful collection.
+	var providerScopes []collect.ScopeEnumeration
+	if runErr == nil {
+		worklimit.ObserveHeld(ctx, syncHeldBytes(res, streamed))
+		providerScopes = deliveredProviderScopes(ctx, w.metrics, c.ID, &res)
+	}
 	// A sync a probe asked for measures from the change only once it has read
 	// every changed scope; one that did not cannot say the change reached its
 	// findings, and measures from its own start like any other sync. Its
@@ -270,14 +276,6 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 	run.Origin, run.OriginMs = syncChangeOrigin(job, measured, start)
 	recordChangeRun(ctx, w.runs, run)
 	ctx = withChangeOrigin(ctx, run)
-	// What the collector returned is in memory from here: its findings until
-	// they are recorded (sync_findings.go), the rest until this job returns.
-	// Tell admission the peak, so it does not start more large syncs than the
-	// worker can hold. A failed collection returns little or nothing, which
-	// says nothing about what the connector holds when it succeeds.
-	if runErr == nil {
-		worklimit.ObserveHeld(ctx, syncHeldBytes(res, streamed))
-	}
 	// Persist any capability this sweep proved (e.g. AWS Identity Center's
 	// sso_admin — internal/collect/aws/identitycenter.go) regardless of runErr:
 	// a collector can prove a capability in one region/scope and still fail
@@ -528,13 +526,7 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 		now := time.Now()
 		// CIEM privesc findings come from the unified engine, not the
 		// check registry — scoped to the same changed-asset target set as CSPM.
-		var ciemTargets map[string]bool
-		if len(checkTargets) != len(res.Assets) {
-			ciemTargets = make(map[string]bool, len(checkTargets))
-			for _, a := range checkTargets {
-				ciemTargets[a.ID] = true
-			}
-		}
+		ciemTargets, retargeted := ciemRecordTargets(res.Assets, checkTargets, ciemResult)
 		// Check, provider-native and CIEM findings are recorded one after the
 		// other rather than as one concatenated slice, which would hold a second
 		// copy of the collector's findings.
@@ -564,6 +556,7 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 			// that was NOT re-emitted is fixed. Best-effort: a reconcile error
 			// must not fail a successful sync; the next sweep retries.
 			reconcileResolvedFindings(ctx, w.findings, w.checks, checkTargets, recorded.emitted, partial)
+			reconcileCIEMFindings(ctx, w.findings, w.checks, res.Assets, ciemTargets, retargeted, ciemResult, recorded.emitted, partial)
 			if len(checkTargets) == len(res.Assets) {
 				day = recheckedDay(stored.day, today, budgetCut) // the full registry, time-dependent checks included, just ran on every asset
 			}
@@ -604,8 +597,8 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 	// returned must be stored as open before anything reasons about what the
 	// listing did not return. Best-effort, like the reconcile above.
 	if runErr == nil {
-		reconcileGuardDutyFindings(ctx, w.findings, c.ID, res.CompletedEnumerations, recorded.emitted)
-		reconcileDefenderAlerts(ctx, w.findings, c.ID, res.CompletedEnumerations, recorded.emitted)
+		reconcileGuardDutyFindings(ctx, w.findings, c.ID, providerScopes, recorded.emitted)
+		reconcileDefenderAlerts(ctx, w.findings, c.ID, providerScopes, recorded.emitted)
 		reconcileProviderClosures(ctx, w.findings, c.ID, res.ClosedFindings, recorded.emitted)
 		reconcileIaCFindings(ctx, w.findings, c.ID, res.CompletedEnumerations, recorded.emitted, res.UndecidedFindings)
 	}

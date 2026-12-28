@@ -44,6 +44,11 @@ var assumeChainRules = map[string]string{
 // holder. A trust-policy rewrite needs no consent from the target.
 var needsTrust = map[string]bool{"aws-privesc-15": true}
 
+// TrustGatedRule reports a rule whose escalation needs the target's trust to
+// admit the holder: only an edge stored under such a rule is undone by a
+// trust policy that refuses the holder (AnalysisResult.Refused).
+func TrustGatedRule(ruleID string) bool { return needsTrust[ruleID] }
+
 // roleReuseRules are the techniques that act as a role some existing resource
 // already holds (a CloudFormation stack's service role), with no PassRole and
 // no named target. Which stacks exist, and what their roles grant, is not

@@ -321,20 +321,14 @@ func (h *Handler) registerLiveTools(liveAWS LiveAWSCaller, connectors ConnectorL
 					if err != nil {
 						return nil, fmt.Errorf("list_connectors: %w", err)
 					}
-					result["org_accounts"] = accts
+					for key, value := range accts {
+						result[key] = value
+					}
 				}
 				return result, nil
 			},
 		})
 	}
-}
-
-// connectorRow is a connector as list_connectors returns it: the REST row
-// and, for an enabled AWS connector, the account it reads.
-type connectorRow struct {
-	connector.ConnectorResponse
-	AccountID      string `json:"account_id,omitempty"`
-	AccountUnknown bool   `json:"account_unknown,omitempty"`
 }
 
 // connectorRows shapes the connector list. The scope reads and accounts
@@ -348,15 +342,7 @@ func connectorRows(ctx context.Context, connectors ConnectorLister, all []connec
 	byConnector, accErr := connectors.AccountsByConnector(ctx)
 	if accErr != nil {
 		log.FromContext(ctx).Warn().Err(accErr).Msg("mcp: list_connectors accounts unreadable")
-		byConnector = nil
 	}
-	resp := connector.ListResponses(all, reads, readsErr)
-	rows := make([]connectorRow, len(resp))
-	for i, r := range resp {
-		rows[i] = connectorRow{ConnectorResponse: r, AccountID: byConnector[r.ID]}
-		// An enabled AWS connector reads one account: none resolved, whether
-		// the lookup failed or its config names none, is unknown, not absent.
-		rows[i].AccountUnknown = all[i].Type == connector.TypeAWS && all[i].Enabled && rows[i].AccountID == ""
-	}
+	rows := connector.ListResponses(all, reads, readsErr, byConnector, accErr)
 	return map[string]any{"connectors": rows, "count": len(rows)}
 }

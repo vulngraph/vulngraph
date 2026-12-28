@@ -1,0 +1,39 @@
+{
+  "id": "USN-0000-1",
+  "upstream": [
+    "CVE-0000-0011",
+    "CVE-0000-0012",
+    "CVE-0000-0013",
+    "CVE-0000-0014",
+    "UBUNTU-CVE-0000-0011",
+    "UBUNTU-CVE-0000-0012",
+    "UBUNTU-CVE-0000-0013",
+    "UBUNTU-CVE-0000-0014"
+  ],
+  "summary": "openssl vulnerabilities",
+  "details": "Synthetic test notice. It bundles four fabricated issues in one package\n(CVE-0000-0011, CVE-0000-0012, CVE-0000-0013, CVE-0000-0014) and describes no\nreal vulnerability.",
+  "modified": "2026-01-01T00:00:00Z",
+  "published": "2026-01-01T00:00:00Z",
+  "affected": [
+    {
+      "package": {
+        "name": "openssl",
+        "ecosystem": "Ubuntu:22.04:LTS",
+        "purl": "pkg:deb/ubuntu/openssl@3.0.2-0ubuntu1.12?arch=source&distro=jammy"
+      },
+      "ranges": [
+        {
+          "type": "ECOSYSTEM",
+          "events": [
+            {
+              "introduced": "0"
+            },
+            {
+              "fixed": "3.0.2-0ubuntu1.12"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"sync"
 	"testing"
 	"time"
@@ -120,7 +121,7 @@ func TestGaps_ListsOnlyWhatTheStoreReturnsForTheWindowAndThreshold(t *testing.T)
 	require.NoError(t, err)
 	require.Equal(t, testNow.Add(-7*24*time.Hour), store.since)
 	require.Equal(t, 2, store.minCreds, "one credential asking again and again is not a gap")
-	require.Equal(t, MaxGapRows, store.limit)
+	require.Equal(t, MaxGapRows+1, store.limit)
 	require.Len(t, got.Gaps, 1)
 	require.Equal(t, 3, got.Gaps[0].Credentials)
 	require.Nil(t, got.Gaps[0].Suggestion)
@@ -143,6 +144,30 @@ func TestGaps_ListsOnlyWhatTheStoreReturnsForTheWindowAndThreshold(t *testing.T)
 		_, err := NewService(newFakeRepo()).Gaps(context.Background())
 		require.ErrorIs(t, err, ErrGapsUnavailable)
 	})
+}
+
+func TestGaps_ReportsTruncationAndCredentialFloor(t *testing.T) {
+	store := &fakeGapStore{rows: make([]GapRow, MaxGapRows+1)}
+	store.rows[0] = GapRow{Credentials: 8, CredentialsAtLeast: true}
+	svc, _ := clockedService(newFakeRepo())
+	svc.WithGaps(store)
+	got, err := svc.Gaps(context.Background())
+	require.NoError(t, err)
+	require.True(t, got.Truncated)
+	require.Len(t, got.Gaps, MaxGapRows)
+	wire := NewGapsResponse(got)
+	require.True(t, wire.Truncated)
+	require.True(t, wire.Gaps[0].CredentialsAtLeast)
+	store.rows = store.rows[:MaxGapRows]
+	got, err = svc.Gaps(context.Background())
+	require.NoError(t, err)
+	require.False(t, got.Truncated)
+}
+
+func TestGapCredentialCapInQuery(t *testing.T) {
+	q, err := os.ReadFile("../../db/sqlcgen/note.sql.go")
+	require.NoError(t, err)
+	require.Contains(t, string(q), "bool_or(cardinality(credentials) >= $4::int)::boolean AS credentials_at_least")
 }
 
 func TestGaps_EachGapCarriesItsAccountsDeploysFromSuggestion(t *testing.T) {
@@ -196,15 +221,15 @@ func gapsRequest(h *Handler, ctx context.Context) *httptest.ResponseRecorder {
 }
 
 func TestGapsHandler(t *testing.T) {
-	svc, _ := suggestService(&fakeAttribution{})
+	svc, _ := suggestService(&fakeAttribution{att: map[string]asset.AccountAttribution{"111": bigAccount()}})
 	svc.WithGaps(&fakeGapStore{rows: []GapRow{{SubjectKind: SubjectAsset, SubjectID: "a-1", Account: "111", Lookups: 5, Credentials: 3}}})
 	h := NewHandler(svc)
 
 	t.Run("an admin reads them", func(t *testing.T) {
 		rec := gapsRequest(h, personCtx("u1"))
 		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
-		require.JSONEq(t, `{"window_days":7,"min_credentials":2,"suggestions_known":true,"gaps":[
-			{"subject_kind":"asset","subject_id":"a-1","account":"111","lookups":5,"credentials":3,"suggestion":null}]}`, rec.Body.String())
+		require.JSONEq(t, `{"window_days":7,"min_credentials":2,"suggestions_known":true,"truncated":false,"gaps":[
+			{"subject_kind":"asset","subject_id":"a-1","account":"111","lookups":5,"credentials":3,"credentials_at_least":false,"suggestion":null}]}`, rec.Body.String())
 	})
 	t.Run("a viewer gets 403", func(t *testing.T) {
 		ctx := auth.ContextWithUser(context.Background(), auth.User{ID: "u2", Role: auth.RoleViewer})

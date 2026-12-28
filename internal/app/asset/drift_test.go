@@ -191,7 +191,7 @@ func TestApplyDriftFindings(t *testing.T) {
 		require.Equal(t, 1, got[0].FindingsCount)
 		require.False(t, got[0].ScoreKnown, "a never-enriched finding is not risk 0")
 		require.True(t, got[1].ScoreKnown)
-		require.Contains(t, findingsForAssets, "AS unscored")
+		require.Contains(t, findingsForAssets, "countIf(inner_score_band = '' OR inner_enriched_at <")
 	})
 	t.Run("lookup failed: the score is unknown too", func(t *testing.T) {
 		require.False(t, applyDriftFindings([]DriftEvent{{AssetID: "a"}}, nil, false)[0].ScoreKnown)

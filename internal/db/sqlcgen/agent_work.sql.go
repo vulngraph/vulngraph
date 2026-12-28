@@ -702,28 +702,69 @@ func (q *Queries) ListAgentProposalReviews(ctx context.Context, proposalID strin
 	return items, nil
 }
 
+const listAgentProposalReviewsFor = `-- name: ListAgentProposalReviewsFor :many
+SELECT id, proposal_id, verdict, notes, reviewer, reviewer_kind, agent, created_at FROM agent_proposal_reviews WHERE proposal_id = ANY($1::uuid[]) ORDER BY proposal_id, created_at
+`
+
+// The reviews of a page of proposals in one read. Each proposal holds at
+// most MaxReviewsPerProposal, so the read is bounded by the page.
+func (q *Queries) ListAgentProposalReviewsFor(ctx context.Context, proposalIds []string) ([]AgentProposalReview, error) {
+	rows, err := q.db.Query(ctx, listAgentProposalReviewsFor, proposalIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []AgentProposalReview
+	for rows.Next() {
+		var i AgentProposalReview
+		if err := rows.Scan(
+			&i.ID,
+			&i.ProposalID,
+			&i.Verdict,
+			&i.Notes,
+			&i.Reviewer,
+			&i.ReviewerKind,
+			&i.Agent,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listAgentProposals = `-- name: ListAgentProposals :many
 SELECT id, root_id, revision, supersedes_id, status, finding_id, work_item_id, connector_id, action, params, plan, plan_hash, destructive, rationale, agent, proposed_by_user_id, proposed_by, created_at, updated_at, decided_by_user_id, decided_by, decided_at, decision_reason, approver_authority, approval_expires_at, executed_at, execution_detail, execution_error, kind FROM agent_proposals
 WHERE (cardinality($1::text[]) = 0 OR status = ANY($1::text[]))
   AND ($2::text = '' OR agent = $2::text)
   AND ($3::text = '' OR finding_id = $3::text)
-ORDER BY created_at DESC
-LIMIT $4
+  AND ($4::timestamptz IS NULL OR (created_at, id) < ($4::timestamptz, $5::uuid))
+ORDER BY created_at DESC, id DESC
+LIMIT $6
 `
 
 type ListAgentProposalsParams struct {
 	Statuses  []string
 	Agent     string
 	FindingID string
+	CursorTs  pgtype.Timestamptz
+	CursorID  pgtype.UUID
 	Lim       int32
 }
 
-// Newest first, optionally by status and by the agent that proposed them.
+// Newest first, optionally by status and by the agent that proposed them,
+// after the cursor (the last row of the page before) when one is given.
 func (q *Queries) ListAgentProposals(ctx context.Context, arg ListAgentProposalsParams) ([]AgentProposal, error) {
 	rows, err := q.db.Query(ctx, listAgentProposals,
 		arg.Statuses,
 		arg.Agent,
 		arg.FindingID,
+		arg.CursorTs,
+		arg.CursorID,
 		arg.Lim,
 	)
 	if err != nil {
@@ -848,18 +889,27 @@ func (q *Queries) ListAgentWorkForAgent(ctx context.Context, arg ListAgentWorkFo
 const listAgentWorkItems = `-- name: ListAgentWorkItems :many
 SELECT id, kind, status, subject_kind, subject_id, title, instructions, assignee, exclude_agent, created_by, created_by_kind, created_at, expires_at, claimed_by, claimed_at, lease_until, completed_at, result FROM agent_work_items
 WHERE (cardinality($1::text[]) = 0 OR status = ANY($1::text[]))
-ORDER BY created_at DESC
-LIMIT $2
+  AND ($2::timestamptz IS NULL OR (created_at, id) < ($2::timestamptz, $3::uuid))
+ORDER BY created_at DESC, id DESC
+LIMIT $4
 `
 
 type ListAgentWorkItemsParams struct {
 	Statuses []string
+	CursorTs pgtype.Timestamptz
+	CursorID pgtype.UUID
 	Lim      int32
 }
 
-// Every item, newest first, optionally by status: what a person sees.
+// Every item, newest first, optionally by status: what a person sees. After
+// the cursor (the last row of the page before) when one is given.
 func (q *Queries) ListAgentWorkItems(ctx context.Context, arg ListAgentWorkItemsParams) ([]AgentWorkItem, error) {
-	rows, err := q.db.Query(ctx, listAgentWorkItems, arg.Statuses, arg.Lim)
+	rows, err := q.db.Query(ctx, listAgentWorkItems,
+		arg.Statuses,
+		arg.CursorTs,
+		arg.CursorID,
+		arg.Lim,
+	)
 	if err != nil {
 		return nil, err
 	}

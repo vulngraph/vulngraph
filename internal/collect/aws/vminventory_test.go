@@ -40,7 +40,7 @@ func TestSSMEntryPackage_SnapIsNotADeb(t *testing.T) {
 	require.False(t, ok, "a snap never becomes a deb purl")
 	deb, ok := ssmEntryPackage(noble, debEntry)
 	require.True(t, ok)
-	require.Equal(t, "pkg:deb/ubuntu/snapd@2.78+ubuntu24.04", pkginventory.PURL(deb.pkg))
+	require.Equal(t, "pkg:deb/ubuntu/snapd@2.78+ubuntu24.04?distro=ubuntu-24.04-lts", pkginventory.PURL(deb.pkg))
 
 	fake := &fakeSSM{
 		nodes:    []ssmtypes.InstanceInformation{linuxNode("i-noble", "Ubuntu", "24.04")},
@@ -369,7 +369,7 @@ func TestRegionInventoryApply_StampsEveryInstance(t *testing.T) {
 		"i-pending": {gap: gapPending},
 	}}
 	close(r.done)
-	seen := map[string]bool{"pkg:deb/ubuntu/openssl@3.0.2-0ubuntu1.15": true}
+	seen := map[string]bool{"pkg:deb/ubuntu/openssl@3.0.2-0ubuntu1.15?distro=ubuntu-22.04-lts": true}
 	assets, edges := r.apply(context.Background(), instances, seen, now)
 
 	require.Equal(t, asset.PackageInventorySSM, instances[0].Metadata[asset.MetaPackageInventory])
@@ -394,7 +394,7 @@ func TestRegionInventoryApply_StampsEveryInstance(t *testing.T) {
 	require.Equal(t, "false", instances[2].Metadata["ssm_managed"])
 
 	require.Len(t, assets, 1, "the package already emitted by an earlier region is not re-emitted")
-	require.Equal(t, "pkg:rpm/amazon/openssl-libs@1.0.2k-24.amzn2", assets[0].ID)
+	require.Equal(t, "pkg:rpm/amazon/openssl-libs@1.0.2k-24.amzn2?distro=amazon-2", assets[0].ID)
 	require.Len(t, edges, 2, "every inventoried instance still gets its own edge")
 }
 

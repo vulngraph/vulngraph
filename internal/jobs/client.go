@@ -18,6 +18,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/finding"
 	"github.com/vulngraph/vulngraph/internal/app/intel"
 	"github.com/vulngraph/vulngraph/internal/app/respond"
+	"github.com/vulngraph/vulngraph/internal/app/supersede"
 	"github.com/vulngraph/vulngraph/internal/app/suppress"
 	"github.com/vulngraph/vulngraph/internal/checks"
 	"github.com/vulngraph/vulngraph/internal/collect"
@@ -279,6 +280,9 @@ type Deps struct {
 	// the worker wires it.
 	Forget   scopeForgetter
 	Suppress *suppress.Service
+	// Supersede carries a re-keyed finding's human state to the finding that
+	// supersedes it (rekey_carry.go). Nil carries nothing.
+	Supersede *supersede.Service
 	// Notes purges expired notes. Nil leaves the purge a no-op.
 	Notes NotePurger
 	// Claims and ClaimTagKeys feed the hourly recheck of declared repo and team
@@ -301,8 +305,12 @@ type Deps struct {
 	// configured. Nil StaleReasoning, or Reasoning false, leaves the sweep a
 	// no-op; nil LLMBudget means no budget to check.
 	StaleReasoning StaleReasoning
-	LLMBudget      LLMBudget
-	Reasoning      bool
+	// QueuePriorities stamps the review-queue priority of pending decisions
+	// recorded without one (a pre-00076 row, or one a supersede carried
+	// from it), every stale-reason sweep. Optional.
+	QueuePriorities QueuePriorityBackfill
+	LLMBudget       LLMBudget
+	Reasoning       bool
 	// KEVFetcher, OSV and MalFeed are outbound feeds that are on by default.
 	// Nil means switched off (feeds.go): the periodic is not scheduled, but
 	// the worker stays registered and no-ops, because the OSV and image-vuln
@@ -538,18 +546,20 @@ func registerRealWorkers(workers *river.Workers, pool *pgxpool.Pool, deps Deps) 
 	// without an LLM or a stale-plan reader.
 	river.AddWorker(workers, &StaleReasonSweepWorker{
 		stale: deps.StaleReasoning, budget: deps.LLMBudget, reasoning: deps.Reasoning, queue: riverDecideQueue,
-		decide: &RespondWorker{findings: decideFindings(deps.Findings), suppress: decideSuppressions(deps.Suppress)},
+		priorities: deps.QueuePriorities,
+		decide:     &RespondWorker{findings: decideFindings(deps.Findings), suppress: decideSuppressions(deps.Suppress)},
 	})
 	river.AddWorker(workers, &KEVWorker{fetcher: deps.KEVFetcher, findings: deps.Findings, additions: deps.KEVAdditions})
 	depReaders := newDepartureReaders(deps)
-	river.AddWorker(workers, &OSVWorker{querier: deps.OSV, assets: deps.Assets, findings: deps.Findings, pool: pool, scanned: scannedStoreFor(pool), departures: depReaders})
-	river.AddWorker(workers, &VMVulnWorker{assets: deps.Assets, findings: deps.Findings, deletions: depReaders.deletions})
+	rekey := rekeyCarryFor(deps)
+	river.AddWorker(workers, &OSVWorker{querier: deps.OSV, assets: deps.Assets, findings: deps.Findings, pool: pool, scanned: scannedStoreFor(pool), departures: depReaders, rekey: rekey})
+	river.AddWorker(workers, &VMVulnWorker{assets: deps.Assets, findings: deps.Findings, deletions: depReaders.deletions, rekey: rekey})
 	river.AddWorker(workers, &BaseImageWorker{
 		assets: deps.Assets, findings: deps.Findings,
 		catalogue: deps.BaseImageCatalogue, metrics: deps.Metrics, deletions: depReaders.deletions,
 	})
 	river.AddWorker(workers, &MalFeedWorker{querier: deps.MalFeed, assets: deps.Assets, findings: deps.Findings, pool: pool, metrics: deps.Metrics})
-	river.AddWorker(workers, &DistroAdvisoryWorker{fetcher: deps.DistroAdvisories, sources: deps.DistroAdvisorySources, assets: deps.Assets, findings: deps.Findings, departures: depReaders})
+	river.AddWorker(workers, &DistroAdvisoryWorker{fetcher: deps.DistroAdvisories, sources: deps.DistroAdvisorySources, assets: deps.Assets, findings: deps.Findings, departures: depReaders, rekey: rekey})
 	river.AddWorker(workers, &CorrelateWorker{
 		correlate:     deps.Correlate,
 		assets:        deps.ExposedAssets,
@@ -651,6 +661,7 @@ func registerRealWorkers(workers *river.Workers, pool *pgxpool.Pool, deps Deps) 
 			bases:  deps.Assets,
 			edges:  deps.Assets,
 			execs:  deps.ImageExecutables,
+			rekey:  rekeyCarryFor(deps),
 		})
 	}
 	if deps.driftAnalysisOn() {

@@ -33,10 +33,11 @@ type deletionMetrics struct {
 	// wouldEnforce is the FORGET_ENFORCE_TYPES-scoped subset of wouldForget —
 	// see ObserveForgetVerdict's comment for why this is a separate series
 	// rather than a new label on wouldForget.
-	wouldEnforce *prometheus.GaugeVec
-	refusals     *prometheus.CounterVec
-	tombstones   prometheus.Counter
-	enforcing    prometheus.Gauge
+	wouldEnforce                    *prometheus.GaugeVec
+	refusals                        *prometheus.CounterVec
+	providerFindingDeliveryMismatch prometheus.Counter
+	tombstones                      prometheus.Counter
+	enforcing                       prometheus.Gauge
 }
 
 func newDeletionMetrics() deletionMetrics {
@@ -69,6 +70,10 @@ func newDeletionMetrics() deletionMetrics {
 			Namespace: namespace, Subsystem: "forget", Name: "refusals_total",
 			Help: "Scope evaluations refused, by reason (relative_cap, absolute_cap, enumeration_shrank, unconfirmed, population_too_small, edge_truncated, edge_health_unknown, not_enforceable, accounts_share_scope, delivery_mismatch). Low cardinality on purpose: this is the series that says WHICH guard is doing the work, and a permanently dominant reason is either the correct answer for this estate or a threshold that needs calibration. delivery_mismatch is not a Decide() refusal — it fires in the caller (jobs.evaluateForget), before a scope is even handed to Decide, when a collector declared a scope complete but the assets it claimed never reached collect.Result.Assets (the claim/payload divergence a panic between MarkComplete and the assets append can produce).",
 		}, []string{"refusal"}),
+		providerFindingDeliveryMismatch: prometheus.NewCounter(prometheus.CounterOpts{
+			Namespace: namespace, Subsystem: "sync", Name: "provider_finding_delivery_mismatches_total",
+			Help: "Provider finding completeness claims withheld because their declared findings did not reach the sync result.",
+		}),
 		tombstones: prometheus.NewCounter(prometheus.CounterOpts{
 			Namespace: namespace, Subsystem: "forget", Name: "tombstones_written_total",
 			Help: "Tombstone rows written — \"believed gone at T\", never a deletion. Stays at exactly 0 unless FORGET_MODE=enforce, so any non-zero value on a deployment that did not deliberately enable enforcement is an incident.",
@@ -83,7 +88,14 @@ func newDeletionMetrics() deletionMetrics {
 func (d deletionMetrics) collectors() []prometheus.Collector {
 	return []prometheus.Collector{
 		d.scopeComplete, d.scopeEnumerated, d.candidates,
-		d.shadowCandidates, d.wouldForget, d.wouldEnforce, d.refusals, d.tombstones, d.enforcing,
+		d.shadowCandidates, d.wouldForget, d.wouldEnforce, d.refusals, d.providerFindingDeliveryMismatch, d.tombstones, d.enforcing,
+	}
+}
+
+// ObserveProviderFindingDeliveryMismatch records a finding claim withheld for a short payload.
+func (m *Metrics) ObserveProviderFindingDeliveryMismatch() {
+	if m != nil {
+		m.deletion.providerFindingDeliveryMismatch.Inc()
 	}
 }
 

@@ -153,16 +153,48 @@ var (
 		GROUP BY account_id
 		HAVING max(last_seen) < now() - INTERVAL %d DAY`
 
-	// identityRolesReferencedNotCollected counts roles a live workload edge
-	// points at that have no inventory row: a workload running as an identity in
-	// an account we are not collecting. A coverage hole, reported rather than
-	// rounded away.
-	identityRolesReferencedNotCollected = `SELECT uniqExact(dst_id)
-		FROM graph_edges
-		WHERE ` + workloadRoleEdgeCond + `
-		  AND ` + graphschema.EdgeFreshnessCond + `
-		  AND dst_id NOT IN (SELECT id FROM assets FINAL WHERE type = 'iam_role' AND ` + asset.InventoryReadCond + `)`
+	// The account anchor and regional settings identify sweeps whose global-services unit did not report.
+	identityAccountSweeps = `SELECT account_id, max(last_seen)
+		FROM assets FINAL
+		WHERE type IN ('aws_account_settings', 'aws_region_settings', 'cloud_account') AND provider = 'aws' AND account_id != ''
+		  AND ` + asset.InventoryReadCond + `
+		GROUP BY account_id`
+
+	// identityRolesReferencedNotCollected counts the IAM roles a workload runs
+	// as that have no inventory row. That is a role in an account we are not
+	// collecting, or one that no longer exists or is misspelled in a collected
+	// account: either way what the workload can reach is not counted, a gap
+	// reported rather than rounded away. Two sources name them: a live
+	// workload edge, and a live workload's own exec_role declaration
+	// (graphschema.ExecRoleKey on graphschema.ExecRoleTypes). correlate draws
+	// executes_as only to a role the inventory holds, so an uncollected role
+	// appears in the declaration alone, which is where the blast walk's floor
+	// reads it (graphschema.BlastExecRoleMissingReason). The declarations are
+	// read by id at each row's newest version (argMax by synced_at), never a
+	// filtered FINAL.
+	identityRolesReferencedNotCollected = `SELECT uniqExact(role) FROM (
+			SELECT dst_id AS role
+			FROM graph_edges
+			WHERE ` + workloadRoleEdgeCond + `
+			  AND ` + graphschema.EdgeFreshnessCond + `
+			UNION ALL
+			SELECT argMax(JSONExtractString(metadata, '` + graphschema.ExecRoleKey + `'), synced_at) AS role
+			FROM assets
+			WHERE id IN (SELECT id FROM assets WHERE type IN (` + execRoleTypes + `))
+			  AND ` + asset.InventoryReadCond + `
+			GROUP BY id
+			HAVING argMax(type, synced_at) IN (` + execRoleTypes + `) AND match(role, '` + awsRoleARN + `')
+		)
+		WHERE role NOT IN (SELECT id FROM assets FINAL WHERE type = 'iam_role' AND ` + asset.InventoryReadCond + `)`
 )
+
+// execRoleTypes is graphschema.ExecRoleTypes as a quoted SQL list.
+var execRoleTypes = "'" + strings.Join(graphschema.ExecRoleTypes, "', '") + "'"
+
+// awsRoleARN is the shape of an IAM role ARN, the exec_role declarations the
+// census counts: a GCP workload declares a service account instead, which is
+// no IAM role.
+const awsRoleARN = `^arn:[a-z-]+:iam::[0-9]{12}:role/`
 
 // censusQueryTimeout bounds the whole census. It is generous because the role
 // scan is the slowest read (thousands of rows out of a FINAL type filter) and a
@@ -202,6 +234,8 @@ type censusInput struct {
 	SSOUserAssignments          int
 	RolesReferencedNotCollected int
 	StaleAccounts               []StaleAccount
+	// AccountSweeps is each AWS account's newest observed sweep (identityAccountSweeps).
+	AccountSweeps map[string]time.Time
 	// StaleByType / TotalByType carry staleness for types buildCensus does not
 	// hold rows for (GCP/K8s/Azure workload identities, directory identities).
 	StaleByType map[string]int
@@ -360,6 +394,26 @@ func (r *CHRepo) censusInput(ctx context.Context, now time.Time) (censusInput, e
 		return nil
 	}, fmt.Sprintf(identityStaleAccounts, staleDays)); err != nil {
 		return censusInput{}, fmt.Errorf("censusInput: stale accounts: %w", err)
+	}
+
+	in.AccountSweeps = map[string]time.Time{}
+	if err := r.ch.Select(qCtx, func(rows driver.Rows) error {
+		for rows.Next() {
+			var (
+				account string
+				at      time.Time
+			)
+			if err := rows.Scan(&account, &at); err != nil {
+				return fmt.Errorf("scan account sweep: %w", err)
+			}
+			in.AccountSweeps[account] = at
+		}
+		if err := rows.Err(); err != nil {
+			return fmt.Errorf("read account sweeps: %w", err)
+		}
+		return nil
+	}, identityAccountSweeps); err != nil {
+		return censusInput{}, fmt.Errorf("censusInput: account sweeps: %w", err)
 	}
 
 	return in, nil

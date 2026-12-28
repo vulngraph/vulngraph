@@ -22,45 +22,56 @@ const (
 	recheckBudget = 20 * time.Minute
 )
 
+// RecheckResult reports the outcomes and the number of matching cases.
+type RecheckResult struct {
+	Outcomes   []Outcome
+	TotalCases int
+	Truncated  bool
+}
+
 // RecheckNow runs the probes of the cases named, or of the first limit cases,
 // and returns each result. It is read-only: nothing is recorded, and no state
 // moves; only the scheduled re-check records. Any signed-in role. Each case
 // costs one token of the caller's re-check budget, at most MaxRecheckNow
 // cases a call, and every request of this process shares recheckConcurrency
 // probe slots.
-func (s *Service) RecheckNow(ctx context.Context, ids []string, limit int) ([]Outcome, error) {
+func (s *Service) RecheckNow(ctx context.Context, ids []string, limit int) (RecheckResult, error) {
 	c, err := callerWith(ctx, auth.RoleViewer)
 	if err != nil {
-		return nil, fmt.Errorf("RecheckNow: %w", err)
+		return RecheckResult{}, fmt.Errorf("RecheckNow: %w", err)
 	}
 	if len(ids) > MaxRecheckNow {
-		return nil, fmt.Errorf("RecheckNow: %w: at most %d case ids", ErrInvalid, MaxRecheckNow)
+		return RecheckResult{}, fmt.Errorf("RecheckNow: %w: at most %d case ids", ErrInvalid, MaxRecheckNow)
 	}
 	for _, id := range ids {
 		if !validID(id) {
-			return nil, fmt.Errorf("RecheckNow: %w: %q is not a truth case id", ErrInvalid, id)
+			return RecheckResult{}, fmt.Errorf("RecheckNow: %w: %q is not a truth case id", ErrInvalid, id)
 		}
 	}
 	if limit < 0 || limit > MaxRecheckNow {
-		return nil, fmt.Errorf("RecheckNow: %w: limit must be from 1 to %d (0 or absent is %d)", ErrInvalid, MaxRecheckNow, MaxRecheckNow)
+		return RecheckResult{}, fmt.Errorf("RecheckNow: %w: limit must be from 1 to %d (0 or absent is %d)", ErrInvalid, MaxRecheckNow, MaxRecheckNow)
 	}
 	if limit == 0 {
 		limit = MaxRecheckNow
 	}
-	cases, err := s.repo.ListCases(ctx, CaseFilter{IDs: ids, Limit: limit})
+	cases, err := s.repo.ListCases(ctx, CaseFilter{IDs: ids, Limit: MaxTruthCases})
 	if err != nil {
-		return nil, fmt.Errorf("RecheckNow: %w", err)
+		return RecheckResult{}, fmt.Errorf("RecheckNow: %w", err)
+	}
+	total := len(cases)
+	if total > limit {
+		cases = cases[:limit]
 	}
 	if err := allow(s.rechecks, c.user.ID, "re-checking", max(1, len(cases))); err != nil {
-		return nil, fmt.Errorf("RecheckNow: %w", err)
+		return RecheckResult{}, fmt.Errorf("RecheckNow: %w", err)
 	}
 	out := make([]Outcome, len(cases))
 	src := memoSources(s.src)
 	skipped := s.runAll(ctx, src, cases, s.nowSlots, time.Time{}, func(i int, o Outcome) { out[i] = o })
 	if skipped > 0 {
-		return nil, fmt.Errorf("RecheckNow: %w", ctx.Err())
+		return RecheckResult{}, fmt.Errorf("RecheckNow: %w", ctx.Err())
 	}
-	return out, nil
+	return RecheckResult{Outcomes: out, TotalCases: total, Truncated: total > limit}, nil
 }
 
 // RecheckAll runs every truth case's probe and records each result as it

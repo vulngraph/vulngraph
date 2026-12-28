@@ -2,6 +2,7 @@ package executor
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"maps"
@@ -66,7 +67,7 @@ type DecisionOutcomes interface {
 type DecisionAuditReader interface {
 	// DecisionAudit is the panel's trail: every executor row, dry runs and
 	// approvals included.
-	DecisionAudit(ctx context.Context, decisionID string, since time.Time) ([]AuditEvent, error)
+	DecisionAudit(ctx context.Context, decisionID string, since time.Time, after AuditCursor) ([]AuditEvent, error)
 	// DecisionRunEvents is only the intent and result rows, oldest first, at
 	// most DecisionRunEventsLimit of them — what the stalled-run check reads,
 	// so a pile of dry runs cannot push the intent row out of the page.
@@ -94,6 +95,37 @@ const runStateWriteTimeout = 5 * time.Second
 // so the dry runs that preceded it are included.
 const auditLookback = time.Hour
 
+const decisionAuditLimit = 100
+
+// AuditCursor identifies the last row of an execution audit page.
+type AuditCursor struct {
+	Time time.Time
+	ID   string
+}
+
+func encodeAuditCursor(e AuditEvent) string {
+	return base64.RawURLEncoding.EncodeToString([]byte(e.TS.UTC().Format(time.RFC3339Nano) + "|" + e.ID))
+}
+
+func decodeAuditCursor(s string) (AuditCursor, error) {
+	if s == "" {
+		return AuditCursor{}, nil
+	}
+	if len(s) > 512 {
+		return AuditCursor{}, fmt.Errorf("audit cursor: %w", ErrBadParams)
+	}
+	b, err := base64.RawURLEncoding.DecodeString(s)
+	if err != nil {
+		return AuditCursor{}, fmt.Errorf("audit cursor: %w", ErrBadParams)
+	}
+	ts, id, ok := strings.Cut(string(b), "|")
+	at, err := time.Parse(time.RFC3339Nano, ts)
+	if !ok || err != nil || id == "" || len(id) > 256 {
+		return AuditCursor{}, fmt.Errorf("audit cursor: %w", ErrBadParams)
+	}
+	return AuditCursor{Time: at, ID: id}, nil
+}
+
 // WithDecisions wires approve-and-run from the decision panel.
 func (s *Service) WithDecisions(d DecisionDeps) *Service {
 	s.decisions = &d
@@ -103,15 +135,29 @@ func (s *Service) WithDecisions(d DecisionDeps) *Service {
 // PlanDecision reports what approve-and-run would do for a decision, or why it
 // cannot run from Vulngraph. It changes nothing and contacts no cloud.
 func (s *Service) PlanDecision(ctx context.Context, decisionID string) (DecisionPlan, error) {
+	return s.PlanDecisionPage(ctx, decisionID, "")
+}
+
+// PlanDecisionPage reads a plan and a page of its execution audit.
+func (s *Service) PlanDecisionPage(ctx context.Context, decisionID, cursor string) (DecisionPlan, error) {
+	after, err := decodeAuditCursor(cursor)
+	if err != nil {
+		return DecisionPlan{}, fmt.Errorf("PlanDecision: %w", err)
+	}
 	p, _, err := s.planDecision(ctx, decisionID)
 	if err != nil {
 		return DecisionPlan{}, err
 	}
 	if p.Run != nil {
-		events, err := s.decisions.Audit.DecisionAudit(ctx, decisionID, p.Run.CreatedAt.Add(-auditLookback))
+		events, err := s.decisions.Audit.DecisionAudit(ctx, decisionID, p.Run.CreatedAt.Add(-auditLookback), after)
 		if err != nil {
 			log.FromContext(ctx).Warn().Err(err).Str("decision_id", decisionID).Msg("executor: decision audit trail unavailable")
 		} else {
+			p.AuditTruncated = len(events) > decisionAuditLimit
+			if p.AuditTruncated {
+				events = events[:decisionAuditLimit]
+				p.AuditNextCursor = encodeAuditCursor(events[len(events)-1])
+			}
 			p.Audit, p.AuditKnown = events, true
 		}
 	}

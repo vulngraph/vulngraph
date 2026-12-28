@@ -38,7 +38,11 @@ func (f *fakeRepo) Get(_ context.Context, findingID string) (Entry, error) {
 	return e, nil
 }
 
-func (f *fakeRepo) ListPending(context.Context, int, string) ([]Entry, error) { return nil, nil }
+func (f *fakeRepo) ListPending(context.Context, PendingQuery) ([]Entry, error) { return nil, nil }
+
+func (f *fakeRepo) SetQueuePriorities(context.Context, map[string]int) error { return nil }
+
+func (f *fakeRepo) ListUnprioritized(context.Context, int) ([]string, error) { return nil, nil }
 
 func (f *fakeRepo) CountPending(context.Context) (map[string]int, error) { return nil, nil }
 

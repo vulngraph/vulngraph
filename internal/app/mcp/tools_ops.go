@@ -9,6 +9,7 @@ import (
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/suppress"
+	"github.com/vulngraph/vulngraph/internal/estatescope"
 )
 
 // Drift event bounds, the same as GET /api/drift/events.
@@ -43,7 +44,7 @@ func (h *Handler) WithDriftEvents(r DriftEventReader) *Handler {
 			"A changed event with first_recorded true is a name read for the first time (it replaced a collector placeholder: no name, the bare id an AWS EC2-family resource is named by until it has a Name tag, the fs- id an EFS or FSx file system is named by, or an AWS account aws:<number> named by its number), not a rename. A changed event with field image_tag is a container image whose tag moved, its digest unchanged, as get_estate_overview names it. " +
 			"returned is the number of events in this list, never the number of changes in the window; truncated (and count_at_least) true means more changes exist than are shown: page on with next_cursor. " +
 			"A page over the response cap is shortened: returned is then the events kept, and next_cursor is left out (response_truncated.next_cursor_dropped) because it would skip the dropped events, so follow its how_to_page rather than stopping. " +
-			"For a credential limited to some accounts, only events of those accounts are returned.",
+			"For a credential limited to some accounts, only events of those accounts are returned, and unknown_account counts the changes with no account (a GitHub repository's) it was not shown: 0 with no events means none, not that they were hidden. 0 for any other caller.",
 		InputSchema: objSchema(map[string]any{
 			"since":  strProp("lookback as a Go duration, e.g. 24h or 168h (no d unit; default 24h, max 720h)"),
 			"until":  strProp("optional: only events detected before this RFC 3339 time (e.g. 2026-12-24T08:00:00Z)"),
@@ -76,15 +77,27 @@ func (h *Handler) WithDriftEvents(r DriftEventReader) *Handler {
 			if err != nil {
 				return nil, fmt.Errorf("list_drift_events: %w", err)
 			}
+			if read.ContextFailed {
+				return nil, fmt.Errorf("list_drift_events: drift context query failed")
+			}
 			events := make([]asset.DriftEvent, 0, len(read.Events))
+			_, scoped := estatescope.From(ctx)
+			unknownAccount := 0
 			for _, e := range read.Events {
-				if inScope(ctx, e.AccountID) {
+				switch {
+				case inScope(ctx, e.AccountID):
 					events = append(events, e)
+				case scoped && e.AccountID == "":
+					// A change with no account (a GitHub repository's) is not
+					// shown to an account-limited caller, but it is told of,
+					// as summarize_drift tells of it.
+					unknownAccount++
 				}
 			}
 			// The read's limit cuts it before scoping, so a cut read has no
 			// total: returned counts what is shown, and count_at_least says more exist.
-			out := map[string]any{"events": events, "returned": len(events), "count_at_least": read.Truncated, "truncated": read.Truncated}
+			out := map[string]any{"events": events, "returned": len(events), "count_at_least": read.Truncated, "truncated": read.Truncated,
+				"unknown_account": unknownAccount}
 			if !read.Next.IsZero() {
 				out["next_cursor"] = asset.EncodeDriftCursor(read.Next)
 			}

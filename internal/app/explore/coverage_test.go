@@ -14,7 +14,15 @@ import (
 	"github.com/vulngraph/vulngraph/internal/estatescope"
 )
 
-type sgInventory struct{}
+// coveredClusters is an estate whose managed clusters a Kubernetes connector
+// all reads inside (none known).
+type coveredClusters struct{}
+
+func (coveredClusters) ClusterCoverage(context.Context) (asset.ClusterCoverageReport, error) {
+	return asset.ClusterCoverageReport{}, nil
+}
+
+type sgInventory struct{ coveredClusters }
 
 func (sgInventory) Summary(context.Context) (asset.Summary, error) {
 	return asset.Summary{ByType: map[string]int{"security_group": 369, "elastic_ip": 40}}, nil
@@ -77,7 +85,7 @@ func TestCoverageTypes(t *testing.T) {
 }
 
 // docdbInventory holds docdb clusters, elastic IPs, KMS keys and instances.
-type docdbInventory struct{}
+type docdbInventory struct{ coveredClusters }
 
 func (docdbInventory) Summary(context.Context) (asset.Summary, error) {
 	return asset.Summary{ByType: map[string]int{"docdb_cluster": 5, "elastic_ip": 130, "kms_key": 9, "ec2_instance": 3}}, nil
@@ -171,7 +179,7 @@ func TestPrunedCoverage_PatternWithNothingInTheInventory(t *testing.T) {
 	require.Empty(t, CoverageTypes("MATCH (a:Asset) WHERE NOT (a.type = 'kms_key') RETURN a").Types, "a negated literal filters no type in")
 }
 
-type wideInventory struct{}
+type wideInventory struct{ coveredClusters }
 
 func (wideInventory) Summary(context.Context) (asset.Summary, error) {
 	return asset.Summary{ByType: map[string]int{"t1": 1, "t2": 1, "t3": 1, "t4": 1, "t5": 1, "t6": 1}}, nil
@@ -211,7 +219,7 @@ func TestPrunedCoverage_AskedTypeNeedsATypeFilterToBeSwapped(t *testing.T) {
 	require.Contains(t, strings.Join(w, "\n"), "the question names docdb_cluster, but the query filters on ec2_instance instead")
 }
 
-type lbInventory struct{}
+type lbInventory struct{ coveredClusters }
 
 func (lbInventory) Summary(context.Context) (asset.Summary, error) {
 	return asset.Summary{ByType: map[string]int{"load_balancer": 4, "ec2_instance": 3, "rds_cluster": 2}}, nil

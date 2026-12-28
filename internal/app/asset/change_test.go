@@ -70,6 +70,19 @@ func TestChangeLog_DropsStoredObservationRestamps(t *testing.T) {
 	require.Equal(t, "name", got[0].Field)
 }
 
+func TestChangeLogPage_TruncationIncludesFilteredRows(t *testing.T) {
+	changes := make([]FieldChange, 101)
+	for i := range changes {
+		changes[i] = FieldChange{Field: "name", OldValue: "a", NewValue: "b"}
+	}
+	changes[0] = FieldChange{Field: "meta:created_days", OldValue: "1", NewValue: "2"}
+	svc := NewService(changeLogRepo{fakeRepo: newFakeRepo(), changes: changes})
+	page, truncated, err := svc.ChangeLogPage(t.Context(), "asset", 100)
+	require.NoError(t, err)
+	require.True(t, truncated)
+	require.Len(t, page, 99)
+}
+
 // An IAM user's history showed "Created (days ago) 454 -> 455": a clock
 // counter that only rose is the day passing, never a change, whether diffed
 // now or stored by an earlier version. A counter that fell, or left the -1

@@ -160,6 +160,14 @@ type MemberCheck struct {
 	Detail    string
 }
 
+// OrgAccountListing includes the latest discovery status with its stored rows.
+type OrgAccountListing struct {
+	Accounts       []OrgAccount
+	DiscoveryKnown bool
+	DiscoveredAt   *time.Time
+	Reason         string
+}
+
 // ReconcileResult summarises one discovery pass.
 type ReconcileResult struct {
 	Discovered int

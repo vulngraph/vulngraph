@@ -208,8 +208,25 @@ components:
         cluster is not connected); `platform` is AWS/IaC plumbing
         (service-linked, service-role/, CDK, CloudFormation, Control Tower);
         `unattributed` is the honest "we do not know who assumes this".
-      required: [total, by_class, stale_by_class, unlisted_by_class]
+      required: [total, by_class, stale_by_class, unlisted_by_class, roles_known, accounts_unread]
       properties:
+        roles_known:
+          type: boolean
+          description: >
+            False when some AWS account swept in the last 30 days had its IAM
+            role listing not read in full by its recent sweeps (listed in
+            `accounts_unread`): its roles are missing or from an older listing,
+            so `total`, `by_class` and the workload counts built on them are a
+            lower bound, never "no roles" in that account.
+        accounts_unread:
+          type: array
+          items: { type: string }
+          description: >
+            The swept AWS accounts whose newest complete role listing is
+            missing or trails their newest sweep by more than 8 hours, sorted.
+        roles_unknown_reason:
+          type: string
+          description: Why the role counts are a lower bound. Present only when `roles_known` is false.
         total: { type: integer }
         by_class:
           type: object
@@ -306,7 +323,7 @@ components:
         Makes "current" falsifiable. Without it a single account that stopped
         being collected keeps contributing its whole identity population to
         every headline.
-      required: [threshold_days, stale_by_type, unlisted_by_type, total_by_type, stale_accounts]
+      required: [threshold_days, stale_by_type, unlisted_by_type, total_by_type, stale_accounts, stale_accounts_total, stale_accounts_truncated]
       properties:
         threshold_days:
           type: integer
@@ -327,8 +344,17 @@ components:
           additionalProperties: { type: integer }
         stale_accounts:
           type: array
-          description: Accounts whose NEWEST identity sighting is already past the threshold — collection has stopped.
+          description: >
+            Accounts whose NEWEST identity sighting is already past the
+            threshold — collection has stopped. The 20 largest; see
+            `stale_accounts_truncated`.
           items: { $ref: '#/components/schemas/IdentityStaleAccount' }
+        stale_accounts_total:
+          type: integer
+          description: Every stale account, listed or not.
+        stale_accounts_truncated:
+          type: boolean
+          description: True when `stale_accounts` lists fewer than `stale_accounts_total`.
 
     IdentityStaleAccount:
       type: object

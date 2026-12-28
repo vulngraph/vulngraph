@@ -59,6 +59,12 @@ type StaleReasoning interface {
 	ListStale(ctx context.Context, limit int) ([]reasoncache.StalePlan, error)
 }
 
+// QueuePriorityBackfill stamps the review-queue priority of the pending
+// decisions recorded without one, idempotently. *govern.Service implements it.
+type QueuePriorityBackfill interface {
+	BackfillQueuePriorities(ctx context.Context) (int, error)
+}
+
 // LLMBudget says whether a call for a purpose would be admitted now.
 // *llmusage.Service implements it.
 type LLMBudget interface {
@@ -89,6 +95,10 @@ type StaleReasonSweepWorker struct {
 	budget    LLMBudget      // nil: no budget configured, nothing to check
 	reasoning bool           // an LLM is configured
 	queue     func(ctx context.Context) (decideQueue, error)
+	// priorities, when set, is run first on every sweep, LLM or not: a
+	// decision carried by a supersede after the worker started would
+	// otherwise read first in the review queue until the next start.
+	priorities QueuePriorityBackfill
 }
 
 func (w *StaleReasonSweepWorker) Timeout(_ *river.Job[StaleReasonSweepArgs]) time.Duration {
@@ -97,6 +107,13 @@ func (w *StaleReasonSweepWorker) Timeout(_ *river.Job[StaleReasonSweepArgs]) tim
 
 func (w *StaleReasonSweepWorker) Work(ctx context.Context, _ *river.Job[StaleReasonSweepArgs]) error {
 	logger := log.FromContext(ctx)
+	if w.priorities != nil {
+		if n, err := w.priorities.BackfillQueuePriorities(ctx); err != nil {
+			logger.Warn().Err(err).Int("stamped", n).Msg("stale_reason_sweep: queue priority backfill stopped; the next sweep resumes it")
+		} else if n > 0 {
+			logger.Info().Int("stamped", n).Msg("stale_reason_sweep: queue priorities backfilled")
+		}
+	}
 	if !w.reasoning || w.stale == nil || w.decide == nil {
 		return nil // no LLM, nothing can be decided again
 	}

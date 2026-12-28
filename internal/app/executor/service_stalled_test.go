@@ -127,7 +127,7 @@ func TestMarkStalledRunFailed_APIKeyIsRefused(t *testing.T) {
 
 type failingAuditReader struct{ err error }
 
-func (f failingAuditReader) DecisionAudit(context.Context, string, time.Time) ([]AuditEvent, error) {
+func (f failingAuditReader) DecisionAudit(context.Context, string, time.Time, AuditCursor) ([]AuditEvent, error) {
 	return nil, f.err
 }
 

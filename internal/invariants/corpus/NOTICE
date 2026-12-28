@@ -1,0 +1,71 @@
+Recorded OSV corpus (internal/invariants/corpus)
+
+querybatch.jsonl.gz and vulns.jsonl.gz hold advisory records read from the
+public OSV.dev API (https://api.osv.dev) on the date in MANIFEST.json by
+cmd/osv-corpus-record. They are third-party data, not Vulngraph code, and are
+NOT covered by the repository's Apache-2.0 licence: each record stays under
+its source's licence, below. MANIFEST.json lists every record's id, source,
+licence, recording date, upstream modification time, link to the original and
+the fields removed from it.
+
+The records were MODIFIED: each was trimmed to the fields Vulngraph's OSV
+client parses (MANIFEST.json "kept_fields"), and affected[] entries that
+cannot change a recorded package's answer were removed. The querybatch
+answers are OSV.dev's own, unchanged apart from sorting the ids.
+
+== Licence table ==
+
+  Source                      Ids                       Licence
+  --------------------------  ------------------------  ----------------
+  Debian Security Advisories  DEBIAN-CVE-*, DSA-*,      CC BY 4.0
+  (converted by OSV.dev)      DLA-*, DTSA-*
+  Red Hat Security Data       RHSA-*, RHBA-*, RHEA-*    CC BY 4.0
+
+  CC BY 4.0: https://creativecommons.org/licenses/by/4.0/
+
+Debian Security Advisories
+  Data from the Debian Security Tracker and Debian Security Advisories,
+  (c) Software in the Public Interest, Inc. and others, converted to OSV by
+  OSV.dev (Google LLC) and published at
+  https://storage.googleapis.com/debian-osv/index.html under CC BY 4.0
+  (https://github.com/google/osv.dev/blob/master/vulnfeeds/DATA_LICENSE.md).
+  Upstream Debian material is subject to https://www.debian.org/license
+  (MIT/Expat or GPL-2+ for material since 2012-01-25). The recorder refuses
+  any DSA/DLA/DTSA published before that date. Each record's original:
+  https://osv.dev/vulnerability/<id>.
+
+Red Hat Security Data
+  (c) Red Hat, Inc., from https://access.redhat.com/security/data, licensed
+  under CC BY 4.0. Each record's original erratum:
+  https://access.redhat.com/errata/<id>.
+
+== Sources deliberately excluded ==
+
+  Ubuntu Security Notices (USN-*, UBUNTU-CVE-*)   CC BY-SA 4.0  ShareAlike
+  Alpine SecDB                                    CC BY-SA 4.0  ShareAlike
+  Chainguard / Wolfi                              CC BY-NC-ND   NonCommercial
+
+ShareAlike would require the modified records to be relicensed under the same
+licence, and NonCommercial/NoDerivatives terms do not suit an Apache-2.0
+repository. Any source not in the licence table is refused by the recorder.
+
+== Image layouts (images/) ==
+
+images/<name>/layout.json records one public base image: its reference,
+manifest digest, licence and origin, its layer list with sizes, and the OS
+package-database files its layers carry. No layer blob is kept. A dpkg status
+is trimmed to Package, Version, Source and Status; an rpmdb.sqlite to its
+Packages table with each header holding only NAME, VERSION, RELEASE, EPOCH,
+ARCH and SOURCERPM.
+
+  debian-12-slim, debian-11-slim  docker.io/library/debian  Debian (DFSG-free
+                                                            package licences)
+  ubuntu-24.04                    docker.io/library/ubuntu  Ubuntu (per-package
+                                                            licences)
+  ubi9-minimal                    registry.access.redhat.com/ubi9/ubi-minimal
+                                  Red Hat Universal Base Image EULA, which
+                                  permits redistribution
+  debian-12-slim-oversized-base   synthetic, derived from debian-12-slim
+
+The package names and versions are facts about those public images; the
+recorded files carry no descriptions, scripts or file lists.

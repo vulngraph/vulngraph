@@ -41,8 +41,8 @@ func TestColdSweepCandidatesKeepLatestStateAndSeekProgress(t *testing.T) {
 	write("d", prefix, SeverityCritical, 1, false)
 	write("e", prefix+"other", SeverityCritical, 2, false)
 	require.NoError(t, repo.UpsertEnrichment(ctx, []Enrichment{
-		{ID: prefix + "g", Score: 0, EnrichedAt: base},
-		{ID: prefix + "h", Score: 40, EnrichedAt: base},
+		{ID: prefix + "g", Score: 0, ScoreBand: "monitor", EnrichedAt: base},
+		{ID: prefix + "h", Score: 40, ScoreBand: "pipeline", EnrichedAt: base},
 	}))
 	scope := SweepRange{Source: prefix, ThroughID: prefix + "i"}
 	filter := Filter{Unenriched: true, Severity: SeverityCritical}

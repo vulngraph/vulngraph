@@ -15,9 +15,12 @@ import (
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
-// pendingScanLimit caps how many pending decisions the queue assembles from.
-// The scan ranks by action class before the cap (reasoncache.ListPending), so
-// a full window cuts observe decisions first, and Queue reports the cut.
+// pendingScanLimit caps how many pending decisions the queue assembles from,
+// counted after the ones a verdict covers or whose finding closed are dropped
+// (scanPending). The scan ranks by action class, then urgency, then age
+// before the cap (reasoncache.ListPending), so a full window cuts the least
+// urgent observe decisions first, and Queue reports the cut and where to
+// resume (NextScanCursor).
 const pendingScanLimit = 1000
 
 // Verdicts stores governor verdicts. PGRepo implements it.
@@ -32,11 +35,16 @@ type Verdicts interface {
 // Pending reads the cached decisions awaiting a governor. reasoncache.Service
 // implements it.
 type Pending interface {
-	// ListPending returns cached decisions awaiting a governor, capped at
-	// limit, ranked by action class (isolate, destroy, remediate, modify,
-	// others, observe) before the cap. actionClass narrows the scan to a
-	// single action class server-side, ahead of the cap — "" means unfiltered.
-	ListPending(ctx context.Context, limit int, actionClass string) ([]reasoncache.Entry, error)
+	// ListPending returns one window of the cached decisions awaiting a
+	// governor, ranked by action class (isolate, destroy, remediate, modify,
+	// others, observe), then queue priority, then oldest first, before the
+	// cap. The action class narrows the scan server-side, ahead of the cap.
+	ListPending(ctx context.Context, q reasoncache.PendingQuery) ([]reasoncache.Entry, error)
+	// ListUnprioritized and SetQueuePriorities find and record the queue
+	// priority of decisions written before it was recorded
+	// (BackfillQueuePriorities).
+	ListUnprioritized(ctx context.Context, limit int) ([]string, error)
+	SetQueuePriorities(ctx context.Context, priorities map[string]int) error
 	// CountPending counts the decisions awaiting a governor per action class.
 	CountPending(ctx context.Context) (map[string]int, error)
 	// PendingFor returns the pending decisions of the given findings, with no
@@ -112,7 +120,9 @@ type Service struct {
 	confidence ConfidenceReader // optional; enables teaching-value queue ordering
 	patterns   PatternVerdicts  // optional; enables pattern-level verdict persistence
 	nonces     LinkNonces       // optional; without it email approval links are refused
-	now        func() time.Time
+	// supersessions drops a decision a re-keyed successor carries (optional).
+	supersessions Supersessions
+	now           func() time.Time
 }
 
 func NewService(v Verdicts, p Pending, f Findings, o Outcomes, a Audit) *Service {
@@ -167,55 +177,27 @@ func (s *Service) WithPatterns(p PatternVerdicts) *Service {
 // server-side ahead of pendingScanLimit — "" means unfiltered. The result
 // counts the pending decisions against those read, so a cut is never silent.
 func (s *Service) Queue(ctx context.Context, actionClass string) (Queue, error) {
-	// One row past the cap says the scan was cut whatever the count, read
-	// apart from the scan, says: decisions can be resolved between the two.
-	entries, err := s.pending.ListPending(ctx, pendingScanLimit+1, actionClass)
-	if err != nil {
-		return Queue{}, fmt.Errorf("Queue: %w", err)
-	}
-	cut := len(entries) > pendingScanLimit
-	if cut {
-		entries = entries[:pendingScanLimit]
-	}
-	counts, err := s.pending.CountPending(ctx)
-	if err != nil {
-		return Queue{}, fmt.Errorf("Queue: %w", err)
-	}
-	q := Queue{DecisionsRead: len(entries), cut: cut}
-	for class, n := range counts {
-		if actionClass == "" || class == actionClass {
-			q.DecisionsTotal += n
-		}
-	}
-	// Decisions can land or resolve between the scan and the count; the
-	// count is never below what was read, nor equal to it after a cut.
-	q.DecisionsTotal = max(q.DecisionsTotal, q.DecisionsRead)
-	if cut {
-		q.DecisionsTotal = max(q.DecisionsTotal, q.DecisionsRead+1)
-	}
-	if len(entries) == 0 {
-		return q, nil
-	}
-	ids := make([]string, len(entries))
-	for i, e := range entries {
-		ids[i] = e.FindingID
-	}
+	return s.QueueFrom(ctx, actionClass, "")
+}
 
-	// The verdicts, the findings and the policy are independent reads of the
-	// pending set, so they run at once. The findings read covers entries a
-	// verdict then drops too; pendingScanLimit bounds it either way.
+// QueueFrom is Queue built from the pending decisions after scanCursor (a
+// Queue's NextScanCursor; "" for the start), so a caller can read the
+// decisions past the scan cap, the least urgent ones of the lowest-ranked
+// classes. A cursor that is garbled or was issued for another action class
+// is ErrInvalidQueuePage.
+func (s *Service) QueueFrom(ctx context.Context, actionClass, scanCursor string) (Queue, error) {
+	after, err := decodeScanCursor(scanCursor, actionClass)
+	if err != nil {
+		return Queue{}, fmt.Errorf("Queue: %w", err)
+	}
+	// The scan and the policy are independent reads, so they run at once.
 	var (
-		resolved map[string]string
-		findings []finding.Finding
-		pol      *PolicySnapshot
+		scan pendingScan
+		pol  *PolicySnapshot
 	)
 	err = concurrent.Reads(ctx,
 		func(ctx context.Context) (err error) {
-			resolved, err = s.verdicts.ResolvedFingerprints(ctx, ids)
-			return err
-		},
-		func(ctx context.Context) (err error) {
-			findings, err = s.findings.ByIDs(ctx, ids)
+			scan, err = s.scanPending(ctx, actionClass, after)
 			return err
 		},
 		func(ctx context.Context) error {
@@ -225,48 +207,34 @@ func (s *Service) Queue(ctx context.Context, actionClass string) (Queue, error) 
 	if err != nil {
 		return Queue{}, fmt.Errorf("Queue: %w", err)
 	}
-
-	// Drop resolved decisions. A verdict holds only while the finding's context
-	// is unchanged: if the fingerprint has moved since the verdict (worsened —
-	// new exposure/KEV/privesc, a score-band shift), the standing verdict no
-	// longer applies and the finding re-surfaces.
-	//
-	// Drop decisions on findings that are no longer open, too: a finding
-	// resolved since (fixed, its resource deleted) or gone from the store
-	// leaves nothing to approve, and its decision must not count toward a
-	// cluster's size, its worst score or the verdicts Home asks for. A threat
-	// detection stays until a person gives a verdict (stillAsks): the
-	// detector archiving or expiring it says nothing about whether the
-	// activity was dealt with.
-	byID := make(map[string]finding.Finding, len(findings))
-	for _, f := range findings {
-		byID[f.ID] = f
+	counts, err := s.pending.CountPending(ctx)
+	if err != nil {
+		return Queue{}, fmt.Errorf("Queue: %w", err)
 	}
-	pending := entries[:0]
-	for _, e := range entries {
-		if fp, ok := resolved[e.FindingID]; ok && boundTo(fp, e) {
-			continue
-		}
-		if f, ok := byID[e.FindingID]; !ok || !stillAsks(f) {
-			continue
-		}
-		pending = append(pending, e)
+	q := Queue{DecisionsRead: scan.read, cut: scan.cut}
+	if scan.cut {
+		q.NextScanCursor = encodeScanCursor(actionClass, scan.next)
 	}
-	if len(pending) == 0 {
+	for class, n := range counts {
+		if actionClass == "" || class == actionClass {
+			q.DecisionsTotal += n
+		}
+	}
+	// Decisions can land or resolve between the scan and the count; the
+	// count is never below what was read, nor equal to it after a cut.
+	q.DecisionsTotal = max(q.DecisionsTotal, q.DecisionsRead)
+	if scan.cut {
+		q.DecisionsTotal = max(q.DecisionsTotal, q.DecisionsRead+1)
+	}
+	if len(scan.entries) == 0 {
 		return q, nil
 	}
-
-	items, dominantResourceType := clusterQueue(pending, byID)
+	items, dominantResourceType := clusterQueue(scan.entries, scan.byID)
 	items = applyPolicyRules(pol, items)
 	q.Items = s.annotateTeachingValue(ctx, items, dominantResourceType)
 	q.teaching = s.confidence != nil
 	return q, nil
 }
-
-// stillAsks reports whether a pending decision on f still asks a person for
-// a verdict: f is open, or it is a threat detection, which only a verdict
-// closes.
-func stillAsks(f finding.Finding) bool { return !f.Resolved() || f.Type == "threat" }
 
 // readPolicy is the remediation policy, or nil when none is wired or it
 // cannot be read (applyPolicyRules then leaves every item as it is).
@@ -582,7 +550,7 @@ func (s *Service) Resolve(ctx context.Context, in ResolveInput) error {
 	// An approval approves the plan its approver read: the summary and blast
 	// radius the card (or the email) showed, never one written since (ADR
 	// 087). A denial approves nothing and needs no digest.
-	if in.Verdict != VerdictDenied && in.PlanDigest != targets.planDigest() {
+	if in.Verdict != VerdictDenied && !targets.showsPlan(in.PlanDigest) {
 		return fmt.Errorf("Resolve: %w", ErrPlanChanged)
 	}
 	ids, actionClass, fps := targets.ids, targets.actionClass, targets.fingerprints

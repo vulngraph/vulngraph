@@ -81,7 +81,7 @@ test("a host's package findings say they overlap its own and name the CVE gap", 
       HttpResponse.json({
         asset_id: "i-1", asset_type: "ec2_instance", packages_count: 700, packages_truncated: false, inventory_known: true,
         cve_matchable: false, cve_gap: "no_source_package_names", count_at_least: true, lower_bound_reasons: ["cve_not_matchable"],
-        total: 120, by_severity: { high: 120 }, known_exploited_count: 2, top_suppressed_count: 0, unscored_count: 0, max_score: 90, top: [],
+        total: 120, by_severity: { high: 120 }, known_exploited_count: 2, kev_known: true, top_suppressed_count: 0, suppressed_known: true, unscored_count: 0, max_score: 90, top: [],
       }),
     ),
   );
@@ -410,6 +410,18 @@ test("a failed change-history read shows as not read, an empty one shows nothing
     }
     unmount();
   }
+});
+
+test("truncated history is visible even when filtered records leave no rows", async () => {
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/assets/i-1", () => HttpResponse.json(asset)),
+    http.get("/api/assets/i-1/blast-radius", () => HttpResponse.json({ seed_id: "i-1", max_depth: 2, reachable: 0, truncated: false, sentinels: [], assets: [asset], edges: [] })),
+    http.get("/api/findings", () => HttpResponse.json({ items: [], next_cursor: "" })),
+    http.get("/api/assets/i-1/changes", () => HttpResponse.json({ changes: [], complete: true, truncated: true })),
+  );
+  renderApp("/investigate/assets/i-1");
+  expect(await screen.findByText(/History is truncated/)).toBeInTheDocument();
 });
 
 // At 390 px a long unbroken name (an ECR image ref) must truncate inside the

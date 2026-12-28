@@ -37,6 +37,7 @@ type Repo interface {
 	// ListByRelation lists unexpired rows of one relation, newest first, at most
 	// limit; an empty kind or subjectID matches any.
 	ListByRelation(ctx context.Context, relation, kind, subjectID string, now time.Time, limit int) ([]Note, error)
+	ListRelationPage(ctx context.Context, relation, kind, subjectID string, now time.Time, after *PageCursor, limit int) ([]Note, error)
 	// ListClaims returns the unexpired claims (every relation but note) on the
 	// subjects. A proposal is returned only when viewer is the credential that made it.
 	ListClaims(ctx context.Context, subjects []Subject, now time.Time, viewer string) ([]Note, error)
@@ -378,6 +379,43 @@ func (s *Service) ListByRelation(ctx context.Context, relation, kind, subjectID 
 		return nil, fmt.Errorf("ListByRelation: %w", err)
 	}
 	return out, nil
+}
+
+// ListRelationPage lists a page of one relation in descending creation order.
+func (s *Service) ListRelationPage(ctx context.Context, relation, kind, subjectID, cursor string, limit int) ([]Evaluated, string, error) {
+	switch {
+	case !ValidRelation(relation):
+		return nil, "", fmt.Errorf("ListRelationPage: %w", ErrInvalidRelation)
+	case kind != "" && !ValidSubjectKind(kind):
+		return nil, "", fmt.Errorf("ListRelationPage: %w", SubjectKindError{Valid: claimReadSubjectKinds})
+	case len(subjectID) > MaxSubjectIDBytes || !validText(subjectID):
+		return nil, "", fmt.Errorf("ListRelationPage: %w: subject_id", ErrInvalidText)
+	case limit < 1 || limit > MaxListRows:
+		return nil, "", fmt.Errorf("ListRelationPage: %w", ErrInvalidLimit)
+	}
+	var after *PageCursor
+	if cursor != "" {
+		c, err := DecodeCursor(cursor)
+		if err != nil {
+			return nil, "", fmt.Errorf("ListRelationPage: %w", err)
+		}
+		after = &c
+	}
+	rows, err := s.repo.ListRelationPage(ctx, relation, kind, subjectID, s.now(), after, limit+1)
+	if err != nil {
+		return nil, "", fmt.Errorf("ListRelationPage: %w", err)
+	}
+	rows = declaredOnly(rows)
+	next := ""
+	if len(rows) > limit {
+		rows = rows[:limit]
+		next = PageCursor{CreatedAt: rows[limit-1].CreatedAt, ID: rows[limit-1].ID}.Encode()
+	}
+	out, err := s.evaluate(ctx, rows)
+	if err != nil {
+		return nil, "", fmt.Errorf("ListRelationPage: %w", err)
+	}
+	return out, next, nil
 }
 
 // ListClaims returns a page of unexpired declared claims of every relation, newest

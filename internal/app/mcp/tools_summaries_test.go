@@ -294,6 +294,9 @@ func TestGetCostSummary_MatchesRESTAndUsesTheRESTDefaults(t *testing.T) {
 	require.Equal(t, "actual", sp["kind"])
 	require.Equal(t, costdata.CostBasis, sp["basis"], "the basis is stated to agents as on the page")
 	require.EqualValues(t, 1, sp["connectors_not_priced"], "a connector with no stored spend is counted as not priced")
+	require.Equal(t, false, sp["totals_complete"])
+	require.Equal(t, "some connectors have no stored spend", sp["partial_reason"])
+	require.EqualValues(t, 412.5, sp["total_usd"])
 	require.EqualValues(t, 2, sp["connectors_total"])
 	sv := got["savings"].(map[string]any)
 	require.Equal(t, "estimated", sv["kind"])
@@ -454,6 +457,7 @@ func TestGetLLMUsage_AdminOnlyAndStatesWhenNoBudgetIsSet(t *testing.T) {
 	require.Equal(t, false, got["monthly_budget_configured"])
 	require.Contains(t, got["budget_note"], "unlimited")
 	require.EqualValues(t, 5, got["spent_usd"])
+	require.Equal(t, false, got["unrecorded_known"])
 	require.Equal(t, "", month, "the current month")
 
 	budgeted := fakeLLMUsage{sum: llmSummary(llmusage.Budget{MonthlyMicroUSD: 50_000_000}), gotMonth: &month, log: &reads{}}

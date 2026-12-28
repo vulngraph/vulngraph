@@ -33,6 +33,29 @@ func (q *Queries) AddNoteCitation(ctx context.Context, arg AddNoteCitationParams
 	return result.RowsAffected(), nil
 }
 
+const carryFindingNotesFrom = `-- name: CarryFindingNotesFrom :execrows
+INSERT INTO notes (id, subject_kind, subject_id, body, author, author_kind, status, created_at, expires_at, confirmed_by, confirmed_at, relation, value, audience, verify_by, content_hash, evidence, proposer_credential, proposer_credential_name, proposer_user_id, citations, verified_by_outcome_at, origin, origin_ref, origin_ref_id, origin_name, anchor, source_unread_at)
+SELECT md5(n.id::text || '/' || $1::text)::uuid, n.subject_kind, $1::text, n.body, n.author, n.author_kind, n.status, n.created_at, n.expires_at, n.confirmed_by, n.confirmed_at, n.relation, n.value, n.audience, n.verify_by, n.content_hash, n.evidence, n.proposer_credential, n.proposer_credential_name, n.proposer_user_id, n.citations, n.verified_by_outcome_at, n.origin, n.origin_ref, n.origin_ref_id, n.origin_name, n.anchor, n.source_unread_at
+FROM notes n WHERE n.subject_kind = 'finding' AND n.subject_id = $2::text AND n.expires_at > now()
+ON CONFLICT DO NOTHING
+`
+
+type CarryFindingNotesFromParams struct {
+	NewID string
+	OldID string
+}
+
+// Copies a re-keyed finding's unexpired notes and claims to the finding that
+// supersedes it (internal/app/supersede). Each copy's id is derived from the
+// note and the new finding, so a second run inserts nothing.
+func (q *Queries) CarryFindingNotesFrom(ctx context.Context, arg CarryFindingNotesFromParams) (int64, error) {
+	result, err := q.db.Exec(ctx, carryFindingNotesFrom, arg.NewID, arg.OldID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const confirmNote = `-- name: ConfirmNote :one
 UPDATE notes
 SET status = 'confirmed', confirmed_by = $1::text, confirmed_at = $2::timestamptz,
@@ -742,6 +765,85 @@ func (q *Queries) ListActiveNotes(ctx context.Context, arg ListActiveNotesParams
 	return items, nil
 }
 
+const listActiveRelationPage = `-- name: ListActiveRelationPage :many
+SELECT id, subject_kind, subject_id, body, author, author_kind, status, created_at, expires_at, confirmed_by, confirmed_at, relation, value, audience, verify_by, content_hash, evidence, proposer_credential, proposer_credential_name, proposer_user_id, citations, verified_by_outcome_at, origin, origin_ref, origin_ref_id, origin_name, anchor, source_unread_at FROM notes
+WHERE relation = $1::text
+  AND ($2::text = '' OR subject_kind = $2::text)
+  AND ($3::text = '' OR subject_id = $3::text)
+  AND expires_at > $4::timestamptz
+  AND (relation = 'note' OR status = 'confirmed')
+  AND ($5::timestamptz IS NULL OR (created_at, id) < ($5::timestamptz, $6::uuid))
+ORDER BY created_at DESC, id DESC
+LIMIT $7::int
+`
+
+type ListActiveRelationPageParams struct {
+	Relation    string
+	SubjectKind string
+	SubjectID   string
+	Now         time.Time
+	CursorTs    pgtype.Timestamptz
+	CursorID    pgtype.UUID
+	MaxRows     int32
+}
+
+func (q *Queries) ListActiveRelationPage(ctx context.Context, arg ListActiveRelationPageParams) ([]Note, error) {
+	rows, err := q.db.Query(ctx, listActiveRelationPage,
+		arg.Relation,
+		arg.SubjectKind,
+		arg.SubjectID,
+		arg.Now,
+		arg.CursorTs,
+		arg.CursorID,
+		arg.MaxRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Note
+	for rows.Next() {
+		var i Note
+		if err := rows.Scan(
+			&i.ID,
+			&i.SubjectKind,
+			&i.SubjectID,
+			&i.Body,
+			&i.Author,
+			&i.AuthorKind,
+			&i.Status,
+			&i.CreatedAt,
+			&i.ExpiresAt,
+			&i.ConfirmedBy,
+			&i.ConfirmedAt,
+			&i.Relation,
+			&i.Value,
+			&i.Audience,
+			&i.VerifyBy,
+			&i.ContentHash,
+			&i.Evidence,
+			&i.ProposerCredential,
+			&i.ProposerCredentialName,
+			&i.ProposerUserID,
+			&i.Citations,
+			&i.VerifiedByOutcomeAt,
+			&i.Origin,
+			&i.OriginRef,
+			&i.OriginRefID,
+			&i.OriginName,
+			&i.Anchor,
+			&i.SourceUnreadAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listAnchorChecks = `-- name: ListAnchorChecks :many
 SELECT note_id, state, reason, checked_at, changed_at FROM note_anchor_checks WHERE note_id = ANY($1::uuid[])
 `
@@ -1334,12 +1436,13 @@ WITH creds AS (
   WHERE day >= $3::date
   GROUP BY subject_kind, subject_id
 ), looks AS (
-  SELECT subject_kind, subject_id, max(account)::text AS account, sum(lookups)::bigint AS lookups
+  SELECT subject_kind, subject_id, max(account)::text AS account, sum(lookups)::bigint AS lookups,
+         bool_or(cardinality(credentials) >= $4::int)::boolean AS credentials_at_least
   FROM knowledge_gaps
   WHERE day >= $3::date
   GROUP BY subject_kind, subject_id
 )
-SELECT l.subject_kind, l.subject_id, l.account, l.lookups, c.n AS credentials
+SELECT l.subject_kind, l.subject_id, l.account, l.lookups, c.n AS credentials, l.credentials_at_least
 FROM looks l JOIN creds c USING (subject_kind, subject_id)
 WHERE c.n >= $1::bigint
 ORDER BY l.lookups DESC, l.subject_id
@@ -1350,19 +1453,26 @@ type TopKnowledgeGapsParams struct {
 	MinCredentials int64
 	MaxRows        int32
 	Since          pgtype.Date
+	MaxCredentials int32
 }
 
 type TopKnowledgeGapsRow struct {
-	SubjectKind string
-	SubjectID   string
-	Account     string
-	Lookups     int64
-	Credentials int64
+	SubjectKind        string
+	SubjectID          string
+	Account            string
+	Lookups            int64
+	Credentials        int64
+	CredentialsAtLeast bool
 }
 
 // Subjects asked about since @since by at least @min_credentials distinct credentials, most looked-up first.
 func (q *Queries) TopKnowledgeGaps(ctx context.Context, arg TopKnowledgeGapsParams) ([]TopKnowledgeGapsRow, error) {
-	rows, err := q.db.Query(ctx, topKnowledgeGaps, arg.MinCredentials, arg.MaxRows, arg.Since)
+	rows, err := q.db.Query(ctx, topKnowledgeGaps,
+		arg.MinCredentials,
+		arg.MaxRows,
+		arg.Since,
+		arg.MaxCredentials,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -1376,6 +1486,7 @@ func (q *Queries) TopKnowledgeGaps(ctx context.Context, arg TopKnowledgeGapsPara
 			&i.Account,
 			&i.Lookups,
 			&i.Credentials,
+			&i.CredentialsAtLeast,
 		); err != nil {
 			return nil, err
 		}

@@ -978,7 +978,7 @@ export interface paths {
         };
         /**
          * List unexpired notes or claims, newest first
-         * @description Four forms. Without relation or claims it lists one subject's plain notes: subject_kind (asset or finding, 400 for account or estate) and subject_id are both required. With relation it lists rows of that relation across subjects (at most 200), optionally narrowed by subject_kind and subject_id. With claims=all it lists every claim relation (never plain notes), optionally narrowed by subject_kind and subject_id, newest first, at most limit rows (default 100); when more remain the response header X-Next-Cursor holds the cursor to pass as cursor for the next page, and it is absent on the last page. claims=all cannot be combined with relation. A claim carries its use label and its latest recheck. Expired rows are not returned. An agent's unaccepted proposal is in neither of those listings. With claims=proposed it lists those proposals for review, newest first, each with the declared claims on the same subject and relation that say something else (conflicts), the credential that proposed it (proposed_by) and the evidence it cited; that form is for an admin on a signed-in session only (403 for anyone else, an API key and a credential limited to some accounts included) and takes no limit, cursor or relation.
+         * @description Four forms. Without relation or claims it lists one subject's plain notes: subject_kind (asset or finding, 400 for account or estate) and subject_id are both required. With relation it lists rows of that relation across subjects, optionally narrowed by subject_kind and subject_id. That form returns {notes, count, truncated, next_cursor}; pass next_cursor as cursor for the next page. With claims=all it lists every claim relation (never plain notes), optionally narrowed by subject_kind and subject_id, newest first, at most limit rows (default 100); when more remain the response header X-Next-Cursor holds the cursor to pass as cursor for the next page, and it is absent on the last page. claims=all cannot be combined with relation. A claim carries its use label and its latest recheck. Expired rows are not returned. An agent's unaccepted proposal is in neither of those listings. With claims=proposed it lists those proposals for review, newest first, each with the declared claims on the same subject and relation that say something else (conflicts), the credential that proposed it (proposed_by) and the evidence it cited; that form is for an admin on a signed-in session only (403 for anyone else, an API key and a credential limited to some accounts included) and takes no limit, cursor or relation.
          */
         get: operations["listNotes"];
         put?: never;
@@ -3196,11 +3196,11 @@ export interface components {
             risk_unknown_reason?: string;
             /** @description On the single-asset read of a container image: finding_count and max_score include the findings on the packages it ships. */
             risk_includes_packages?: boolean;
-            /** @description With risk_includes_packages: the package findings rolled in are a floor (risk_lower_bound_reasons), so finding_count and max_score are at least, and a finding on a package not judged may score higher. */
+            /** @description finding_count and max_score are at least (risk_lower_bound_reasons), and a finding on a package not judged may score higher. On a container image (with risk_includes_packages) the package findings rolled in are a floor; on a virtual machine its package CVEs are raised only from a known inventory matched in full, so a host with no package inventory or with a CVE gap may run a vulnerable package no finding names. */
             risk_lower_bound?: boolean;
-            /** @description Why the package rollup is a floor: packages_truncated, inventory_unknown, cve_not_matchable, coverage_gap. */
+            /** @description Why the risk is a floor: packages_truncated, inventory_unknown, cve_not_matchable, coverage_gap. A virtual machine gives inventory_unknown (no complete package inventory) or cve_not_matchable (its packages cannot all be matched; metadata package_cve_gap says why). */
             risk_lower_bound_reasons?: string[];
-            /** @description On a container image whose package findings are not rolled in (risk_known false, every list row): the image's own open findings, the count the list ranks it by. It does not include the findings on the packages it ships. */
+            /** @description On a container image: its own open findings, not counting the findings on the packages it ships. A list row (risk_known false, its package findings not rolled in) ranks the image by it; the single-asset read gives it beside the finding_count that rolls the packages in, so the list and the page state the same number. */
             own_finding_count?: number;
             /** @description Number of open findings on this asset. Meaningful only when risk_known is true. */
             finding_count: number;
@@ -3220,19 +3220,21 @@ export interface components {
             /** @description Single-asset read of a package or a github_repo with SBOM packages: whether the package, or how many of the repository's packages, have been checked against advisories (refresh_osv) yet. Only a checked package has a measured risk: any other state sets risk_known false (its finding_count of 0 is not a clean result), and a repository with any package that is not checked has risk_known false too. Absent for other types. */
             advisory_check?: {
                 /**
-                 * @description checked: advisories were read in full after the package appeared (checked_at). not_checked: the advisory match has not reached it yet. not_checkable: no version to match (an unpinned dependency). other_feed: an ecosystem OSV does not serve (the distro advisory feeds match it, or nothing does). On a repository: not_checked when any package is not checked (in any of those states), checked when every package is.
+                 * @description checked: advisories were read in full after the package appeared (checked_at). not_checked: the advisory match has not reached it yet. not_checkable: no version to match (an unpinned dependency). other_feed: an ecosystem OSV does not serve (the distro advisory feeds match it, or nothing does). release_unknown: a distribution package whose release was not read (an image whose os-release was not read): its advisories are published per release, so it is matched against none. On a repository: not_checked when any package is not checked (in any of those states), checked when every package is.
                  * @enum {string}
                  */
-                state: "checked" | "not_checked" | "not_checkable" | "other_feed" | "unknown";
+                state: "checked" | "not_checked" | "not_checkable" | "other_feed" | "release_unknown" | "unknown";
                 /** Format: date-time */
                 checked_at?: string;
                 reason?: string;
                 /** @description On a repository, the packages its SBOM lists that were judged (at most 2000). */
                 packages?: number;
-                /** @description On a repository, how many of those are not checked against advisories: not_checked, not_checkable or other_feed. */
+                /** @description On a repository, how many of those are not checked against advisories: not_checked, not_checkable, other_feed or release_unknown. */
                 not_checked?: number;
                 /** @description The repository lists more packages than were judged, so not_checked is a floor. */
                 not_checked_lower_bound?: boolean;
+                /** @description The repository lists more packages than its read judges (at most 2000), so packages is a floor: at least that many. Set whenever the read stopped at its bound, whether or not a judged package is unchecked. */
+                packages_lower_bound?: boolean;
             };
             /**
              * @description Deployment environment, classified from env/environment/stage/tier tags (incl. namespaced keys), then metadata, then the Kubernetes namespace, then a named account/project id. "unknown" is a real state (nothing matched, or the evidence conflicted) and is treated as production wherever it guards a change.
@@ -3292,6 +3294,7 @@ export interface components {
             must_fix_count: number;
             /** @description Open findings deduplicated by check id (CVE). */
             issues: number;
+            /** @description False: issues is an exact distinct count even when the issue-key list is capped. */
             issues_at_least: boolean;
         };
         /** @description Where a package or container image is: counts of fresh locations, the running verdict and the top locations. known false means it could not be read (unknown_reason says why); the counts are then not measurements. running is yes when a workload runs an image that ships the package (or the image itself); no only when every location is an image none of which runs and the workload inventory is complete; otherwise unknown with running_why (installed on hosts, whose processes are not collected; only a repository dependency; a workload-inventory gap; or no location recorded). */
@@ -3598,6 +3601,8 @@ export interface components {
             fixed_version?: string;
             severity: string;
             score: number;
+            /** @description False when enrichment is stale or has not run: the score is not a current measurement. */
+            score_known: boolean;
             score_band?: string;
             known_exploited: boolean;
             /** @description False when the suppression lookup failed or is not wired: is_suppressed and exception_expired are then unmeasured. */
@@ -3622,19 +3627,34 @@ export interface components {
             count_at_least: boolean;
             /** @description Why count_at_least is true. packages_truncated: the package list was cut; inventory_unknown: not a complete observation; cve_not_matchable: the packages cannot all be matched against an advisory feed (cve_gap says why); coverage_gap: the image has an open coverage finding (some packages were not matched or inventoried). */
             lower_bound_reasons: ("packages_truncated" | "inventory_unknown" | "cve_not_matchable" | "coverage_gap")[];
-            /** @description Suppressed findings among top; meaningful only when every top row has suppression_known. total includes suppressed findings. */
+            /** @description Suppressed findings among top, measured only when suppressed_known is true. total includes suppressed findings. */
             top_suppressed_count: number;
+            /** @description False when the suppression lookup failed or is not wired: top_suppressed_count 0 is then unmeasured, not "none suppressed". True when top is empty. */
+            suppressed_known: boolean;
             /** @description Open findings on the asset's packages, suppressed ones included. */
             total: number;
             by_severity: {
                 [key: string]: number;
             };
+            /** @description Open findings flagged known-exploited by the CISA KEV catalog; measured only when kev_known is true. */
             known_exploited_count: number;
-            /** @description Open findings enrichment has not scored yet; max_score ignores them. */
+            /** @description False when catalog or finding coverage is unknown. A zero count or false flag then does not mean none are known exploited; kev_unknown_reason says why. */
+            kev_known: boolean;
+            /**
+             * @description Why kev_known is false: the feed is switched off, the catalog has not been recorded, its state is unread or unwired, or coverage of the findings is unmeasured.
+             * @enum {string}
+             */
+            kev_unknown_reason?: "kev_feed_disabled" | "kev_catalog_not_fetched" | "kev_state_unread" | "kev_state_not_wired" | "kev_refresh_incomplete" | "kev_refresh_stale" | "kev_coverage_unmeasured";
+            /**
+             * Format: date-time
+             * @description Last successful KEV refresh, if any; findings created afterward may not have been checked.
+             */
+            kev_refreshed_at: string | null;
+            /** @description Open findings with missing or stale scores; max_score is then a stored, potentially incomplete maximum. */
             unscored_count: number;
             max_score: number;
             max_score_band?: string;
-            /** @description The highest-scoring findings, known-exploited first on a tie. */
+            /** @description The highest-scoring findings, known-exploited first on a tie. A finding with score_known false has no current score. */
             top: components["schemas"]["PackageFindingEntry"][];
         };
         AssetChange: {
@@ -3651,6 +3671,8 @@ export interface components {
             changes: components["schemas"]["AssetChange"][];
             /** @description False when a sweep's changes to the asset were not recorded (a history_gap row among the changes): the rows older than it may no longer be current. */
             complete: boolean;
+            /** @description True when the history exceeds the first 100 stored rows. */
+            truncated: boolean;
         };
         /** @description Either purl, or ecosystem (os or a language ecosystem), name and version. */
         PackageInventoryPackage: {
@@ -3871,6 +3893,10 @@ export interface components {
             mark_asset_id: string;
             /** @description How far back the summaries look. */
             window_days: number;
+            /** @description False: sensor coverage over the window is not measured. */
+            coverage_known: boolean;
+            /** @enum {string} */
+            coverage_unknown_reason: "sensor_coverage_unmeasured";
             events: components["schemas"]["RuntimeEventSummary"][];
             /** @description True when more rules exist than the 50 returned: the list is a lower bound. */
             has_more: boolean;
@@ -4188,6 +4214,8 @@ export interface components {
             /** @description False means no analysis runs. That is not a verdict on any change. */
             enabled: boolean;
             analyses: components["schemas"]["DriftAnalysis"][];
+            /** @description More analyses exist beyond the requested limit. */
+            truncated: boolean;
         };
         AlertIdentifier: {
             input: string;
@@ -4245,6 +4273,8 @@ export interface components {
             title: string;
             severity: string;
             score: number;
+            /** @description False for missing or stale scores. */
+            score_known: boolean;
             check_id: string;
             must_fix_class: string;
             must_fix_reason?: string;
@@ -4402,6 +4432,12 @@ export interface components {
         };
         /** @description The AWS IAM role population split by what each role is FOR. Classes are mutually exclusive and exhaustive, so by_class sums to total. `human_federation` is AWSReservedSSO_*; `workload` is proven by an executes_as, has_role (EC2 instance profile) or federated_access edge (a person's federation excluded); `workload_trust_only` trusts an EKS cluster's OIDC provider with no edge naming the service account (the cluster is not connected); `platform` is AWS/IaC plumbing (service-linked, service-role/, CDK, CloudFormation, Control Tower); `unattributed` is the honest "we do not know who assumes this". */
         IdentityRoles: {
+            /** @description False when some AWS account swept in the last 30 days had its IAM role listing not read in full by its recent sweeps (listed in `accounts_unread`): its roles are missing or from an older listing, so `total`, `by_class` and the workload counts built on them are a lower bound, never "no roles" in that account. */
+            roles_known: boolean;
+            /** @description The swept AWS accounts whose newest complete role listing is missing or trails their newest sweep by more than 8 hours, sorted. */
+            accounts_unread: string[];
+            /** @description Why the role counts are a lower bound. Present only when `roles_known` is false. */
+            roles_unknown_reason?: string;
             total: number;
             by_class: {
                 [key: string]: number;
@@ -4473,8 +4509,12 @@ export interface components {
             total_by_type: {
                 [key: string]: number;
             };
-            /** @description Accounts whose NEWEST identity sighting is already past the threshold — collection has stopped. */
+            /** @description Accounts whose NEWEST identity sighting is already past the threshold — collection has stopped. The 20 largest; see `stale_accounts_truncated`. */
             stale_accounts: components["schemas"]["IdentityStaleAccount"][];
+            /** @description Every stale account, listed or not. */
+            stale_accounts_total: number;
+            /** @description True when `stale_accounts` lists fewer than `stale_accounts_total`. */
+            stale_accounts_truncated: boolean;
         };
         /** @description The identity surface's headline measure. Every headline number is accompanied by the population it excludes and by its staleness, so no narrowing is silent and a stale account cannot inflate a figure the UI calls current. */
         IdentityCensus: {
@@ -4492,12 +4532,12 @@ export interface components {
         /** @enum {string} */
         Severity: "critical" | "high" | "medium" | "low" | "info";
         /**
-         * @description Urgency tier derived from the enriched score: page (critical), high, pipeline (medium), monitor (low). The empty string is a member: a finding that has never been enriched has no band, and the client must be able to distinguish that from a real band rather than from an absent key. Read it with enrichment_state.
+         * @description Urgency tier derived from the enriched score: page (critical), high, pipeline (medium), monitor (low). The empty string is a member: a finding without a current score has no band, including one awaiting rescoring after a KEV update. Read it with enrichment_state.
          * @enum {string}
          */
         ScoreBand: "" | "page" | "high" | "pipeline" | "monitor";
         /**
-         * @description How far enrichment has got on this finding. Exists because every enrichment output uses ""/0 for BOTH "the pipeline ran and the answer is genuinely nothing" and "the pipeline never ran" — so a blank must_fix_class or safety_class is only interpretable alongside this field. `never_enriched` = no enrichment has run, every output is an uninformative zero value. `stale` = enriched longer ago than twice the enrich freshness backstop (48h), so the outputs may reflect an older graph or an older scoring version. `enriched` = recent, and a blank output is a real verdict.
+         * @description How far enrichment has got on this finding. Exists because every enrichment output uses ""/0 for BOTH "the pipeline ran and the answer is genuinely nothing" and "the pipeline never ran" — so a blank must_fix_class or safety_class is only interpretable alongside this field. `never_enriched` = no current score is established, either because enrichment has not run or a KEV update is awaiting rescoring; earlier outputs may still be present. `stale` = enriched longer ago than twice the enrich freshness backstop (48h), so the outputs may reflect an older graph or an older scoring version. `enriched` = recent, and a blank output is a real verdict.
          * @enum {string}
          */
         EnrichmentState: "never_enriched" | "stale" | "enriched";
@@ -4628,6 +4668,8 @@ export interface components {
             by_owner: {
                 [key: string]: number;
             };
+            /** @description False if owner alias groups could not be read; counts may not be folded by alias. */
+            owner_config_known: boolean;
             /** @description Open findings per classified environment (prod, staging, dev, unknown); the `not_enriched` key counts findings enrichment has not stamped yet (not a filter value, and not `unknown`, which is a classified verdict). */
             by_environment: {
                 [key: string]: number;
@@ -4653,6 +4695,10 @@ export interface components {
             top_finding_id?: string;
             /** @description Highest enriched score across the cluster's instances. */
             max_score: number;
+            /** @description False when any instance lacks a current score. */
+            max_score_known: boolean;
+            /** @description Instances with missing or stale scores. */
+            unscored_count: number;
             worst_band?: components["schemas"]["ScoreBand"];
             /** @description Total findings in the cluster. */
             instances: number;
@@ -4670,6 +4716,10 @@ export interface components {
         };
         /** @description Findings grouped by check — one row per check, worst-score first. */
         FindingClusters: {
+            /** @description The page does not include every matching cluster. */
+            truncated: boolean;
+            /** @description Number of matching clusters before pagination. */
+            total_checks: number;
             items: components["schemas"]["FindingCluster"][];
         };
         CostAtRiskResource: {
@@ -4875,6 +4925,12 @@ export interface components {
             code_links_known: boolean;
             /** @description The same check's finding across a Terraform state ownership (defined_in) edge: for a live finding, the IaC findings in the repository that declares the resource, matched by Terraform type and name; for an IaC finding, the live findings on the resources it declares. A declared finding never closes a live one. Absent when code_links_known is false or there are none. */
             code_links?: components["schemas"]["FindingCodeLink"][];
+            /** @description False when the finding's supersessions could not be read (or no reader is wired): superseded_by and supersedes are then absent, which is not the same as there being none. */
+            supersession_known: boolean;
+            /** @description The findings that replace this one: the same check raised again after its resource was re-keyed (a distribution package whose release joined its purl, so one node shared by two releases splits into two). Its suppression, verdict, notes, alert state, reasoning and code-fix links were copied to each. Absent when none. */
+            superseded_by?: string[];
+            /** @description The finding ids this finding replaced, the reverse of superseded_by. Absent when none. */
+            supersedes?: string[];
             where: components["schemas"]["FindingWhere"];
             /** @description Deterministic plain-English risk story built from the graph signals (exposure, blast radius, identity chain, supply-chain path) — the readable 'why this matters (or doesn't)' framing. */
             narrative?: string;
@@ -5075,7 +5131,9 @@ export interface components {
                 /** @description Why the deploying-repo link was graded below high. */
                 source_reason?: string;
                 /** @description Repos holding the strongest deploy link: 0 none, 1 source_repo, more than 1 an unresolved tie (source_repo is then absent). */
-                source_candidates?: number;
+                source_candidates: number;
+                /** @description False when deployment lineage was not read. */
+                source_candidates_known: boolean;
                 /** @description The environment classifier's verdict, which the safety band decides on; environment above carries the same value. */
                 classified_environment?: string;
                 /** @description The evidence the classifier used. */
@@ -5123,7 +5181,9 @@ export interface components {
                 title?: string;
                 /** @description The peer's own detection severity, as its page shows it; score_band is its enriched score's band. */
                 severity?: string;
-                score?: number;
+                score: number;
+                /** @description False for missing or stale scores. */
+                score_known: boolean;
                 score_band?: string;
             }[];
         };
@@ -5387,6 +5447,12 @@ export interface components {
             /** @description The blob SHA of the context file the claim was read from. */
             anchor?: string;
         };
+        NoteRelationPage: {
+            notes: components["schemas"]["Note"][];
+            count: number;
+            truncated: boolean;
+            next_cursor?: string;
+        };
         AddNoteRequest: {
             subject_kind: components["schemas"]["NoteSubjectKind"];
             subject_id: string;
@@ -5453,8 +5519,10 @@ export interface components {
             suggestions: components["schemas"]["NoteSuggestion"][];
             /** @description Pass as cursor for the next page; absent on the last page. */
             next_cursor?: string;
-            /** @description Accounts read in this page whose attribution could not be read. */
+            /** @description Accounts in this page whose attribution was missing, stale or truncated. */
             unread_accounts: string[];
+            /** @description False when any account in this page has missing, stale or truncated attribution. */
+            suggestions_known: boolean;
         };
         NoteGap: {
             /** @enum {string} */
@@ -5464,13 +5532,17 @@ export interface components {
             account: string;
             /** @description Fix-location lookups over the window that found nothing. */
             lookups: number;
-            /** @description Distinct credentials that looked it up (at most 8 for any one day). */
+            /** @description Distinct retained credentials that looked it up; a lower bound when credentials_at_least is true. */
             credentials: number;
+            /** @description A daily credential list reached its cap, so the count may be incomplete. */
+            credentials_at_least: boolean;
             suggestion: components["schemas"]["NoteSuggestion"] | null;
         };
         NoteGaps: {
             window_days: number;
             min_credentials: number;
+            /** @description True when more than 50 gaps matched. */
+            truncated: boolean;
             gaps: components["schemas"]["NoteGap"][];
             /** @description False when the suggestions could not be read; a gap without one then says nothing. */
             suggestions_known: boolean;
@@ -5731,6 +5803,10 @@ export interface components {
             truth_case?: components["schemas"]["TruthCase"];
         };
         TruthRecheck: {
+            /** @description Number of matching cases before applying the limit. */
+            total_cases: number;
+            /** @description True when the limit excluded matching cases. */
+            truncated: boolean;
             pass: number;
             fail: number;
             unknown: number;
@@ -5980,6 +6056,10 @@ export interface components {
             audit: components["schemas"]["DecisionAuditRow"][];
             /** @description False when the run's audit rows could not be read — an empty audit list is then not "no rows". */
             audit_known: boolean;
+            /** @description More audit rows exist after this page. */
+            audit_truncated: boolean;
+            /** @description Cursor for the next audit page; absent when complete. */
+            next_cursor?: string;
         };
         DecisionExecutionRequest: {
             /** @description Values for the plan's inputs — parameters the finding does not carry. Any other key is rejected. */
@@ -6069,16 +6149,22 @@ export interface components {
             until: string;
             /** @description LLM_MONTHLY_BUDGET_USD — the cap on ALL spend this month, which gates background work (reasoning, adjudication, CT triage, agents). 0 means unlimited. */
             monthly_budget_usd: number;
+            /** @description Whether a monthly budget is set. False with monthly_budget_usd 0 means unlimited, never nothing left. */
+            monthly_budget_configured: boolean;
             /** @description LLM_INTERACTIVE_MONTHLY_BUDGET_USD — the cap on interactive spend only (chat, NL graph query, decision refine). Background spend never counts against it. 0 means unlimited. */
             interactive_budget_usd: number;
             /** @description LLM_USER_DAILY_BUDGET_USD — the cap on one user's interactive spend per UTC day. 0 means unlimited. */
             user_daily_budget_usd: number;
             /** @description LLM_USER_MONTHLY_BUDGET_USD — the cap on one user's interactive spend per calendar month. 0 means unlimited. */
             user_monthly_budget_usd: number;
-            /** @description Estimated spend this month across every purpose. */
+            /** @description Recorded estimated spend across every purpose; a lower bound when unrecorded_known is false. */
             spent_usd: number;
+            /** @description Recorded interactive spend; a lower bound when unrecorded_known is false. */
             interactive_spent_usd: number;
+            /** @description Recorded background spend; a lower bound when unrecorded_known is false. */
             background_spent_usd: number;
+            /** @description False because failed ledger writes are held in process memory and may be lost on restart or belong to another process. */
+            unrecorded_known: boolean;
             /** @description Spend this process could not write to the ledger. It still counts against the budgets; non-zero means the ledger is understating. */
             unrecorded_usd: number;
             /** @description Models with calls this month that were charged at the deliberately high fallback price, from what each call stored, so calls made before a model was added to LLM_PRICES are included. Partial when price_source_known is false: calls recorded before the price source was stored are not in it. */
@@ -6148,6 +6234,15 @@ export interface components {
             detected_at: string;
         };
         KEVAdditions: {
+            /** @description False if the most recent refresh did not complete. */
+            kev_known: boolean;
+            /** @enum {string} */
+            kev_unknown_reason?: "kev_feed_disabled" | "kev_catalog_not_fetched" | "kev_state_unread" | "kev_state_not_wired" | "kev_refresh_incomplete" | "kev_refresh_stale";
+            /**
+             * Format: date-time
+             * @description Last successful refresh, if any.
+             */
+            kev_refreshed_at: string | null;
             additions: components["schemas"]["KEVAddition"][];
         };
         /** @description One pending decision cluster (check + action class) awaiting a verdict. */
@@ -6207,12 +6302,14 @@ export interface components {
             next_cursor?: string;
             /** @description The queue could not place the cursor (garbled, or ranked by the other order), so this page resumed at its position or the start. */
             cursor_stale?: boolean;
-            /** @description The scan read fewer pending decisions than exist (decisions_read below decisions_total): clusters of the lowest-ranked action classes may be missing, or short of some of their findings. action_class narrows the scan ahead of its cap. */
+            /** @description The scan read fewer pending decisions than exist (decisions_read below decisions_total, or it resumed from scan_cursor): clusters of the lowest-ranked action classes and least urgent decisions may be missing, or short of some of their findings. The scan ranks by action class, then must-fix, score band and score, then oldest first, and drops decisions a verdict covers or whose finding closed before its cap. action_class narrows the scan ahead of its cap. */
             truncated: boolean;
             /** @description Pending decisions in the asked action class (all of them when none is asked), including any a standing verdict already covers. */
             decisions_total: number;
-            /** @description Pending decisions the scan read. */
+            /** @description Pending decisions the scan read, kept or dropped. */
             decisions_read: number;
+            /** @description Present when the scan stopped at its cap with decisions left. Passed as scan_cursor, it builds the queue from the decisions after the ones this scan read. */
+            next_scan_cursor?: string;
         };
         /** @description The decision queue's counts. verdicts <= proposals. truncated, decisions_total and decisions_read are the queue's: the counts cover the pending decisions its capped scan read, so when truncated is true both proposals and verdicts are floors (proposals_lower_bound, verdicts_lower_bound). */
         QueueSummary: {
@@ -6419,6 +6516,8 @@ export interface components {
             title: string;
             severity: string;
             score: number;
+            /** @description False for missing or stale scores. */
+            score_known: boolean;
             score_band: string;
             must_fix_class: string;
             must_fix_reason: string;
@@ -6982,6 +7081,10 @@ export interface components {
             scope_reads_total?: number;
             /** @description The scope reads could not be read; not the same as none. */
             scope_reads_unknown?: boolean;
+            /** @description On the list, the AWS account an enabled AWS connector reads. Absent for other connectors. */
+            account_id?: string;
+            /** @description On the list, an enabled AWS connector whose account could not be resolved (the lookup failed or its config names none): unknown, not none. */
+            account_unknown?: boolean;
             /** @description AWS regions an admin excluded (the excluded_regions config key, a comma-separated list of region names, also accepted on an aws_org connector for its accounts): not collected, a known coverage gap Posture names. Inventory read there before stays as last known and is not retired, and its findings do not fail a control. */
             excluded_regions?: string[];
             /** @description AWS regions excluded as unreachable: unreachable from the collector's network on every sync for more than 24 hours, and nothing collected from them, whether or not they were read in full before. The sync no longer counts them as partial and reconciles the regions it read; Posture names them as a coverage gap. Inventory read there before stays as last known and is not retired. An admin fixes the egress, or adds the region to excluded_regions to leave it out for good. */
@@ -7073,6 +7176,18 @@ export interface components {
             last_seen_at: string;
             /** Format: date-time */
             status_changed_at: string;
+        };
+        OrgAccountListing: {
+            accounts: components["schemas"]["OrgAccount"][];
+            /** @description True if the latest discovery succeeded and discovery is enabled. */
+            discovery_known: boolean;
+            /**
+             * Format: date-time
+             * @description Last successful discovery, or null if none.
+             */
+            discovered_at: string | null;
+            /** @description Why discovery is unknown; empty when known. */
+            reason: string;
         };
         OrgMemberCheck: {
             account_id: string;
@@ -7665,6 +7780,10 @@ export interface components {
             currency: string;
             /** @description False: no spend is stored for any account, so every figure is unknown. */
             collected: boolean;
+            /** @description False if no spend is stored, a connector is unpriced, or a connector has stale spend. */
+            totals_complete: boolean;
+            /** @description Why totals are incomplete; absent when complete. */
+            partial_reason?: string;
             window_days: number;
             /** Format: date */
             window_start?: string;
@@ -9683,9 +9802,9 @@ export interface operations {
                 claims?: "all" | "proposed";
                 /** @description With claims=proposed, agent (the default) lists the proposals of agents and imports; file lists the leads read from repos' context files, apart so they cannot push the others out of the page. */
                 origin?: "agent" | "file";
-                /** @description Page size for claims=all, 1 to 200; default 100. */
+                /** @description Page size for claims=all (default 100) or relation (default 200), 1 to 200. */
                 limit?: number;
-                /** @description The X-Next-Cursor of the previous page of a claims=all listing. */
+                /** @description The previous page's cursor for claims=all or relation. */
                 cursor?: string;
             };
             header?: never;
@@ -9702,7 +9821,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Note"][];
+                    "application/json": components["schemas"]["Note"][] | components["schemas"]["NoteRelationPage"];
                 };
             };
             400: components["responses"]["BadRequest"];
@@ -10117,6 +10236,8 @@ export interface operations {
                 status?: string;
                 finding_id?: string;
                 limit?: number;
+                /** @description A previous page's next_cursor, to read the rows after it. */
+                cursor?: string;
             };
             header?: never;
             path?: never;
@@ -10124,13 +10245,19 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Proposals, newest first. */
+            /** @description Proposals, newest first, each with its reviews. truncated true means more exist past the page; pass next_cursor back as cursor to read them. */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AgentProposal"][];
+                    "application/json": {
+                        items: components["schemas"]["AgentProposal"][];
+                        /** @description More proposals exist past this page. */
+                        truncated: boolean;
+                        /** @description Reads the next page; absent when nothing more exists. */
+                        next_cursor?: string;
+                    };
                 };
             };
             400: components["responses"]["BadRequest"];
@@ -10238,6 +10365,8 @@ export interface operations {
                 /** @description Comma-separated statuses (open, claimed, done, cancelled); empty is all. */
                 status?: string;
                 limit?: number;
+                /** @description A previous page's next_cursor, to read the rows after it. */
+                cursor?: string;
             };
             header?: never;
             path?: never;
@@ -10245,13 +10374,19 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Work items, newest first. */
+            /** @description Work items, newest first. truncated true means more exist past the page; pass next_cursor back as cursor to read them. */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AgentWorkItem"][];
+                    "application/json": {
+                        items: components["schemas"]["AgentWorkItem"][];
+                        /** @description More work items exist past this page. */
+                        truncated: boolean;
+                        /** @description Reads the next page; absent when nothing more exists. */
+                        next_cursor?: string;
+                    };
                 };
             };
             400: components["responses"]["BadRequest"];
@@ -10884,7 +11019,10 @@ export interface operations {
     };
     getDecisionExecutionPlan: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The previous audit page's next_cursor. */
+                cursor?: string;
+            };
             header?: never;
             path: {
                 id: components["parameters"]["IdPath"];
@@ -10902,6 +11040,7 @@ export interface operations {
                     "application/json": components["schemas"]["DecisionExecutionPlan"];
                 };
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
@@ -11197,6 +11336,8 @@ export interface operations {
                 limit?: number;
                 /** @description next_cursor of the previous page. It holds the sort values of the page's last cluster, and the next page starts at the first cluster that sorts after them, so a cluster that moved meanwhile is read again rather than any skipped. A cursor the queue cannot place (garbled, or from the other order) starts over with cursor_stale true. */
                 cursor?: string;
+                /** @description next_scan_cursor of a previous response for the same action_class: the queue is built from the pending decisions after the ones that scan read, so decisions past the scan cap are readable. The cursor is a position in the scan order, not a snapshot: a decision re-decided between two reads (a new priority or decision time) can move across it and be read again, or not again, by the next page. One the queue did not issue, or issued for another action_class, 400s. */
+                scan_cursor?: string;
             };
             header?: never;
             path?: never;
@@ -12145,7 +12286,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["OrgAccount"][];
+                    "application/json": components["schemas"]["OrgAccountListing"];
                 };
             };
             400: components["responses"]["BadRequest"];
@@ -12297,8 +12438,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
+                        /** @description False when the latest CT scan was not completed for all current monitored domains. */
+                        scan_known: boolean;
+                        scan_unknown_reason?: string;
                         candidates: components["schemas"]["PhishingCandidate"][];
                         total: number;
+                        /** @description Whether phishing monitoring runs: false when no domain is monitored, so the CT-log scan has nothing to match and total 0 is not "no phishing domains". */
+                        monitoring: boolean;
+                        /** @description Present when monitoring is false: why it is not running. */
+                        monitoring_reason?: string;
                     };
                 };
             };
@@ -13054,6 +13202,10 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
+                        /** @description False when collection is disabled, unrecorded, failed or has no stored snapshots. */
+                        collection_known: boolean;
+                        /** @description The requested connector when collection is unknown. */
+                        uncovered_connectors: string[];
                         items: components["schemas"]["CostAnomaly"][];
                     };
                 };

@@ -105,7 +105,13 @@ export function AwsOrgPanel({ connector, isAdmin }: { connector: Connector; isAd
       {test.data && <TestReport report={test.data} />}
       {showAccounts && accounts.isLoading && <Loading />}
       {showAccounts && accounts.isError && <ErrorNote message={(accounts.error as Error).message} />}
-      {showAccounts && accounts.data && <AccountList accounts={accounts.data} />}
+      {showAccounts && accounts.data && (
+        <>
+          {!accounts.data.discovery_known && <ErrorNote message={`Account discovery is unknown (${accounts.data.reason}); shown accounts are last-known state.`} />}
+          {accounts.data.discovered_at && <p className="text-[11px] text-text-3">Last successful discovery: {timeAgo(accounts.data.discovered_at)}</p>}
+          <AccountList accounts={accounts.data.accounts} />
+        </>
+      )}
     </div>
   );
 }

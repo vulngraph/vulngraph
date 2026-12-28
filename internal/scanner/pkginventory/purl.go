@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
+	purlpkg "github.com/vulngraph/vulngraph/internal/purl"
 )
 
 // purlEcosystemType maps an OSV ecosystem to its purl type. OS ecosystems
@@ -14,12 +15,9 @@ import (
 // VM through its OS inventory, in a container image and in a repo SBOM all
 // collapse to ONE node.
 //
-// Keyed on the ecosystem FAMILY, not the OSV ecosystem string: OSV distro
-// ecosystems are release-qualified ("Debian:12", "Alpine:v3.19") but the purl —
-// which is the package asset's node id — deliberately is not. Two hosts on
-// different Debian releases carrying the same package version are running the
-// same package, and re-keying nodes per release would fork the graph and orphan
-// every package asset already in ClickHouse.
+// Keyed on the ecosystem FAMILY: the release an OSV distro ecosystem names
+// ("Debian:12", "Alpine:v3.19") is carried as the purl's distro qualifier
+// (distroQualifier), not in its type or namespace.
 var purlEcosystemType = map[string]struct {
 	typ   string
 	scope string // distro namespace for OS packages ("" for language packages)
@@ -61,6 +59,15 @@ func ecosystemFamily(ecosystem string) string {
 // package still gets a stable id — an unmapped ecosystem is degraded coverage,
 // never a dropped package.
 //
+// A distribution package's release is part of its identity, as the purl spec's
+// distro qualifier: pkg:deb/debian/libbrotli1@1.0.9-2+deb12u1?distro=debian-12.
+// The same version string can ship in two releases whose advisories differ,
+// while a node carries one ecosystem and one set of findings: without the
+// release in the id, the node's ecosystem was whichever producer wrote it last,
+// and an image on one release inherited the findings matched for another. A
+// package whose release was not read keeps the unqualified id, and its
+// advisories are not matched at all (distro.ReleaseUnknown).
+//
 // internal/scanner/imagevuln mints its node ids through this function too, and
 // it has to stay that way: the purl is the node key, so any divergence forks one
 // package into two graph nodes and makes "where is this package used" answer for
@@ -70,11 +77,37 @@ func PURL(p InstalledPackage) string {
 	if m, ok := purlEcosystemType[ecosystemFamily(p.Ecosystem)]; ok {
 		name, version := PURLName(m.typ, p.Name), PURLVersion(m.typ, p.Version)
 		if m.scope != "" {
-			return fmt.Sprintf("pkg:%s/%s/%s@%s", m.typ, m.scope, name, version)
+			purl := fmt.Sprintf("pkg:%s/%s/%s@%s", m.typ, m.scope, name, version)
+			if q := distroQualifier(m.scope, p.Ecosystem); q != "" {
+				purl += "?" + purlpkg.DistroKey + "=" + q
+			}
+			return purl
 		}
 		return fmt.Sprintf("pkg:%s/%s@%s", m.typ, name, version)
 	}
 	return fmt.Sprintf("pkg:generic/%s/%s@%s", strings.ToLower(p.Ecosystem), strings.ToLower(p.Name), p.Version)
+}
+
+// distroQualifier is the release an OS ecosystem names, as a purl qualifier
+// value: "Debian:12" → "debian-12", "Ubuntu:22.04:LTS" → "ubuntu-22.04-lts",
+// "openSUSE:Leap 15.5" → "opensuse-leap-15.5". It keeps everything after the
+// family, so two OSV ecosystems never share a node. "" for an ecosystem that
+// names no release (a rolling distribution, or a release that was not read).
+func distroQualifier(scope, ecosystem string) string {
+	_, release, ok := strings.Cut(ecosystem, ":")
+	if !ok || release == "" {
+		return ""
+	}
+	slug := strings.Map(func(r rune) rune {
+		switch {
+		case r >= 'a' && r <= 'z', r >= '0' && r <= '9', r == '.', r == '-', r == '_':
+			return r
+		case r >= 'A' && r <= 'Z':
+			return r + ('a' - 'A')
+		}
+		return '-'
+	}, release)
+	return scope + "-" + slug
 }
 
 // PURLName canonicalises a package name into the form the repo SBOM collector

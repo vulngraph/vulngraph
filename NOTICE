@@ -25,8 +25,10 @@ their source is available from the upstream locations given there.
 
 Vulngraph fetches vulnerability data at runtime from the sources below and does
 not redistribute it, except for the small trimmed excerpts kept as test
-fixtures (internal/intel/osv/testdata, internal/intel/updateinfo/testdata).
-Each source's own terms apply to its data.
+fixtures (internal/intel/osv/testdata, internal/intel/updateinfo/testdata)
+and the recorded OSV test corpus (internal/invariants/corpus). Each source's
+own terms apply to its data; the NOTICE file in each of those directories
+gives the per-source licence and attribution.
 
   OSV.dev (https://osv.dev), Google — aggregated advisories, including:
     Red Hat security data (https://security.access.redhat.com/data/),

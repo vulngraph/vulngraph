@@ -36,7 +36,13 @@ func unreadClassicLB(a asset.Asset) bool {
 // or a Classic Load Balancer whose registrations were not read.
 // filterEngineAssets keeps such a row so the snapshot path sees it too.
 func overlayTargetGroup(a asset.Asset) bool {
-	return unreadTargetGroup(a) || (a.Type == lbTargetGroupType && a.Metadata["target_type"] == "ip") || unreadClassicLB(a)
+	return unreadTargetGroup(a) || ipTargetGroup(a) || unreadClassicLB(a)
+}
+
+// ipTargetGroup reports a target group that registers IP targets, whose
+// addresses behindUnreadTargets resolves.
+func ipTargetGroup(a asset.Asset) bool {
+	return a.Type == lbTargetGroupType && a.Metadata["target_type"] == "ip"
 }
 
 // behindUnreadTargets returns the assets an internet-reachable load balancer

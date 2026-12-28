@@ -126,6 +126,30 @@ func TestBlastRadius_EmptyWalkFromAnAWSIdentityIsAFloor(t *testing.T) {
 	vm, err := svc.BlastRadius(t.Context(), "vm", 0)
 	require.NoError(t, err)
 	assert.Empty(t, vm.LowerBound, "a VM that reaches nothing is a measured zero")
+	vmOut, err := svc.BlastRadiusDir(t.Context(), "vm", 0, DirOut)
+	require.NoError(t, err)
+	assert.Empty(t, vmOut.LowerBound, "a VM is no blast sink, so its structural walk is measured too")
+}
+
+// The structural walks from a seed the attacker walk calls unmeasured (a
+// blast sink) are a floor in every direction, never a measured 0.
+func TestBlastRadiusDir_SinkSeedIsAFloorEveryWay(t *testing.T) {
+	repo := newFakeRepo()
+	repo.assets["secret"] = Asset{ID: "secret", Type: "secretsmanager_secret", Provider: "aws"}
+	svc := NewService(repo)
+	_, err := svc.BlastRadiusDir(t.Context(), "secret", 0, DirAttack)
+	require.NotEmpty(t, BlastUnmeasuredReason(err), "the attacker walk does not measure a sink")
+	for _, dir := range []Direction{DirOut, DirBoth} {
+		br, err := svc.BlastRadiusDir(t.Context(), "secret", 0, dir)
+		require.NoError(t, err)
+		assert.Contains(t, br.LowerBound, graphschema.BlastSinkReason("secretsmanager_secret", "secret"), dir)
+	}
+	// A VPC only contains what it holds: every structural edge is recorded,
+	// so its out walk is complete, never "at least".
+	repo.assets["vpc-1"] = Asset{ID: "vpc-1", Type: "vpc", Provider: "aws"}
+	br, err := svc.BlastRadiusDir(t.Context(), "vpc-1", 0, DirOut)
+	require.NoError(t, err)
+	assert.Empty(t, br.LowerBound)
 }
 
 // Nothing modelled reaching a cloud bucket is not "nobody reaches it": an
@@ -137,14 +161,16 @@ func TestBlastRadius_InwardWalkOfACloudResourceIsALowerBound(t *testing.T) {
 	repo.assets["org/app"] = Asset{ID: "org/app", Type: "github_repo", Provider: "github"}
 	svc := NewService(repo)
 
-	for _, dir := range []Direction{DirIn, DirBoth} {
-		br, err := svc.BlastRadiusDir(t.Context(), "bucket", 0, dir)
-		require.NoError(t, err)
-		assert.Equal(t, graphschema.BlastInwardNote, br.LowerBound, dir)
-	}
-	br, err := svc.BlastRadiusDir(t.Context(), "bucket", 0, DirOut)
+	br, err := svc.BlastRadiusDir(t.Context(), "bucket", 0, DirIn)
 	require.NoError(t, err)
-	assert.Empty(t, br.LowerBound, "outward, a bucket holds no identity")
+	assert.Equal(t, graphschema.BlastInwardNote, br.LowerBound)
+	br, err = svc.BlastRadiusDir(t.Context(), "bucket", 0, DirBoth)
+	require.NoError(t, err)
+	assert.Contains(t, br.LowerBound, graphschema.BlastInwardNote)
+	br, err = svc.BlastRadiusDir(t.Context(), "bucket", 0, DirOut)
+	require.NoError(t, err)
+	assert.Equal(t, graphschema.BlastSinkReason("s3_bucket", "bucket"), br.LowerBound,
+		"outward, what a bucket's contents unlock is unmeasured, as the attacker walk says")
 	br, err = svc.BlastRadiusDir(t.Context(), "org/app", 0, DirIn)
 	require.NoError(t, err)
 	assert.Empty(t, br.LowerBound)

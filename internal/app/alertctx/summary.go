@@ -33,7 +33,7 @@ func finish(ac *AssetContext) {
 	if len(where) > 0 {
 		head += " (" + strings.Join(where, ", ") + ")"
 	}
-	parts := []string{head, riskSentence(a)}
+	parts := []string{head, riskSentence(a, ac.Findings)}
 
 	switch {
 	case !ac.Exposure.Known:
@@ -152,11 +152,27 @@ func resultSummary(r Result) string {
 	return s + "."
 }
 
-// riskSentence names the score's source: a stored score has not been raised by
-// what the asset can reach, so it must not read as the propagated one.
-func riskSentence(a AssetSummary) string {
-	if a.RiskScoreSource == RiskSourceEngine {
-		return fmt.Sprintf("propagated risk score %d/100", a.RiskScore)
+// riskSentence leads with the asset's worst open finding score, the number
+// investigate_resource and the finding pages state, then the graph-propagated
+// score. A propagated score is unmeasured, never 0, when the graph engine does
+// not serve one (only the stored, pre-propagation score was read), or when it
+// is below the worst open finding: propagation only raises a score, so one
+// below the asset's own finding does not count that finding.
+func riskSentence(a AssetSummary, f Findings) string {
+	var worst string
+	switch {
+	case !f.Known:
+		worst = "worst open finding score unmeasured"
+	case len(f.Top) == 0:
+		worst = "no open finding scored"
+	default:
+		worst = fmt.Sprintf("worst open finding score %d/100", f.Top[0].Score)
 	}
-	return fmt.Sprintf("stored risk score %d/100 (not graph-propagated)", a.RiskScore)
+	switch {
+	case a.RiskScoreSource != RiskSourceEngine:
+		return worst + fmt.Sprintf("; propagated risk score unmeasured (the graph engine does not serve this asset; its stored score is %d/100)", a.RiskScore)
+	case f.Known && len(f.Top) > 0 && a.RiskScore < f.Top[0].Score:
+		return worst + fmt.Sprintf("; propagated risk score unmeasured (the graph engine's %d/100 does not count this asset's own findings)", a.RiskScore)
+	}
+	return worst + fmt.Sprintf("; propagated risk score %d/100", a.RiskScore)
 }

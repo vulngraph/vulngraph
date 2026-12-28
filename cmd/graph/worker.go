@@ -128,13 +128,13 @@ func worker(ctx context.Context, getenv func(string) string) error {
 		return fmt.Errorf("worker: tracing: %w", err)
 	}
 	defer func() { _ = shutdownTracing(context.Background()) }()
-	capacity := worklimit.NewContainer()
+	capacity := newWorkerCapacity()
 	capacity.Refresh()
 	metrics.RegisterWorkerCapacity(capacity.Status)
 	capacityCtx, stopCapacity := context.WithCancel(ctx)
 	defer stopCapacity()
 	safego(capacityCtx, "worker-capacity", func() { capacity.Monitor(capacityCtx) })
-	connectorSvc := connector.NewService(connector.NewPGRepo(pool), cipher).WithOrgDiscoverer(newAWSOrgDiscoverer())
+	connectorSvc := connector.NewService(connector.NewPGRepo(pool), cipher).WithOrgDiscoverer(newOrgDiscoverer())
 
 	// liveAWS makes real-time AWS API calls (IAM GetRole, …) using a connector's
 	// stored credentials. It is the only instance: connector roles trust only
@@ -227,6 +227,9 @@ func worker(ctx context.Context, getenv func(string) string) error {
 	// A repository whose default-branch tree is unchanged since its last
 	// complete read is re-emitted from its stored derivation, not re-fetched.
 	ghCollector.SetDerivationStore(repocache.NewPGRepo(pool))
+	if overrideCollectors != nil {
+		overrideCollectors(registry)
+	}
 
 	findingSvc := finding.NewService(finding.NewCHRepo(ch)).WithResolveObserver(enrichcache.NewService(enrichcache.NewPGRepo(pool)))
 
@@ -601,6 +604,7 @@ func worker(ctx context.Context, getenv func(string) string) error {
 		EnrichMaxAge:         enrichMaxAge(ctx, getenv),
 		Forget:               forgetSvc,
 		Suppress:             suppressSvc,
+		Supersede:            supersedeService(pool),
 		Notes:                noteSvc,
 		Claims:               noteSvc,
 		ContextClaims:        noteSvc,
@@ -617,9 +621,10 @@ func worker(ctx context.Context, getenv func(string) string) error {
 		Respond:       respondSvc,
 		// Plans decided under an older reasoning logic version are re-decided
 		// hourly, bounded, within the reasoning budget.
-		StaleReasoning: reasonCache,
-		LLMBudget:      llmUsage,
-		Reasoning:      llmClient != nil,
+		StaleReasoning:  reasonCache,
+		QueuePriorities: governSvc,
+		LLMBudget:       llmUsage,
+		Reasoning:       llmClient != nil,
 		// The outbound intel feeds: each is nil when switched off (worker_feeds.go).
 		KEVFetcher:   kevFetcher(feeds),
 		KEVAdditions: kevwatch.NewService(kevwatch.NewPGRepo(pool)),
@@ -690,6 +695,19 @@ func worker(ctx context.Context, getenv func(string) string) error {
 	log.FromContext(ctx).Info().Msg("graph worker started")
 	// A quiet worker still logs a run's folded finding_scored tail.
 	safego(ctx, "scored-lines", func() { scoredLines.Run(ctx) })
+	// Pending decisions recorded before their queue priority (migration 00076)
+	// sort first in the review queue until stamped; idempotent, so every
+	// worker start may run it.
+	safego(ctx, "queue-priority-backfill", func() {
+		n, err := governSvc.BackfillQueuePriorities(ctx)
+		if err != nil {
+			log.FromContext(ctx).Warn().Err(err).Int("stamped", n).Msg("govern: queue priority backfill stopped; the next worker start resumes it")
+			return
+		}
+		if n > 0 {
+			log.FromContext(ctx).Info().Int("stamped", n).Msg("govern: queue priorities backfilled")
+		}
+	})
 
 	// Turn the partial-correlate invalidations sync completions record in
 	// Postgres into a few CorrelateArgs jobs per burst — see

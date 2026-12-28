@@ -41,9 +41,11 @@ const readWindowDays = int(Retention / (24 * time.Hour))
 
 // AssetEventsResponse is one asset's per-rule summaries over the read window.
 type AssetEventsResponse struct {
-	AssetID    string      `json:"asset_id"`
-	WindowDays int         `json:"window_days"`
-	Events     []AssetView `json:"events"`
+	AssetID               string      `json:"asset_id"`
+	WindowDays            int         `json:"window_days"`
+	Events                []AssetView `json:"events"`
+	CoverageKnown         bool        `json:"coverage_known"`
+	CoverageUnknownReason string      `json:"coverage_unknown_reason"`
 	// HasMore is true when rules beyond Events exist: Events is then a lower bound.
 	HasMore bool `json:"has_more"`
 	// ExpectationsKnown is false when the expected marks could not be read: no
@@ -106,7 +108,7 @@ func (h *Handler) GetAsset(w http.ResponseWriter, r *http.Request) {
 		writeReadError(w, r, err)
 		return
 	}
-	writeJSON(r.Context(), w, http.StatusOK, AssetEventsResponse{AssetID: id, WindowDays: readWindowDays, Events: AssetViews(page.Rules), HasMore: page.More, ExpectationsKnown: page.ExpectationsKnown, MarkAssetID: page.MarkAssetID, Impact: page.Impact.View()})
+	writeJSON(r.Context(), w, http.StatusOK, AssetEventsResponse{AssetID: id, WindowDays: readWindowDays, Events: AssetViews(page.Rules), CoverageKnown: false, CoverageUnknownReason: "sensor_coverage_unmeasured", HasMore: page.More, ExpectationsKnown: page.ExpectationsKnown, MarkAssetID: page.MarkAssetID, Impact: page.Impact.View()})
 }
 
 // GetUnmatched serves GET /api/runtime-events/unmatched?cluster=...

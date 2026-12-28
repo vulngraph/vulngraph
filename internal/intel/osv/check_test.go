@@ -67,6 +67,11 @@ func TestCheckReader_PackageStates(t *testing.T) {
 		{"unpinned", npm("left-pad", "0.0.0", scan), asset.AdvisoryNotCheckable},
 		{"a feed OSV does not serve", asset.Asset{ID: "pkg:rpm/amzn/openssl@3", Type: "package",
 			Metadata: map[string]string{"ecosystem": "Amazon Linux:2023", "package": "openssl", "version": "3.0.8"}}, asset.AdvisoryOtherFeed},
+		// The release-less ecosystem is every release's advisories at once.
+		{"a distribution package whose release was not read", asset.Asset{ID: "pkg:deb/debian/libbrotli1@1.0.9-2+deb12u1", Type: "package",
+			Metadata: map[string]string{"ecosystem": "Debian", "package": "libbrotli1", "version": "1.0.9-2+deb12u1"}}, asset.AdvisoryReleaseUnknown},
+		{"ubuntu likewise", asset.Asset{ID: "pkg:deb/ubuntu/curl@7.81.0-1", Type: "package",
+			Metadata: map[string]string{"ecosystem": "Ubuntu", "package": "curl", "version": "7.81.0-1"}}, asset.AdvisoryReleaseUnknown},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, ok, err := r.AdvisoryCheck(t.Context(), tc.pkg)

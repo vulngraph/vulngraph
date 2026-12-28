@@ -137,12 +137,15 @@ type AssetResponse struct {
 	// RiskIncludesPackages: finding_count and max_score count the findings
 	// on the packages the image ships (the single-asset read).
 	RiskIncludesPackages bool `json:"risk_includes_packages,omitempty"`
-	// RiskLowerBound: the package findings rolled in are a floor, for the
-	// RiskLowerBoundReasons; finding_count and max_score are at least.
+	// RiskLowerBound: finding_count and max_score are at least, for the
+	// RiskLowerBoundReasons: an image's package findings rolled in are a
+	// floor, or a virtual machine's package CVEs were not all matchable
+	// (HostRiskLowerBounds).
 	RiskLowerBound        bool     `json:"risk_lower_bound,omitempty"`
 	RiskLowerBoundReasons []string `json:"risk_lower_bound_reasons,omitempty"`
-	// OwnFindingCount is a container image's own open findings on a list
-	// row, where its package findings are not rolled in (risk_known false):
+	// OwnFindingCount is a container image's own open findings: on a list
+	// row, where its package findings are not rolled in (risk_known false),
+	// and beside the rolled-in risk on the single-asset read (WithOwnFindings):
 	// the count it is ranked by, which does not include its packages.
 	OwnFindingCount *int              `json:"own_finding_count,omitempty"`
 	FindingCount    int               `json:"finding_count"`
@@ -290,6 +293,7 @@ func (h *Handler) Get(w http.ResponseWriter, r *http.Request) {
 	risk, riskKnown := h.riskFor(r.Context(), []string{id})
 	own := FoldPackageRisk(r.Context(), h.packageRisk, a, risk[id], riskKnown)
 	resp := ApplyAdvisoryCheck(r.Context(), h.advisories, a, NewDetailResponse(a, own, riskKnown, owner, tier, why))
+	resp = WithOwnFindings(resp, a, risk[id], riskKnown)
 	resp.InternetReach = ReadInternetReach(r.Context(), h.reach, a.ID)
 	writeJSON(r.Context(), w, http.StatusOK, resp)
 }
@@ -328,7 +332,7 @@ type changeResponse struct {
 // Route: GET /api/assets/{id}/changes.
 func (h *Handler) Changes(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	changes, err := h.svc.ChangeLog(r.Context(), id, 100)
+	changes, truncated, err := h.svc.ChangeLogPage(r.Context(), id, 100)
 	if err != nil {
 		log.FromContext(r.Context()).Error().Err(err).Str("asset_id", id).Msg("asset change log failed")
 		errs.WriteHTTPError(w, errs.Internal("failed to load change history"))
@@ -343,7 +347,7 @@ func (h *Handler) Changes(w http.ResponseWriter, r *http.Request) {
 	}
 	// complete is false when a sweep's changes were not recorded (a
 	// history_gap row): the rows older than it may not be current.
-	writeJSON(r.Context(), w, http.StatusOK, map[string]any{"changes": out, "complete": HistoryComplete(changes)})
+	writeJSON(r.Context(), w, http.StatusOK, map[string]any{"changes": out, "complete": HistoryComplete(changes), "truncated": truncated})
 }
 
 type blastRadiusResponse struct {
@@ -506,6 +510,8 @@ func toAssetResponse(a Asset, risk AssetRisk, riskKnown bool) AssetResponse {
 		resp.FindingCount, resp.MaxScore, resp.RiskBand, resp.RiskIncludesPackages = 0, 0, "", false
 	} else if resp.RiskIncludesPackages && len(risk.LowerBound) > 0 {
 		resp.RiskLowerBound, resp.RiskLowerBoundReasons = true, risk.LowerBound
+	} else if bounds := HostRiskLowerBounds(a); len(bounds) > 0 {
+		resp.RiskLowerBound, resp.RiskLowerBoundReasons = true, bounds
 	}
 	if AdminSignalApplies(a) {
 		isAdmin, known := AdminVerdict(a)

@@ -22,7 +22,7 @@ const packageRollupTimeout = 20 * time.Second
 // row that moved it, leaving the stale one to claim membership.
 // The aggregate aliases carry a cur_ prefix: an alias equal to a column name
 // would capture the WHERE predicate on that column.
-const openOnPackages = `SELECT f.id AS id, f.cur_severity AS severity, fe.score AS score, fe.known_exploited AS known_exploited, fe.enr_at AS enr_at
+const openOnPackages = `SELECT f.id AS id, f.cur_severity AS severity, fe.score AS score, fe.score_band AS score_band, fe.known_exploited AS known_exploited, fe.enr_at AS enr_at
 	FROM (
 		SELECT id, argMax(severity, synced_at) AS cur_severity, argMax(resource_id, synced_at) AS cur_resource,
 			argMax(resolved_at, synced_at) AS cur_resolved
@@ -32,7 +32,7 @@ const openOnPackages = `SELECT f.id AS id, f.cur_severity AS severity, fe.score 
 		HAVING cur_resource IN (%[1]s) AND cur_resolved < toDateTime('2000-01-01 00:00:00')
 	) f
 	LEFT JOIN (
-		SELECT id, argMax(score, enriched_at) AS score, argMax(known_exploited, enriched_at) AS known_exploited,
+		SELECT id, argMax(score, enriched_at) AS score, argMax(score_band, enriched_at) AS score_band, argMax(known_exploited, enriched_at) AS known_exploited,
 			max(enriched_at) AS enr_at
 		FROM finding_enrichment
 		WHERE id IN (SELECT id FROM findings WHERE resource_id IN (%[1]s) AND ` + NotAlertOnlyCond + `)
@@ -41,7 +41,7 @@ const openOnPackages = `SELECT f.id AS id, f.cur_severity AS severity, fe.score 
 
 const (
 	rollupCountsQuery = `SELECT severity, known_exploited, count(), max(score),
-		countIf(enr_at < toDateTime64('2000-01-01 00:00:00', 3))
+		countIf(score_band = '' OR enr_at < toDateTime64(now() - INTERVAL 48 HOUR, 3))
 		FROM (` + openOnPackages + `) GROUP BY severity, known_exploited`
 	rollupTopQuery = `SELECT id, score, known_exploited FROM (` + openOnPackages + `)
 		ORDER BY score DESC, known_exploited DESC, id ASC LIMIT ?`

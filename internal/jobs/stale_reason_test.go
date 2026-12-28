@@ -100,6 +100,29 @@ func TestStaleReasonSweep_QueuesOnlyDecidableStalePlans(t *testing.T) {
 	}
 }
 
+// countingBackfill counts the queue-priority backfills run.
+type countingBackfill struct{ runs int }
+
+func (c *countingBackfill) BackfillQueuePriorities(context.Context) (int, error) {
+	c.runs++
+	return 3, nil
+}
+
+// Every sweep stamps the queue priority of decisions recorded without one
+// (one a supersede carried after the worker started), LLM or not, so they
+// do not read first in the review queue until the next start.
+func TestStaleReasonSweep_BackfillsQueuePriorities(t *testing.T) {
+	for name, reasoning := range map[string]bool{"with an LLM": true, "no LLM": false} {
+		t.Run(name, func(t *testing.T) {
+			b := &countingBackfill{}
+			w := staleSweep(&fakeStale{}, newFakeFetcher(), nil, fakeBudget{}, reasoning, &fakeDecideQueue{})
+			w.priorities = b
+			require.NoError(t, w.Work(context.Background(), nil))
+			require.Equal(t, 1, b.runs)
+		})
+	}
+}
+
 // One run queues at most staleReasonMaxPerRun decisions no governor waits
 // on, and never past the respond queue's ceiling.
 func TestStaleReasonSweep_IsBounded(t *testing.T) {

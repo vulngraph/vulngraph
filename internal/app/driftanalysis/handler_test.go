@@ -77,7 +77,16 @@ func TestHandler_List_DisabledIsNotAVerdict(t *testing.T) {
 	h := NewHandler(&fakeReader{listing: Listing{Enabled: false}})
 	rec := serve(t, h, "/api/drift/analyses")
 	require.Equal(t, http.StatusOK, rec.Code)
-	assert.JSONEq(t, `{"enabled":false,"analyses":[]}`, rec.Body.String())
+	assert.JSONEq(t, `{"enabled":false,"analyses":[],"truncated":false}`, rec.Body.String())
+}
+
+func TestHandler_List_Truncation(t *testing.T) {
+	h := NewHandler(&fakeReader{listing: Listing{Enabled: true, Truncated: true, Analyses: []Batch{analysedBatch()}}})
+	rec := serve(t, h, "/api/drift/analyses?limit=1")
+	var got ListResponse
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
+	require.True(t, got.Truncated)
+	require.Len(t, got.Analyses, 1)
 }
 
 func TestToResponse_UnknownIsNeverNoScanNeeded(t *testing.T) {

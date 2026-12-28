@@ -9,6 +9,31 @@ import (
 	"context"
 )
 
+const carryDecisionVerdictFrom = `-- name: CarryDecisionVerdictFrom :execrows
+INSERT INTO decision_verdicts (finding_id, cluster_key, verdict, actor, note, created_at, fingerprint)
+SELECT $1::text, v.cluster_key, v.verdict, v.actor, v.note, v.created_at, v.fingerprint
+FROM decision_verdicts v WHERE v.finding_id = $2::text
+ON CONFLICT DO NOTHING
+`
+
+type CarryDecisionVerdictFromParams struct {
+	NewID string
+	OldID string
+}
+
+// Copies a re-keyed finding's standing verdict to the finding that supersedes
+// it (internal/app/supersede), fingerprint included: the reasoning
+// fingerprints hash the re-keyed finding's stable identity
+// (finding.Predecessor), so the verdict still binds. A verdict the new
+// finding already has is kept.
+func (q *Queries) CarryDecisionVerdictFrom(ctx context.Context, arg CarryDecisionVerdictFromParams) (int64, error) {
+	result, err := q.db.Exec(ctx, carryDecisionVerdictFrom, arg.NewID, arg.OldID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const listResolvedVerdictsFor = `-- name: ListResolvedVerdictsFor :many
 SELECT finding_id, fingerprint FROM decision_verdicts
 WHERE finding_id = ANY($1::text[])

@@ -137,6 +137,33 @@ func TestClaimsPaging(t *testing.T) {
 		"a claim read names the kinds it accepts, not the plain-note pair")
 }
 
+func TestRelationPaging_ReportsAndResumesAfterCap(t *testing.T) {
+	repo := newFakeRepo()
+	svc, _ := clockedService(repo)
+	for i := range MaxListRows + 3 {
+		id := fmt.Sprintf("00000000-0000-0000-0001-%012d", i)
+		repo.rows[id] = Note{ID: id, Relation: RelationNote, Status: StatusConfirmed, SubjectKind: SubjectAsset, SubjectID: "a-1", CreatedAt: testNow, ExpiresAt: testNow.Add(day)}
+	}
+	h := NewHandler(svc)
+	get := func(query string) relationListResponse {
+		rec := httptest.NewRecorder()
+		h.List(rec, httptest.NewRequest(http.MethodGet, "/api/notes?relation=note"+query, nil))
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		var page relationListResponse
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &page))
+		return page
+	}
+	first := get("")
+	require.True(t, first.Truncated)
+	require.Len(t, first.Notes, MaxListRows)
+	require.NotEmpty(t, first.NextCursor)
+	second := get("&cursor=" + first.NextCursor)
+	require.False(t, second.Truncated)
+	require.Empty(t, second.NextCursor)
+	require.Len(t, second.Notes, 3)
+	require.NotEqual(t, first.Notes[len(first.Notes)-1].ID, second.Notes[0].ID)
+}
+
 func TestClaimReads_NameTheSubjectKindsTheyAccept(t *testing.T) {
 	svc, _ := clockedService(newFakeRepo())
 	_, err := svc.ListByRelation(context.Background(), RelationRunbook, "planet", "")
@@ -214,7 +241,7 @@ func TestListHandler_ClaimsAll(t *testing.T) {
 
 	require.JSONEq(t, `[]`, get("claims=all&subject_kind=account").Body.String(), "an empty page is [], not null")
 
-	for _, q := range []string{"limit=10&subject_kind=asset&subject_id=a", "cursor=abc&subject_kind=asset&subject_id=a", "relation=runbook&limit=5", "claims=some", "claims=all&relation=runbook", "claims=all&limit=0", "claims=all&limit=201", "claims=all&limit=x", "claims=all&cursor=zzz", "claims=all&cursor=" + PageCursor{CreatedAt: time.Date(2500, 1, 1, 0, 0, 0, 0, time.UTC), ID: "00000000-0000-0000-0000-000000000007"}.Encode(), "claims=all&subject_kind=user"} {
+	for _, q := range []string{"limit=10&subject_kind=asset&subject_id=a", "cursor=abc&subject_kind=asset&subject_id=a", "relation=runbook&limit=0", "claims=some", "claims=all&relation=runbook", "claims=all&limit=0", "claims=all&limit=201", "claims=all&limit=x", "claims=all&cursor=zzz", "claims=all&cursor=" + PageCursor{CreatedAt: time.Date(2500, 1, 1, 0, 0, 0, 0, time.UTC), ID: "00000000-0000-0000-0000-000000000007"}.Encode(), "claims=all&subject_kind=user"} {
 		require.Equal(t, http.StatusBadRequest, get(q).Code, q)
 	}
 }

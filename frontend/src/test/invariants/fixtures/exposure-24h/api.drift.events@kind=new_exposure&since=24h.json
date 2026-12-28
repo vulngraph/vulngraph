@@ -1,0 +1,47 @@
+{
+  "events": [
+    {
+      "kind": "new_exposure",
+      "asset_id": "i-acme0000",
+      "asset_name": "acme-web-0",
+      "asset_type": "ec2_instance",
+      "provider": "aws",
+      "account_id": "111111111111",
+      "region": "us-east-1",
+      "detected_at": "2026-12-27T08:00:00Z",
+      "findings_count": 1,
+      "max_score": 70,
+      "findings_known": true,
+      "score_known": true
+    },
+    {
+      "kind": "new_exposure",
+      "asset_id": "i-acme0001",
+      "asset_name": "acme-web-1",
+      "asset_type": "ec2_instance",
+      "provider": "aws",
+      "account_id": "111111111111",
+      "region": "us-east-1",
+      "detected_at": "2026-12-27T09:00:00Z",
+      "findings_count": 1,
+      "max_score": 70,
+      "findings_known": true,
+      "score_known": true
+    },
+    {
+      "kind": "new_exposure",
+      "asset_id": "i-acme0002",
+      "asset_name": "acme-web-2",
+      "asset_type": "ec2_instance",
+      "provider": "aws",
+      "account_id": "111111111111",
+      "region": "us-east-1",
+      "detected_at": "2026-12-27T10:00:00Z",
+      "findings_count": 1,
+      "max_score": 70,
+      "findings_known": true,
+      "score_known": true
+    }
+  ],
+  "truncated": false
+}

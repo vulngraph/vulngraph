@@ -100,6 +100,37 @@ func TestFingerprint_MustFixClassReasonsAgainNotRecorded(t *testing.T) {
 	require.Len(t, audit.events, 1, "the same conclusion is no new decision")
 }
 
+// The finding's routed environment reaches the prompt where it differs from
+// the resource's classified one, but never the fingerprint: routing that
+// could not read where the resource runs leaves it "" or unknown, and a part
+// that came and went with the read would re-reason the plan, and re-record it,
+// every time the read recovered.
+func TestFingerprint_RoutedEnvironmentIsPromptOnly(t *testing.T) {
+	unstamped, unknown, prod := aFinding, aFinding, aFinding
+	unknown.Environment, prod.Environment = "unknown", "prod"
+	br := asset.BlastRadius{Assets: []asset.Asset{{ID: aFinding.ResourceID}}}
+	require.Equal(t, "prod", sweepPack(prod, br, nil, nil).Provenance.RoutedEnvironment)
+	require.Empty(t, routedEnvironment("prod", "prod"), "a routed environment the classifier agrees with is stated once")
+	require.Equal(t, "prod", routedEnvironment("prod", "unknown"))
+	require.Empty(t, sweepPack(unknown, br, nil, nil).Provenance.RoutedEnvironment, "an unknown routed environment adds nothing")
+
+	fullUnstamped, evUnstamped := evidenceAndFull(unstamped)
+	fullUnknown, evUnknown := evidenceAndFull(unknown)
+	fullProd, evProd := evidenceAndFull(prod)
+	require.Equal(t, fullProd, fullUnstamped, "a routing read that failed (\"\") does not move the fingerprint")
+	require.Equal(t, fullProd, fullUnknown, "nor one that read unknown")
+	require.Equal(t, evProd, evUnstamped)
+	require.Equal(t, evProd, evUnknown)
+
+	cache, audit, rsn := newFakeCache(), &fakeAudit{}, &countingReasoner{}
+	for _, f := range []finding.Finding{prod, unstamped, prod, unknown} {
+		_, err := escalatingSvc(rsn, cache, pods("pod-a"), audit, nil).Decide(context.Background(), f)
+		require.NoError(t, err)
+	}
+	require.Equal(t, 1, rsn.n, "a flapping routing read is not reasoned again")
+	require.Len(t, audit.events, 1)
+}
+
 // A host's high-band GuardDuty detection is kept among the peers however
 // many same-band CVEs sit on the host, and whatever order the store returns
 // them in.

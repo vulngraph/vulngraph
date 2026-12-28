@@ -49,6 +49,12 @@ func TestGet_ImageRiskIncludesItsPackages(t *testing.T) {
 	assert.EqualValues(t, 958, got["finding_count"], "the image's own finding plus its packages'")
 	assert.EqualValues(t, 97, got["max_score"])
 	assert.Equal(t, "critical", got["risk_band"])
+	// The image's own findings, the count its Assets list row shows, are on
+	// the page too, so the two never disagree about the image.
+	assert.EqualValues(t, 1, got["own_finding_count"])
+	row := rowResponse(ListedAsset{Asset: fr.assets["img"], RiskKnown: true, Risk: own.byID["img"]}, nil)
+	require.NotNil(t, row.OwnFindingCount)
+	assert.EqualValues(t, got["own_finding_count"], *row.OwnFindingCount)
 
 	for name, h := range map[string]*Handler{
 		"no package reader":   NewHandler(NewService(fr), own),

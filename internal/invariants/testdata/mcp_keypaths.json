@@ -1,0 +1,7216 @@
+{
+ "get_agent_queue": [
+  {
+   "Path": "items",
+   "Type": "array"
+  },
+  {
+   "Path": "returned",
+   "Type": "number"
+  },
+  {
+   "Path": "truncated",
+   "Type": "boolean"
+  }
+ ],
+ "get_alert_context": [
+  {
+   "Path": "assets",
+   "Type": "array"
+  },
+  {
+   "Path": "assets[*]",
+   "Type": "object"
+  },
+  {
+   "Path": "assets[*].asset",
+   "Type": "object"
+  },
+  {
+   "Path": "assets[*].asset.account_id",
+   "Type": "string"
+  },
+  {
+   "Path": "assets[*].asset.domain",
+   "Type": "string"
+  },
+  {
+   "Path": "assets[*].asset.environment",
+   "Type": "string"
+  },
+  {
+   "Path": "assets[*].asset.environment_source",
+   "Type": "string"
+  },
+  {
+   "Path": "assets[*].asset.id",
+   "Type": "string"
+  },
+  {
+   "Path": "assets[*].asset.last_seen",
+   "Type": "string"
+  },
+  {
+   "Path": "assets[*].asset.name",
+   "Type": "string"
+  },
+  {
+   "Path": "assets[*].asset.owner",
+   "Type": "string"
+  },
+  {
+   "Path": "assets[*].asset.owner_source",
+   "Type": "string"
+  },
+  {
+   "Path": "assets[*].asset.private_ip",
+   "Type": "string"
+  },
+  {
+   "Path": "assets[*].asset.provider",
+   "Type": "string"
+  },
+  {
+   "Path": "assets[*].asset.public_ip",
+   "Type": "string"
+  },
+  {
+   "Path": "assets[*].asset.region",
+   "Type": "string"
+  },
+  {
+   "Path": "assets[*].asset.risk_score",
+   "Type": "number"
+  },
+  {
+   "Path": "assets[*].asset.risk_score_source",
+   "Type": "string"
+  },
+  {
+   "Path": "assets[*].asset.type",
+   "Type": "string"
+  },
+  {
+   "Path": "assets[*].blast_radius",
+   "Type": "object"
+  },
+  {
+   "Path": "assets[*].blast_radius.by_type",
+   "Type": "object"
+  },
+  {
+   "Path": "assets[*].blast_radius.by_type.ec2_instance",
+   "Type": "number"
+  },
+  {
+   "Path": "assets[*].blast_radius.by_type.security_group",
+   "Type": "number"
+  },
+  {
+   "Path": "assets[*].blast_radius.count",
+   "Type": "number"
+  },
+  {
+   "Path": "assets[*].blast_radius.known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "assets[*].blast_radius.lower_bound",
+   "Type": "boolean"
+  },
+  {
+   "Path": "assets[*].blast_radius.risk_known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "assets[*].blast_radius.top_reachable",
+   "Type": "array"
+  },
+  {
+   "Path": "assets[*].blast_radius.top_reachable[*]",
+   "Type": "object"
+  },
+  {
+   "Path": "assets[*].blast_radius.top_reachable[*].id",
+   "Type": "string"
+  },
+  {
+   "Path": "assets[*].blast_radius.top_reachable[*].max_score",
+   "Type": "number"
+  },
+  {
+   "Path": "assets[*].blast_radius.top_reachable[*].name",
+   "Type": "string"
+  },
+  {
+   "Path": "assets[*].blast_radius.top_reachable[*].type",
+   "Type": "string"
+  },
+  {
+   "Path": "assets[*].blast_radius.truncated",
+   "Type": "boolean"
+  },
+  {
+   "Path": "assets[*].blast_radius.unavailable_reason",
+   "Type": "string"
+  },
+  {
+   "Path": "assets[*].exposure",
+   "Type": "object"
+  },
+  {
+   "Path": "assets[*].exposure.exposed_to_internet",
+   "Type": "boolean"
+  },
+  {
+   "Path": "assets[*].exposure.exposure_tier",
+   "Type": "string"
+  },
+  {
+   "Path": "assets[*].exposure.known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "assets[*].exposure.unavailable_reason",
+   "Type": "string"
+  },
+  {
+   "Path": "assets[*].findings",
+   "Type": "object"
+  },
+  {
+   "Path": "assets[*].findings.by_severity",
+   "Type": "object"
+  },
+  {
+   "Path": "assets[*].findings.by_severity.medium",
+   "Type": "number"
+  },
+  {
+   "Path": "assets[*].findings.known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "assets[*].findings.known_exploited",
+   "Type": "number"
+  },
+  {
+   "Path": "assets[*].findings.must_fix",
+   "Type": "array"
+  },
+  {
+   "Path": "assets[*].findings.must_fix[*].score_known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "assets[*].findings.runtime_alerts",
+   "Type": "number"
+  },
+  {
+   "Path": "assets[*].findings.top",
+   "Type": "array"
+  },
+  {
+   "Path": "assets[*].findings.top[*]",
+   "Type": "object"
+  },
+  {
+   "Path": "assets[*].findings.top[*].check_id",
+   "Type": "string"
+  },
+  {
+   "Path": "assets[*].findings.top[*].id",
+   "Type": "string"
+  },
+  {
+   "Path": "assets[*].findings.top[*].must_fix_class",
+   "Type": "string"
+  },
+  {
+   "Path": "assets[*].findings.top[*].must_fix_reason",
+   "Type": "string"
+  },
+  {
+   "Path": "assets[*].findings.top[*].score",
+   "Type": "number"
+  },
+  {
+   "Path": "assets[*].findings.top[*].score_known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "assets[*].findings.top[*].severity",
+   "Type": "string"
+  },
+  {
+   "Path": "assets[*].findings.top[*].title",
+   "Type": "string"
+  },
+  {
+   "Path": "assets[*].findings.total",
+   "Type": "number"
+  },
+  {
+   "Path": "assets[*].findings.truncated",
+   "Type": "boolean"
+  },
+  {
+   "Path": "assets[*].matched_by",
+   "Type": "array"
+  },
+  {
+   "Path": "assets[*].matched_by[*]",
+   "Type": "object"
+  },
+  {
+   "Path": "assets[*].matched_by[*].confidence",
+   "Type": "string"
+  },
+  {
+   "Path": "assets[*].matched_by[*].input",
+   "Type": "string"
+  },
+  {
+   "Path": "assets[*].matched_by[*].match_type",
+   "Type": "string"
+  },
+  {
+   "Path": "assets[*].summary",
+   "Type": "string"
+  },
+  {
+   "Path": "identifiers",
+   "Type": "array"
+  },
+  {
+   "Path": "identifiers[*]",
+   "Type": "object"
+  },
+  {
+   "Path": "identifiers[*].input",
+   "Type": "string"
+  },
+  {
+   "Path": "identifiers[*].matches",
+   "Type": "array"
+  },
+  {
+   "Path": "identifiers[*].matches[*]",
+   "Type": "object"
+  },
+  {
+   "Path": "identifiers[*].matches[*].asset_id",
+   "Type": "string"
+  },
+  {
+   "Path": "identifiers[*].matches[*].confidence",
+   "Type": "string"
+  },
+  {
+   "Path": "identifiers[*].matches[*].match_type",
+   "Type": "string"
+  },
+  {
+   "Path": "identifiers[*].more_matches",
+   "Type": "boolean"
+  },
+  {
+   "Path": "identifiers[*].normalized",
+   "Type": "string"
+  },
+  {
+   "Path": "identifiers[*].status",
+   "Type": "string"
+  },
+  {
+   "Path": "omitted_assets",
+   "Type": "array"
+  },
+  {
+   "Path": "summary",
+   "Type": "string"
+  },
+  {
+   "Path": "truncated",
+   "Type": "boolean"
+  }
+ ],
+ "get_asset_context": [
+  {
+   "Path": "asset",
+   "Type": "object"
+  },
+  {
+   "Path": "asset.account_id",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.advisory_check",
+   "Type": "object"
+  },
+  {
+   "Path": "asset.advisory_check.packages",
+   "Type": "number"
+  },
+  {
+   "Path": "asset.advisory_check.packages_lower_bound",
+   "Type": "boolean"
+  },
+  {
+   "Path": "asset.advisory_check.reason",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.advisory_check.state",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.endpoint",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.environment",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.environment_source",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.exposure_tier",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.exposure_unknown_reason",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.finding_count",
+   "Type": "number"
+  },
+  {
+   "Path": "asset.first_discovered_at",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.graph_base_score",
+   "Type": "number"
+  },
+  {
+   "Path": "asset.id",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.internet_reach",
+   "Type": "object"
+  },
+  {
+   "Path": "asset.internet_reach.hops",
+   "Type": "number"
+  },
+  {
+   "Path": "asset.internet_reach.reason",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.internet_reach.state",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.internet_reach.summary",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.last_seen",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.max_score",
+   "Type": "number"
+  },
+  {
+   "Path": "asset.metadata",
+   "Type": "object"
+  },
+  {
+   "Path": "asset.metadata.archived",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.metadata.cluster",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.metadata.default_branch",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.metadata.desired_count",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.metadata.domain_name",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.metadata.endpoint_public_access",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.metadata.engine",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.metadata.exec_role",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.metadata.http_endpoint",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.metadata.http_tokens",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.metadata.image_id",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.metadata.image_ref",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.metadata.ingress",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.metadata.instance_type",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.metadata.launch_type",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.metadata.package_cve_matchable",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.metadata.package_ecosystem",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.metadata.package_inventory",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.metadata.package_inventory_gap",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.metadata.package_inventory_observed_on",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.metadata.port",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.metadata.prov_connector_id",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.metadata.prov_connector_type",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.metadata.publicly_accessible",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.metadata.running_count",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.metadata.security_groups",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.metadata.state",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.metadata.status",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.metadata.storage_encrypted",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.metadata.subnet_id",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.metadata.version",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.metadata.visibility",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.metadata.vpc_id",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.name",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.own_finding_count",
+   "Type": "number"
+  },
+  {
+   "Path": "asset.owner",
+   "Type": "object"
+  },
+  {
+   "Path": "asset.owner.source",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.owner.team",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.private_ip",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.provider",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.region",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.risk_band",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.risk_includes_packages",
+   "Type": "boolean"
+  },
+  {
+   "Path": "asset.risk_known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "asset.risk_lower_bound",
+   "Type": "boolean"
+  },
+  {
+   "Path": "asset.risk_lower_bound_reasons",
+   "Type": "array"
+  },
+  {
+   "Path": "asset.risk_lower_bound_reasons[*]",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.risk_unknown_reason",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.type",
+   "Type": "string"
+  },
+  {
+   "Path": "blast_radius_known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "blast_radius_reason",
+   "Type": "string"
+  },
+  {
+   "Path": "code_fix_precedents",
+   "Type": "object"
+  },
+  {
+   "Path": "code_fix_precedents.checks",
+   "Type": "array"
+  },
+  {
+   "Path": "code_fix_precedents.checks[*]",
+   "Type": "object"
+  },
+  {
+   "Path": "code_fix_precedents.checks[*].channels",
+   "Type": "array"
+  },
+  {
+   "Path": "code_fix_precedents.checks[*].check_id",
+   "Type": "string"
+  },
+  {
+   "Path": "code_fix_precedents.checks[*].items",
+   "Type": "array"
+  },
+  {
+   "Path": "code_fix_precedents.checks[*].known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "code_fix_precedents.checks[*].note",
+   "Type": "string"
+  },
+  {
+   "Path": "code_fix_precedents.checks[*].use",
+   "Type": "string"
+  },
+  {
+   "Path": "code_fix_precedents.known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "code_fix_precedents.truncated",
+   "Type": "boolean"
+  },
+  {
+   "Path": "code_fix_precedents.use",
+   "Type": "string"
+  },
+  {
+   "Path": "fix_location",
+   "Type": "object"
+  },
+  {
+   "Path": "fix_location.known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "fix_location.winner",
+   "Type": "object"
+  },
+  {
+   "Path": "fix_location.winner.source",
+   "Type": "string"
+  },
+  {
+   "Path": "installed_in",
+   "Type": "object"
+  },
+  {
+   "Path": "installed_in.hosts",
+   "Type": "number"
+  },
+  {
+   "Path": "installed_in.images",
+   "Type": "number"
+  },
+  {
+   "Path": "installed_in.known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "installed_in.repos",
+   "Type": "number"
+  },
+  {
+   "Path": "installed_in.running",
+   "Type": "string"
+  },
+  {
+   "Path": "installed_in.running_images",
+   "Type": "number"
+  },
+  {
+   "Path": "installed_in.top",
+   "Type": "array"
+  },
+  {
+   "Path": "installed_in.top[*]",
+   "Type": "object"
+  },
+  {
+   "Path": "installed_in.top[*].id",
+   "Type": "string"
+  },
+  {
+   "Path": "installed_in.top[*].name",
+   "Type": "string"
+  },
+  {
+   "Path": "installed_in.top[*].type",
+   "Type": "string"
+  },
+  {
+   "Path": "installed_in.unknown_reason",
+   "Type": "string"
+  },
+  {
+   "Path": "installed_in.workloads",
+   "Type": "number"
+  },
+  {
+   "Path": "kubernetes_coverage",
+   "Type": "object"
+  },
+  {
+   "Path": "kubernetes_coverage.account_id",
+   "Type": "string"
+  },
+  {
+   "Path": "kubernetes_coverage.cluster_id",
+   "Type": "string"
+  },
+  {
+   "Path": "kubernetes_coverage.covered",
+   "Type": "boolean"
+  },
+  {
+   "Path": "kubernetes_coverage.detail",
+   "Type": "string"
+  },
+  {
+   "Path": "kubernetes_coverage.guidance",
+   "Type": "string"
+  },
+  {
+   "Path": "kubernetes_coverage.name",
+   "Type": "string"
+  },
+  {
+   "Path": "kubernetes_coverage.reason",
+   "Type": "string"
+  },
+  {
+   "Path": "kubernetes_coverage.region",
+   "Type": "string"
+  },
+  {
+   "Path": "kubernetes_coverage.state",
+   "Type": "string"
+  },
+  {
+   "Path": "kubernetes_coverage.type",
+   "Type": "string"
+  },
+  {
+   "Path": "kubernetes_coverage_known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "locations",
+   "Type": "object"
+  },
+  {
+   "Path": "locations.accounts",
+   "Type": "array"
+  },
+  {
+   "Path": "locations.accounts[*]",
+   "Type": "string"
+  },
+  {
+   "Path": "locations.asset_id",
+   "Type": "string"
+  },
+  {
+   "Path": "locations.image_count",
+   "Type": "number"
+  },
+  {
+   "Path": "locations.images",
+   "Type": "array"
+  },
+  {
+   "Path": "locations.images[*]",
+   "Type": "object"
+  },
+  {
+   "Path": "locations.images[*].account_id",
+   "Type": "string"
+  },
+  {
+   "Path": "locations.images[*].digest",
+   "Type": "string"
+  },
+  {
+   "Path": "locations.images[*].id",
+   "Type": "string"
+  },
+  {
+   "Path": "locations.images[*].in_registry",
+   "Type": "boolean"
+  },
+  {
+   "Path": "locations.images[*].in_registry_known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "locations.images[*].owner_known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "locations.images[*].owner_reason",
+   "Type": "string"
+  },
+  {
+   "Path": "locations.images[*].owners",
+   "Type": "array"
+  },
+  {
+   "Path": "locations.images[*].provider",
+   "Type": "string"
+  },
+  {
+   "Path": "locations.images[*].region",
+   "Type": "string"
+  },
+  {
+   "Path": "locations.images[*].repository",
+   "Type": "string"
+  },
+  {
+   "Path": "locations.images[*].running",
+   "Type": "array"
+  },
+  {
+   "Path": "locations.images[*].running[*]",
+   "Type": "object"
+  },
+  {
+   "Path": "locations.images[*].running[*].account_id",
+   "Type": "string"
+  },
+  {
+   "Path": "locations.images[*].running[*].cluster",
+   "Type": "string"
+  },
+  {
+   "Path": "locations.images[*].running[*].id",
+   "Type": "string"
+  },
+  {
+   "Path": "locations.images[*].running[*].name",
+   "Type": "string"
+  },
+  {
+   "Path": "locations.images[*].running[*].type",
+   "Type": "string"
+  },
+  {
+   "Path": "locations.images[*].running_count",
+   "Type": "number"
+  },
+  {
+   "Path": "locations.images[*].running_known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "locations.images[*].tag",
+   "Type": "string"
+  },
+  {
+   "Path": "locations.known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "locations.other_runner_count",
+   "Type": "number"
+  },
+  {
+   "Path": "locations.other_runners_at_least",
+   "Type": "boolean"
+  },
+  {
+   "Path": "locations.other_runners_known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "locations.owners_reason",
+   "Type": "string"
+  },
+  {
+   "Path": "locations.running_image_count",
+   "Type": "number"
+  },
+  {
+   "Path": "locations.running_truncated",
+   "Type": "boolean"
+  },
+  {
+   "Path": "locations.truncated",
+   "Type": "boolean"
+  },
+  {
+   "Path": "package_findings",
+   "Type": "object"
+  },
+  {
+   "Path": "package_findings.asset_id",
+   "Type": "string"
+  },
+  {
+   "Path": "package_findings.asset_type",
+   "Type": "string"
+  },
+  {
+   "Path": "package_findings.by_severity",
+   "Type": "object"
+  },
+  {
+   "Path": "package_findings.by_severity.critical",
+   "Type": "number"
+  },
+  {
+   "Path": "package_findings.by_severity.high",
+   "Type": "number"
+  },
+  {
+   "Path": "package_findings.by_severity.low",
+   "Type": "number"
+  },
+  {
+   "Path": "package_findings.by_severity.medium",
+   "Type": "number"
+  },
+  {
+   "Path": "package_findings.count_at_least",
+   "Type": "boolean"
+  },
+  {
+   "Path": "package_findings.cve_matchable",
+   "Type": "boolean"
+  },
+  {
+   "Path": "package_findings.inventory_known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "package_findings.kev_known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "package_findings.kev_unknown_reason",
+   "Type": "string"
+  },
+  {
+   "Path": "package_findings.known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "package_findings.known_exploited_count",
+   "Type": "number"
+  },
+  {
+   "Path": "package_findings.lower_bound_reasons",
+   "Type": "array"
+  },
+  {
+   "Path": "package_findings.lower_bound_reasons[*]",
+   "Type": "string"
+  },
+  {
+   "Path": "package_findings.max_score",
+   "Type": "number"
+  },
+  {
+   "Path": "package_findings.max_score_band",
+   "Type": "string"
+  },
+  {
+   "Path": "package_findings.packages_count",
+   "Type": "number"
+  },
+  {
+   "Path": "package_findings.packages_truncated",
+   "Type": "boolean"
+  },
+  {
+   "Path": "package_findings.suppressed_known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "package_findings.top",
+   "Type": "array"
+  },
+  {
+   "Path": "package_findings.top[*]",
+   "Type": "object"
+  },
+  {
+   "Path": "package_findings.top[*].exception_expired",
+   "Type": "boolean"
+  },
+  {
+   "Path": "package_findings.top[*].fixed_version",
+   "Type": "string"
+  },
+  {
+   "Path": "package_findings.top[*].id",
+   "Type": "string"
+  },
+  {
+   "Path": "package_findings.top[*].is_suppressed",
+   "Type": "boolean"
+  },
+  {
+   "Path": "package_findings.top[*].known_exploited",
+   "Type": "boolean"
+  },
+  {
+   "Path": "package_findings.top[*].package",
+   "Type": "string"
+  },
+  {
+   "Path": "package_findings.top[*].package_id",
+   "Type": "string"
+  },
+  {
+   "Path": "package_findings.top[*].score",
+   "Type": "number"
+  },
+  {
+   "Path": "package_findings.top[*].score_band",
+   "Type": "string"
+  },
+  {
+   "Path": "package_findings.top[*].score_known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "package_findings.top[*].severity",
+   "Type": "string"
+  },
+  {
+   "Path": "package_findings.top[*].suppression_known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "package_findings.top[*].title",
+   "Type": "string"
+  },
+  {
+   "Path": "package_findings.top[*].version",
+   "Type": "string"
+  },
+  {
+   "Path": "package_findings.top_suppressed_count",
+   "Type": "number"
+  },
+  {
+   "Path": "package_findings.total",
+   "Type": "number"
+  },
+  {
+   "Path": "package_findings.unscored_count",
+   "Type": "number"
+  }
+ ],
+ "get_asset_summary": [
+  {
+   "Path": "by_provider",
+   "Type": "object"
+  },
+  {
+   "Path": "by_provider.aws",
+   "Type": "number"
+  },
+  {
+   "Path": "by_provider.github",
+   "Type": "number"
+  },
+  {
+   "Path": "by_provider.unattributed",
+   "Type": "number"
+  },
+  {
+   "Path": "by_type",
+   "Type": "object"
+  },
+  {
+   "Path": "by_type.acm_certificate",
+   "Type": "number"
+  },
+  {
+   "Path": "by_type.container_image",
+   "Type": "number"
+  },
+  {
+   "Path": "by_type.ec2_instance",
+   "Type": "number"
+  },
+  {
+   "Path": "by_type.ecs_service",
+   "Type": "number"
+  },
+  {
+   "Path": "by_type.eks_cluster",
+   "Type": "number"
+  },
+  {
+   "Path": "by_type.github_repo",
+   "Type": "number"
+  },
+  {
+   "Path": "by_type.iam_role",
+   "Type": "number"
+  },
+  {
+   "Path": "by_type.package",
+   "Type": "number"
+  },
+  {
+   "Path": "by_type.rds_instance",
+   "Type": "number"
+  },
+  {
+   "Path": "by_type.s3_bucket",
+   "Type": "number"
+  },
+  {
+   "Path": "by_type.security_group",
+   "Type": "number"
+  },
+  {
+   "Path": "facets",
+   "Type": "object"
+  },
+  {
+   "Path": "facets.accounts",
+   "Type": "array"
+  },
+  {
+   "Path": "facets.accounts[*]",
+   "Type": "object"
+  },
+  {
+   "Path": "facets.accounts[*].count",
+   "Type": "number"
+  },
+  {
+   "Path": "facets.accounts[*].id",
+   "Type": "string"
+  },
+  {
+   "Path": "facets.by_provider",
+   "Type": "object"
+  },
+  {
+   "Path": "facets.by_provider.aws",
+   "Type": "number"
+  },
+  {
+   "Path": "facets.by_provider.github",
+   "Type": "number"
+  },
+  {
+   "Path": "facets.by_provider.unattributed",
+   "Type": "number"
+  },
+  {
+   "Path": "facets.by_region",
+   "Type": "object"
+  },
+  {
+   "Path": "facets.by_region.*",
+   "Type": "number"
+  },
+  {
+   "Path": "facets.by_region.global",
+   "Type": "number"
+  },
+  {
+   "Path": "facets.by_type",
+   "Type": "object"
+  },
+  {
+   "Path": "facets.by_type.acm_certificate",
+   "Type": "number"
+  },
+  {
+   "Path": "facets.by_type.container_image",
+   "Type": "number"
+  },
+  {
+   "Path": "facets.by_type.ec2_instance",
+   "Type": "number"
+  },
+  {
+   "Path": "facets.by_type.ecs_service",
+   "Type": "number"
+  },
+  {
+   "Path": "facets.by_type.eks_cluster",
+   "Type": "number"
+  },
+  {
+   "Path": "facets.by_type.github_repo",
+   "Type": "number"
+  },
+  {
+   "Path": "facets.by_type.iam_role",
+   "Type": "number"
+  },
+  {
+   "Path": "facets.by_type.package",
+   "Type": "number"
+  },
+  {
+   "Path": "facets.by_type.rds_instance",
+   "Type": "number"
+  },
+  {
+   "Path": "facets.by_type.s3_bucket",
+   "Type": "number"
+  },
+  {
+   "Path": "facets.by_type.security_group",
+   "Type": "number"
+  },
+  {
+   "Path": "facets.kind",
+   "Type": "string"
+  },
+  {
+   "Path": "facets.kinds",
+   "Type": "array"
+  },
+  {
+   "Path": "facets.kinds[*]",
+   "Type": "object"
+  },
+  {
+   "Path": "facets.kinds[*].count",
+   "Type": "number"
+  },
+  {
+   "Path": "facets.kinds[*].definition",
+   "Type": "string"
+  },
+  {
+   "Path": "facets.kinds[*].id",
+   "Type": "string"
+  },
+  {
+   "Path": "facets.kinds[*].label",
+   "Type": "string"
+  },
+  {
+   "Path": "facets.owners",
+   "Type": "object"
+  },
+  {
+   "Path": "facets.owners.items",
+   "Type": "array"
+  },
+  {
+   "Path": "facets.owners.known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "facets.owners.truncated",
+   "Type": "boolean"
+  },
+  {
+   "Path": "facets.tag_keys",
+   "Type": "object"
+  },
+  {
+   "Path": "facets.tag_keys.items",
+   "Type": "array"
+  },
+  {
+   "Path": "facets.tag_keys.known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "facets.tag_keys.truncated",
+   "Type": "boolean"
+  },
+  {
+   "Path": "facets.total",
+   "Type": "number"
+  },
+  {
+   "Path": "facets.unknown_counts",
+   "Type": "array"
+  },
+  {
+   "Path": "facets.unknown_counts[*]",
+   "Type": "string"
+  },
+  {
+   "Path": "summary",
+   "Type": "object"
+  },
+  {
+   "Path": "summary.by_provider",
+   "Type": "object"
+  },
+  {
+   "Path": "summary.by_provider.aws",
+   "Type": "number"
+  },
+  {
+   "Path": "summary.by_provider.github",
+   "Type": "number"
+  },
+  {
+   "Path": "summary.by_provider.unattributed",
+   "Type": "number"
+  },
+  {
+   "Path": "summary.by_type",
+   "Type": "object"
+  },
+  {
+   "Path": "summary.by_type.acm_certificate",
+   "Type": "number"
+  },
+  {
+   "Path": "summary.by_type.container_image",
+   "Type": "number"
+  },
+  {
+   "Path": "summary.by_type.ec2_instance",
+   "Type": "number"
+  },
+  {
+   "Path": "summary.by_type.ecs_service",
+   "Type": "number"
+  },
+  {
+   "Path": "summary.by_type.eks_cluster",
+   "Type": "number"
+  },
+  {
+   "Path": "summary.by_type.github_repo",
+   "Type": "number"
+  },
+  {
+   "Path": "summary.by_type.iam_role",
+   "Type": "number"
+  },
+  {
+   "Path": "summary.by_type.package",
+   "Type": "number"
+  },
+  {
+   "Path": "summary.by_type.rds_instance",
+   "Type": "number"
+  },
+  {
+   "Path": "summary.by_type.s3_bucket",
+   "Type": "number"
+  },
+  {
+   "Path": "summary.by_type.security_group",
+   "Type": "number"
+  },
+  {
+   "Path": "summary.total",
+   "Type": "number"
+  },
+  {
+   "Path": "total",
+   "Type": "number"
+  }
+ ],
+ "get_compliance": [
+  {
+   "Path": "clouds",
+   "Type": "array"
+  },
+  {
+   "Path": "clouds[*]",
+   "Type": "object"
+  },
+  {
+   "Path": "clouds[*].connectors",
+   "Type": "number"
+  },
+  {
+   "Path": "clouds[*].evidence_as_of",
+   "Type": "string"
+  },
+  {
+   "Path": "clouds[*].excluded_regions",
+   "Type": "array"
+  },
+  {
+   "Path": "clouds[*].has_inventory",
+   "Type": "boolean"
+  },
+  {
+   "Path": "clouds[*].provider",
+   "Type": "string"
+  },
+  {
+   "Path": "clouds[*].stale",
+   "Type": "boolean"
+  },
+  {
+   "Path": "clouds[*].stale_connectors",
+   "Type": "array"
+  },
+  {
+   "Path": "controls",
+   "Type": "array"
+  },
+  {
+   "Path": "controls[*]",
+   "Type": "object"
+  },
+  {
+   "Path": "controls[*].control",
+   "Type": "object"
+  },
+  {
+   "Path": "controls[*].control.check_ids",
+   "Type": "array"
+  },
+  {
+   "Path": "controls[*].control.check_ids[*]",
+   "Type": "string"
+  },
+  {
+   "Path": "controls[*].control.frameworks",
+   "Type": "array"
+  },
+  {
+   "Path": "controls[*].control.frameworks[*]",
+   "Type": "string"
+  },
+  {
+   "Path": "controls[*].control.id",
+   "Type": "string"
+  },
+  {
+   "Path": "controls[*].control.title",
+   "Type": "string"
+  },
+  {
+   "Path": "controls[*].declared_checks",
+   "Type": "array"
+  },
+  {
+   "Path": "controls[*].exceptions",
+   "Type": "array"
+  },
+  {
+   "Path": "controls[*].failing_checks",
+   "Type": "array"
+  },
+  {
+   "Path": "controls[*].failing_checks[*]",
+   "Type": "object"
+  },
+  {
+   "Path": "controls[*].failing_checks[*].catalog_severity",
+   "Type": "string"
+  },
+  {
+   "Path": "controls[*].failing_checks[*].check_id",
+   "Type": "string"
+  },
+  {
+   "Path": "controls[*].failing_checks[*].graded",
+   "Type": "object"
+  },
+  {
+   "Path": "controls[*].failing_checks[*].graded.by_score_band",
+   "Type": "object"
+  },
+  {
+   "Path": "controls[*].failing_checks[*].graded.by_score_band.monitor",
+   "Type": "number"
+  },
+  {
+   "Path": "controls[*].failing_checks[*].graded.by_severity",
+   "Type": "object"
+  },
+  {
+   "Path": "controls[*].failing_checks[*].graded.by_severity.critical",
+   "Type": "number"
+  },
+  {
+   "Path": "controls[*].failing_checks[*].graded.findings",
+   "Type": "number"
+  },
+  {
+   "Path": "controls[*].failing_checks[*].graded.max_severity",
+   "Type": "string"
+  },
+  {
+   "Path": "controls[*].failing_checks[*].graded.unscored",
+   "Type": "number"
+  },
+  {
+   "Path": "controls[*].failing_checks[*].intended",
+   "Type": "number"
+  },
+  {
+   "Path": "controls[*].failing_checks[*].remediation",
+   "Type": "string"
+  },
+  {
+   "Path": "controls[*].failing_checks[*].resources",
+   "Type": "number"
+  },
+  {
+   "Path": "controls[*].failing_checks[*].severity",
+   "Type": "string"
+  },
+  {
+   "Path": "controls[*].failing_checks[*].title",
+   "Type": "string"
+  },
+  {
+   "Path": "controls[*].failing_resources",
+   "Type": "number"
+  },
+  {
+   "Path": "controls[*].intended_resources",
+   "Type": "number"
+  },
+  {
+   "Path": "controls[*].passing",
+   "Type": "boolean"
+  },
+  {
+   "Path": "controls[*].stale_clouds",
+   "Type": "array"
+  },
+  {
+   "Path": "controls[*].state",
+   "Type": "string"
+  },
+  {
+   "Path": "controls[*].unassessed_checks",
+   "Type": "array"
+  },
+  {
+   "Path": "controls[*].unassessed_checks[*]",
+   "Type": "object"
+  },
+  {
+   "Path": "controls[*].unassessed_checks[*].asset_ids",
+   "Type": "array"
+  },
+  {
+   "Path": "controls[*].unassessed_checks[*].asset_ids[*]",
+   "Type": "string"
+  },
+  {
+   "Path": "controls[*].unassessed_checks[*].assets",
+   "Type": "number"
+  },
+  {
+   "Path": "controls[*].unassessed_checks[*].check_id",
+   "Type": "string"
+  },
+  {
+   "Path": "controls[*].unassessed_checks[*].cloud",
+   "Type": "string"
+  },
+  {
+   "Path": "controls[*].unassessed_checks[*].evidence_keys",
+   "Type": "array"
+  },
+  {
+   "Path": "controls[*].unassessed_checks[*].evidence_keys[*]",
+   "Type": "string"
+  },
+  {
+   "Path": "controls[*].unassessed_checks[*].reason",
+   "Type": "string"
+  },
+  {
+   "Path": "controls[*].unassessed_checks[*].regions",
+   "Type": "array"
+  },
+  {
+   "Path": "controls[*].unassessed_checks[*].resource_type",
+   "Type": "string"
+  },
+  {
+   "Path": "failing",
+   "Type": "number"
+  },
+  {
+   "Path": "frameworks",
+   "Type": "array"
+  },
+  {
+   "Path": "frameworks[*]",
+   "Type": "object"
+  },
+  {
+   "Path": "frameworks[*].failing",
+   "Type": "number"
+  },
+  {
+   "Path": "frameworks[*].framework",
+   "Type": "string"
+  },
+  {
+   "Path": "frameworks[*].not_assessed",
+   "Type": "number"
+  },
+  {
+   "Path": "frameworks[*].out_of_scope",
+   "Type": "number"
+  },
+  {
+   "Path": "frameworks[*].partial",
+   "Type": "number"
+  },
+  {
+   "Path": "frameworks[*].passing",
+   "Type": "number"
+  },
+  {
+   "Path": "frameworks[*].total",
+   "Type": "number"
+  },
+  {
+   "Path": "not_assessed",
+   "Type": "number"
+  },
+  {
+   "Path": "out_of_scope",
+   "Type": "number"
+  },
+  {
+   "Path": "partial",
+   "Type": "number"
+  },
+  {
+   "Path": "passing",
+   "Type": "number"
+  },
+  {
+   "Path": "total",
+   "Type": "number"
+  }
+ ],
+ "get_cost_security_anomalies": [
+  {
+   "Path": "accounts",
+   "Type": "array"
+  },
+  {
+   "Path": "accounts_evaluated",
+   "Type": "number"
+  },
+  {
+   "Path": "anomalies",
+   "Type": "array"
+  },
+  {
+   "Path": "connectors",
+   "Type": "array"
+  },
+  {
+   "Path": "connectors[*]",
+   "Type": "object"
+  },
+  {
+   "Path": "connectors[*].connector_id",
+   "Type": "string"
+  },
+  {
+   "Path": "connectors[*].name",
+   "Type": "string"
+  },
+  {
+   "Path": "connectors[*].reason",
+   "Type": "string"
+  },
+  {
+   "Path": "connectors[*].status",
+   "Type": "string"
+  },
+  {
+   "Path": "finding_source",
+   "Type": "string"
+  },
+  {
+   "Path": "not_covered",
+   "Type": "array"
+  },
+  {
+   "Path": "not_covered[*]",
+   "Type": "string"
+  },
+  {
+   "Path": "org_regions",
+   "Type": "array"
+  },
+  {
+   "Path": "reason",
+   "Type": "string"
+  },
+  {
+   "Path": "region_rules",
+   "Type": "object"
+  },
+  {
+   "Path": "region_rules.reason",
+   "Type": "string"
+  },
+  {
+   "Path": "region_rules.status",
+   "Type": "string"
+  },
+  {
+   "Path": "required_iam_permission",
+   "Type": "string"
+  },
+  {
+   "Path": "status",
+   "Type": "string"
+  },
+  {
+   "Path": "thresholds",
+   "Type": "object"
+  },
+  {
+   "Path": "thresholds.allowed_regions",
+   "Type": "array"
+  },
+  {
+   "Path": "thresholds.eval_days",
+   "Type": "number"
+  },
+  {
+   "Path": "thresholds.instance_classes",
+   "Type": "array"
+  },
+  {
+   "Path": "thresholds.instance_classes[*]",
+   "Type": "string"
+  },
+  {
+   "Path": "thresholds.min_baseline_days",
+   "Type": "number"
+  },
+  {
+   "Path": "thresholds.min_daily_usd",
+   "Type": "number"
+  },
+  {
+   "Path": "thresholds.spike_multiple",
+   "Type": "number"
+  }
+ ],
+ "get_cost_summary": [
+  {
+   "Path": "anomalies",
+   "Type": "array"
+  },
+  {
+   "Path": "anomalies_collection_known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "anomalies_uncovered_connectors",
+   "Type": "array"
+  },
+  {
+   "Path": "collection",
+   "Type": "object"
+  },
+  {
+   "Path": "collection.collected",
+   "Type": "boolean"
+  },
+  {
+   "Path": "collection.collection_state",
+   "Type": "string"
+  },
+  {
+   "Path": "collection.connectors",
+   "Type": "array"
+  },
+  {
+   "Path": "collection.required_iam_permission",
+   "Type": "string"
+  },
+  {
+   "Path": "collection.snapshots_total",
+   "Type": "number"
+  },
+  {
+   "Path": "cost_at_risk",
+   "Type": "object"
+  },
+  {
+   "Path": "cost_at_risk.by_provider",
+   "Type": "object"
+  },
+  {
+   "Path": "cost_at_risk.by_provider.aws",
+   "Type": "number"
+  },
+  {
+   "Path": "cost_at_risk.by_type",
+   "Type": "object"
+  },
+  {
+   "Path": "cost_at_risk.by_type.ec2_instance",
+   "Type": "number"
+  },
+  {
+   "Path": "cost_at_risk.cost_bearing_types",
+   "Type": "array"
+  },
+  {
+   "Path": "cost_at_risk.cost_bearing_types[*]",
+   "Type": "string"
+  },
+  {
+   "Path": "cost_at_risk.items",
+   "Type": "array"
+  },
+  {
+   "Path": "cost_at_risk.items[*]",
+   "Type": "object"
+  },
+  {
+   "Path": "cost_at_risk.items[*].finding_count",
+   "Type": "number"
+  },
+  {
+   "Path": "cost_at_risk.items[*].id",
+   "Type": "string"
+  },
+  {
+   "Path": "cost_at_risk.items[*].max_score",
+   "Type": "number"
+  },
+  {
+   "Path": "cost_at_risk.items[*].name",
+   "Type": "string"
+  },
+  {
+   "Path": "cost_at_risk.items[*].provider",
+   "Type": "string"
+  },
+  {
+   "Path": "cost_at_risk.items[*].region",
+   "Type": "string"
+  },
+  {
+   "Path": "cost_at_risk.items[*].type",
+   "Type": "string"
+  },
+  {
+   "Path": "cost_at_risk.min_score",
+   "Type": "number"
+  },
+  {
+   "Path": "cost_at_risk.returned",
+   "Type": "number"
+  },
+  {
+   "Path": "cost_at_risk.total",
+   "Type": "number"
+  },
+  {
+   "Path": "savings",
+   "Type": "object"
+  },
+  {
+   "Path": "savings.currency",
+   "Type": "string"
+  },
+  {
+   "Path": "savings.items_total",
+   "Type": "number"
+  },
+  {
+   "Path": "savings.kind",
+   "Type": "string"
+  },
+  {
+   "Path": "savings.matched_monthly_is_floor",
+   "Type": "boolean"
+  },
+  {
+   "Path": "savings.matched_monthly_usd",
+   "Type": "number"
+  },
+  {
+   "Path": "savings.monthly_is_floor",
+   "Type": "boolean"
+  },
+  {
+   "Path": "savings.monthly_usd",
+   "Type": "number"
+  },
+  {
+   "Path": "savings.not_priced",
+   "Type": "number"
+  },
+  {
+   "Path": "savings.period",
+   "Type": "string"
+  },
+  {
+   "Path": "savings.priced",
+   "Type": "number"
+  },
+  {
+   "Path": "savings.pricing_basis",
+   "Type": "string"
+  },
+  {
+   "Path": "savings.read_limit",
+   "Type": "number"
+  },
+  {
+   "Path": "savings.sort",
+   "Type": "string"
+  },
+  {
+   "Path": "savings.source",
+   "Type": "string"
+  },
+  {
+   "Path": "savings.stale",
+   "Type": "number"
+  },
+  {
+   "Path": "savings.truncated",
+   "Type": "boolean"
+  },
+  {
+   "Path": "savings.unassessed",
+   "Type": "number"
+  },
+  {
+   "Path": "savings.unread_types",
+   "Type": "array"
+  },
+  {
+   "Path": "savings.unread_types[*]",
+   "Type": "string"
+  },
+  {
+   "Path": "savings_items",
+   "Type": "array"
+  },
+  {
+   "Path": "spend",
+   "Type": "object"
+  },
+  {
+   "Path": "spend.accounts",
+   "Type": "array"
+  },
+  {
+   "Path": "spend.accounts_billed",
+   "Type": "number"
+  },
+  {
+   "Path": "spend.basis",
+   "Type": "string"
+  },
+  {
+   "Path": "spend.collected",
+   "Type": "boolean"
+  },
+  {
+   "Path": "spend.connectors",
+   "Type": "array"
+  },
+  {
+   "Path": "spend.connectors[*]",
+   "Type": "object"
+  },
+  {
+   "Path": "spend.connectors[*].account_known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "spend.connectors[*].accounts",
+   "Type": "number"
+  },
+  {
+   "Path": "spend.connectors[*].connector_id",
+   "Type": "string"
+  },
+  {
+   "Path": "spend.connectors[*].name",
+   "Type": "string"
+  },
+  {
+   "Path": "spend.connectors[*].outcome",
+   "Type": "string"
+  },
+  {
+   "Path": "spend.connectors[*].priced",
+   "Type": "boolean"
+  },
+  {
+   "Path": "spend.connectors_not_priced",
+   "Type": "number"
+  },
+  {
+   "Path": "spend.connectors_reporting",
+   "Type": "number"
+  },
+  {
+   "Path": "spend.connectors_stale",
+   "Type": "number"
+  },
+  {
+   "Path": "spend.connectors_total",
+   "Type": "number"
+  },
+  {
+   "Path": "spend.currency",
+   "Type": "string"
+  },
+  {
+   "Path": "spend.daily",
+   "Type": "array"
+  },
+  {
+   "Path": "spend.kind",
+   "Type": "string"
+  },
+  {
+   "Path": "spend.partial_reason",
+   "Type": "string"
+  },
+  {
+   "Path": "spend.services",
+   "Type": "array"
+  },
+  {
+   "Path": "spend.source",
+   "Type": "string"
+  },
+  {
+   "Path": "spend.total_usd",
+   "Type": "number"
+  },
+  {
+   "Path": "spend.totals_complete",
+   "Type": "boolean"
+  },
+  {
+   "Path": "spend.week",
+   "Type": "object"
+  },
+  {
+   "Path": "spend.week.known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "spend.week.last_7d_usd",
+   "Type": "number"
+  },
+  {
+   "Path": "spend.week.prior_7d_usd",
+   "Type": "number"
+  },
+  {
+   "Path": "spend.week.reason",
+   "Type": "string"
+  },
+  {
+   "Path": "spend.window_days",
+   "Type": "number"
+  }
+ ],
+ "get_decision_execution_audit": [
+  {
+   "Path": "audit",
+   "Type": "array"
+  },
+  {
+   "Path": "audit[*]",
+   "Type": "object"
+  },
+  {
+   "Path": "audit[*].action",
+   "Type": "string"
+  },
+  {
+   "Path": "audit[*].actor",
+   "Type": "string"
+  },
+  {
+   "Path": "audit[*].details",
+   "Type": "string"
+  },
+  {
+   "Path": "audit[*].ts",
+   "Type": "string"
+  },
+  {
+   "Path": "audit_known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "audit_truncated",
+   "Type": "boolean"
+  },
+  {
+   "Path": "next_cursor",
+   "Type": "string"
+  }
+ ],
+ "get_decisions_summary": [
+  {
+   "Path": "action_classes",
+   "Type": "object"
+  },
+  {
+   "Path": "action_classes.remediate",
+   "Type": "number"
+  },
+  {
+   "Path": "cold_start_escalations",
+   "Type": "number"
+  },
+  {
+   "Path": "confidence_bands",
+   "Type": "object"
+  },
+  {
+   "Path": "confidence_reasons",
+   "Type": "object"
+  },
+  {
+   "Path": "confidence_reasons.unknown",
+   "Type": "number"
+  },
+  {
+   "Path": "escalated",
+   "Type": "number"
+  },
+  {
+   "Path": "escalation_reasons",
+   "Type": "object"
+  },
+  {
+   "Path": "hotspots",
+   "Type": "array"
+  },
+  {
+   "Path": "observed",
+   "Type": "number"
+  },
+  {
+   "Path": "parked_for_approval",
+   "Type": "number"
+  },
+  {
+   "Path": "quick_wins",
+   "Type": "number"
+  },
+  {
+   "Path": "suppressed_by_verdict",
+   "Type": "number"
+  },
+  {
+   "Path": "total",
+   "Type": "number"
+  },
+  {
+   "Path": "unique_resources",
+   "Type": "number"
+  }
+ ],
+ "get_disk_scan_status": [
+  {
+   "Path": "asset_id",
+   "Type": "string"
+  },
+  {
+   "Path": "gap",
+   "Type": "string"
+  },
+  {
+   "Path": "reason",
+   "Type": "string"
+  },
+  {
+   "Path": "runs",
+   "Type": "array"
+  },
+  {
+   "Path": "state",
+   "Type": "string"
+  },
+  {
+   "Path": "volumes",
+   "Type": "array"
+  }
+ ],
+ "get_dspm_summary": [
+  {
+   "Path": "caveat",
+   "Type": "string"
+  },
+  {
+   "Path": "classes",
+   "Type": "array"
+  },
+  {
+   "Path": "classes[*]",
+   "Type": "object"
+  },
+  {
+   "Path": "classes[*].asserted",
+   "Type": "number"
+  },
+  {
+   "Path": "classes[*].class",
+   "Type": "string"
+  },
+  {
+   "Path": "classes[*].id",
+   "Type": "string"
+  },
+  {
+   "Path": "classes[*].inferred",
+   "Type": "number"
+  },
+  {
+   "Path": "classes[*].internet_hops",
+   "Type": "number"
+  },
+  {
+   "Path": "classes[*].name",
+   "Type": "string"
+  },
+  {
+   "Path": "classes[*].provider",
+   "Type": "string"
+  },
+  {
+   "Path": "classes[*].sensitive",
+   "Type": "boolean"
+  },
+  {
+   "Path": "classes[*].stores",
+   "Type": "number"
+  },
+  {
+   "Path": "classes[*].type",
+   "Type": "string"
+  },
+  {
+   "Path": "confidence",
+   "Type": "object"
+  },
+  {
+   "Path": "confidence.asserted",
+   "Type": "number"
+  },
+  {
+   "Path": "confidence.inferred",
+   "Type": "number"
+  },
+  {
+   "Path": "confidence.unknown",
+   "Type": "number"
+  },
+  {
+   "Path": "edges",
+   "Type": "array"
+  },
+  {
+   "Path": "edges[*]",
+   "Type": "object"
+  },
+  {
+   "Path": "edges[*].confidence",
+   "Type": "string"
+  },
+  {
+   "Path": "edges[*].dst_id",
+   "Type": "string"
+  },
+  {
+   "Path": "edges[*].edge_type",
+   "Type": "string"
+  },
+  {
+   "Path": "edges[*].src_id",
+   "Type": "string"
+  },
+  {
+   "Path": "encryption",
+   "Type": "object"
+  },
+  {
+   "Path": "encryption.coverage_pct",
+   "Type": "number"
+  },
+  {
+   "Path": "encryption.encrypted",
+   "Type": "number"
+  },
+  {
+   "Path": "encryption.observed_types",
+   "Type": "array"
+  },
+  {
+   "Path": "encryption.observed_types[*]",
+   "Type": "string"
+  },
+  {
+   "Path": "encryption.unencrypted",
+   "Type": "number"
+  },
+  {
+   "Path": "encryption.unknown",
+   "Type": "number"
+  },
+  {
+   "Path": "exposure",
+   "Type": "object"
+  },
+  {
+   "Path": "exposure.network_exposed",
+   "Type": "number"
+  },
+  {
+   "Path": "exposure.public_confirmed",
+   "Type": "number"
+  },
+  {
+   "Path": "exposure.public_or_exposed",
+   "Type": "number"
+  },
+  {
+   "Path": "exposure.public_possible",
+   "Type": "number"
+  },
+  {
+   "Path": "exposure.public_unobserved",
+   "Type": "number"
+  },
+  {
+   "Path": "lens",
+   "Type": "string"
+  },
+  {
+   "Path": "method",
+   "Type": "string"
+  },
+  {
+   "Path": "ranked_stores",
+   "Type": "number"
+  },
+  {
+   "Path": "store_count",
+   "Type": "number"
+  },
+  {
+   "Path": "stores",
+   "Type": "array"
+  },
+  {
+   "Path": "stores.internal",
+   "Type": "number"
+  },
+  {
+   "Path": "stores.secret_vault",
+   "Type": "number"
+  },
+  {
+   "Path": "stores.sensitive",
+   "Type": "number"
+  },
+  {
+   "Path": "stores.total",
+   "Type": "number"
+  },
+  {
+   "Path": "stores[*]",
+   "Type": "object"
+  },
+  {
+   "Path": "stores[*].account_id",
+   "Type": "string"
+  },
+  {
+   "Path": "stores[*].encryption",
+   "Type": "string"
+  },
+  {
+   "Path": "stores[*].id",
+   "Type": "string"
+  },
+  {
+   "Path": "stores[*].internet_hops",
+   "Type": "number"
+  },
+  {
+   "Path": "stores[*].max_score",
+   "Type": "number"
+  },
+  {
+   "Path": "stores[*].max_score_known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "stores[*].name",
+   "Type": "string"
+  },
+  {
+   "Path": "stores[*].provider",
+   "Type": "string"
+  },
+  {
+   "Path": "stores[*].public",
+   "Type": "boolean"
+  },
+  {
+   "Path": "stores[*].public_tier",
+   "Type": "number"
+  },
+  {
+   "Path": "stores[*].region",
+   "Type": "string"
+  },
+  {
+   "Path": "stores[*].score",
+   "Type": "number"
+  },
+  {
+   "Path": "stores[*].score_known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "stores[*].type",
+   "Type": "string"
+  },
+  {
+   "Path": "summary",
+   "Type": "object"
+  },
+  {
+   "Path": "summary.caveat",
+   "Type": "string"
+  },
+  {
+   "Path": "summary.classes",
+   "Type": "array"
+  },
+  {
+   "Path": "summary.classes[*]",
+   "Type": "object"
+  },
+  {
+   "Path": "summary.classes[*].asserted",
+   "Type": "number"
+  },
+  {
+   "Path": "summary.classes[*].class",
+   "Type": "string"
+  },
+  {
+   "Path": "summary.classes[*].inferred",
+   "Type": "number"
+  },
+  {
+   "Path": "summary.classes[*].sensitive",
+   "Type": "boolean"
+  },
+  {
+   "Path": "summary.classes[*].stores",
+   "Type": "number"
+  },
+  {
+   "Path": "summary.confidence",
+   "Type": "object"
+  },
+  {
+   "Path": "summary.confidence.asserted",
+   "Type": "number"
+  },
+  {
+   "Path": "summary.confidence.inferred",
+   "Type": "number"
+  },
+  {
+   "Path": "summary.confidence.unknown",
+   "Type": "number"
+  },
+  {
+   "Path": "summary.encryption",
+   "Type": "object"
+  },
+  {
+   "Path": "summary.encryption.coverage_pct",
+   "Type": "number"
+  },
+  {
+   "Path": "summary.encryption.encrypted",
+   "Type": "number"
+  },
+  {
+   "Path": "summary.encryption.observed_types",
+   "Type": "array"
+  },
+  {
+   "Path": "summary.encryption.observed_types[*]",
+   "Type": "string"
+  },
+  {
+   "Path": "summary.encryption.unencrypted",
+   "Type": "number"
+  },
+  {
+   "Path": "summary.encryption.unknown",
+   "Type": "number"
+  },
+  {
+   "Path": "summary.exposure",
+   "Type": "object"
+  },
+  {
+   "Path": "summary.exposure.network_exposed",
+   "Type": "number"
+  },
+  {
+   "Path": "summary.exposure.public_confirmed",
+   "Type": "number"
+  },
+  {
+   "Path": "summary.exposure.public_or_exposed",
+   "Type": "number"
+  },
+  {
+   "Path": "summary.exposure.public_possible",
+   "Type": "number"
+  },
+  {
+   "Path": "summary.exposure.public_unobserved",
+   "Type": "number"
+  },
+  {
+   "Path": "summary.method",
+   "Type": "string"
+  },
+  {
+   "Path": "summary.stores",
+   "Type": "object"
+  },
+  {
+   "Path": "summary.stores.internal",
+   "Type": "number"
+  },
+  {
+   "Path": "summary.stores.secret_vault",
+   "Type": "number"
+  },
+  {
+   "Path": "summary.stores.sensitive",
+   "Type": "number"
+  },
+  {
+   "Path": "summary.stores.total",
+   "Type": "number"
+  },
+  {
+   "Path": "truncated",
+   "Type": "boolean"
+  }
+ ],
+ "get_estate_overview": [
+  {
+   "Path": "changes",
+   "Type": "object"
+  },
+  {
+   "Path": "changes.by_kind",
+   "Type": "object"
+  },
+  {
+   "Path": "changes.by_kind.new_asset",
+   "Type": "number"
+  },
+  {
+   "Path": "changes.counts_at_least",
+   "Type": "boolean"
+  },
+  {
+   "Path": "changes.events",
+   "Type": "array"
+  },
+  {
+   "Path": "changes.events[*]",
+   "Type": "object"
+  },
+  {
+   "Path": "changes.events[*].asset",
+   "Type": "string"
+  },
+  {
+   "Path": "changes.events[*].asset_id",
+   "Type": "string"
+  },
+  {
+   "Path": "changes.events[*].asset_type",
+   "Type": "string"
+  },
+  {
+   "Path": "changes.events[*].detected_at",
+   "Type": "string"
+  },
+  {
+   "Path": "changes.events[*].kind",
+   "Type": "string"
+  },
+  {
+   "Path": "changes.known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "connectors",
+   "Type": "object"
+  },
+  {
+   "Path": "connectors.by_type",
+   "Type": "object"
+  },
+  {
+   "Path": "connectors.by_type.aws",
+   "Type": "number"
+  },
+  {
+   "Path": "connectors.by_type.aws_org",
+   "Type": "number"
+  },
+  {
+   "Path": "connectors.by_type.github",
+   "Type": "number"
+  },
+  {
+   "Path": "connectors.enabled",
+   "Type": "number"
+  },
+  {
+   "Path": "connectors.error",
+   "Type": "number"
+  },
+  {
+   "Path": "connectors.in_progress",
+   "Type": "number"
+  },
+  {
+   "Path": "connectors.interrupted",
+   "Type": "number"
+  },
+  {
+   "Path": "connectors.known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "connectors.never_succeeded",
+   "Type": "number"
+  },
+  {
+   "Path": "connectors.oldest_success_at",
+   "Type": "string"
+  },
+  {
+   "Path": "connectors.partial",
+   "Type": "number"
+  },
+  {
+   "Path": "connectors.pending",
+   "Type": "number"
+  },
+  {
+   "Path": "connectors.stale",
+   "Type": "number"
+  },
+  {
+   "Path": "connectors.sync_ok",
+   "Type": "number"
+  },
+  {
+   "Path": "connectors.total",
+   "Type": "number"
+  },
+  {
+   "Path": "findings",
+   "Type": "object"
+  },
+  {
+   "Path": "findings.by_band",
+   "Type": "object"
+  },
+  {
+   "Path": "findings.by_band.monitor",
+   "Type": "number"
+  },
+  {
+   "Path": "findings.by_band.page",
+   "Type": "number"
+  },
+  {
+   "Path": "findings.by_band.pipeline",
+   "Type": "number"
+  },
+  {
+   "Path": "findings.by_band_complete",
+   "Type": "boolean"
+  },
+  {
+   "Path": "findings.by_severity",
+   "Type": "object"
+  },
+  {
+   "Path": "findings.by_severity.critical",
+   "Type": "number"
+  },
+  {
+   "Path": "findings.by_severity.high",
+   "Type": "number"
+  },
+  {
+   "Path": "findings.by_severity.low",
+   "Type": "number"
+  },
+  {
+   "Path": "findings.by_severity.medium",
+   "Type": "number"
+  },
+  {
+   "Path": "findings.known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "findings.open",
+   "Type": "number"
+  },
+  {
+   "Path": "findings.runtime_alerts",
+   "Type": "number"
+  },
+  {
+   "Path": "findings.top_environments",
+   "Type": "array"
+  },
+  {
+   "Path": "findings.top_environments[*]",
+   "Type": "object"
+  },
+  {
+   "Path": "findings.top_environments[*].count",
+   "Type": "number"
+  },
+  {
+   "Path": "findings.top_environments[*].name",
+   "Type": "string"
+  },
+  {
+   "Path": "findings.top_owners",
+   "Type": "array"
+  },
+  {
+   "Path": "findings.top_owners[*]",
+   "Type": "object"
+  },
+  {
+   "Path": "findings.top_owners[*].count",
+   "Type": "number"
+  },
+  {
+   "Path": "findings.top_owners[*].name",
+   "Type": "string"
+  },
+  {
+   "Path": "findings.unbanded",
+   "Type": "number"
+  },
+  {
+   "Path": "generated_at",
+   "Type": "string"
+  },
+  {
+   "Path": "graph",
+   "Type": "object"
+  },
+  {
+   "Path": "graph.assets",
+   "Type": "number"
+  },
+  {
+   "Path": "graph.known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "graph.last_built_at",
+   "Type": "string"
+  },
+  {
+   "Path": "graph.ready",
+   "Type": "boolean"
+  },
+  {
+   "Path": "graph.repos",
+   "Type": "number"
+  },
+  {
+   "Path": "graph.roles",
+   "Type": "number"
+  },
+  {
+   "Path": "suppressions",
+   "Type": "object"
+  },
+  {
+   "Path": "suppressions.active",
+   "Type": "number"
+  },
+  {
+   "Path": "suppressions.expired",
+   "Type": "number"
+  },
+  {
+   "Path": "suppressions.expiring_soon",
+   "Type": "number"
+  },
+  {
+   "Path": "suppressions.known",
+   "Type": "boolean"
+  }
+ ],
+ "get_finding_belief": [
+  {
+   "Path": "claim",
+   "Type": "string"
+  },
+  {
+   "Path": "confidence",
+   "Type": "string"
+  },
+  {
+   "Path": "evidence",
+   "Type": "array"
+  },
+  {
+   "Path": "evidence[*]",
+   "Type": "object"
+  },
+  {
+   "Path": "evidence[*].clause",
+   "Type": "string"
+  },
+  {
+   "Path": "evidence[*].fact",
+   "Type": "string"
+  },
+  {
+   "Path": "evidence[*].source",
+   "Type": "string"
+  },
+  {
+   "Path": "finding_id",
+   "Type": "string"
+  },
+  {
+   "Path": "finding_state",
+   "Type": "string"
+  },
+  {
+   "Path": "provenance",
+   "Type": "string"
+  },
+  {
+   "Path": "resource_id",
+   "Type": "string"
+  },
+  {
+   "Path": "severity",
+   "Type": "string"
+  },
+  {
+   "Path": "status",
+   "Type": "string"
+  },
+  {
+   "Path": "superseded",
+   "Type": "boolean"
+  }
+ ],
+ "get_finding_context": [
+  {
+   "Path": "blast",
+   "Type": "object"
+  },
+  {
+   "Path": "blast.count",
+   "Type": "number"
+  },
+  {
+   "Path": "blast.graph_assets",
+   "Type": "array"
+  },
+  {
+   "Path": "blast.graph_assets[*]",
+   "Type": "object"
+  },
+  {
+   "Path": "blast.graph_assets[*].id",
+   "Type": "string"
+  },
+  {
+   "Path": "blast.graph_assets[*].max_score",
+   "Type": "number"
+  },
+  {
+   "Path": "blast.graph_assets[*].name",
+   "Type": "string"
+  },
+  {
+   "Path": "blast.graph_assets[*].type",
+   "Type": "string"
+  },
+  {
+   "Path": "blast.graph_assets_total",
+   "Type": "number"
+  },
+  {
+   "Path": "blast.graph_assets_truncated",
+   "Type": "boolean"
+  },
+  {
+   "Path": "blast.graph_edges_total",
+   "Type": "number"
+  },
+  {
+   "Path": "blast.graph_edges_truncated",
+   "Type": "boolean"
+  },
+  {
+   "Path": "blast.known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "blast.lower_bound",
+   "Type": "boolean"
+  },
+  {
+   "Path": "blast.risk_known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "blast.truncated",
+   "Type": "boolean"
+  },
+  {
+   "Path": "blast.unmeasured_reason",
+   "Type": "string"
+  },
+  {
+   "Path": "check_id",
+   "Type": "string"
+  },
+  {
+   "Path": "code_links_known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "code_links_truncated",
+   "Type": "boolean"
+  },
+  {
+   "Path": "description",
+   "Type": "string"
+  },
+  {
+   "Path": "detected_at",
+   "Type": "string"
+  },
+  {
+   "Path": "enriched_at",
+   "Type": "string"
+  },
+  {
+   "Path": "enrichment_state",
+   "Type": "string"
+  },
+  {
+   "Path": "environment",
+   "Type": "string"
+  },
+  {
+   "Path": "exception_expired",
+   "Type": "boolean"
+  },
+  {
+   "Path": "exposure",
+   "Type": "object"
+  },
+  {
+   "Path": "exposure.edge_known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "exposure.edge_unknown_reason",
+   "Type": "string"
+  },
+  {
+   "Path": "exposure.internet_facing",
+   "Type": "boolean"
+  },
+  {
+   "Path": "exposure.peers_known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "exposure.privesc_peer_finding",
+   "Type": "boolean"
+  },
+  {
+   "Path": "exposure.public_repository",
+   "Type": "boolean"
+  },
+  {
+   "Path": "factors",
+   "Type": "array"
+  },
+  {
+   "Path": "factors[*]",
+   "Type": "object"
+  },
+  {
+   "Path": "factors[*].detail",
+   "Type": "string"
+  },
+  {
+   "Path": "factors[*].floor",
+   "Type": "number"
+  },
+  {
+   "Path": "factors[*].points",
+   "Type": "number"
+  },
+  {
+   "Path": "factors[*].source",
+   "Type": "string"
+  },
+  {
+   "Path": "factors_as_of",
+   "Type": "string"
+  },
+  {
+   "Path": "factors_known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "first_detected_at",
+   "Type": "string"
+  },
+  {
+   "Path": "fix_target",
+   "Type": "string"
+  },
+  {
+   "Path": "id",
+   "Type": "string"
+  },
+  {
+   "Path": "impact",
+   "Type": "object"
+  },
+  {
+   "Path": "impact.dependents",
+   "Type": "number"
+  },
+  {
+   "Path": "impact.dependents_known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "impact.dependents_lower_bound",
+   "Type": "boolean"
+  },
+  {
+   "Path": "impact.fix_location",
+   "Type": "object"
+  },
+  {
+   "Path": "impact.fix_location.account",
+   "Type": "string"
+  },
+  {
+   "Path": "impact.fix_location.hint",
+   "Type": "string"
+  },
+  {
+   "Path": "impact.fix_location.kind",
+   "Type": "string"
+  },
+  {
+   "Path": "impact.fix_location.region",
+   "Type": "string"
+  },
+  {
+   "Path": "impact.signals",
+   "Type": "array"
+  },
+  {
+   "Path": "impact.signals[*]",
+   "Type": "string"
+  },
+  {
+   "Path": "impact.unused",
+   "Type": "boolean"
+  },
+  {
+   "Path": "is_suppressed",
+   "Type": "boolean"
+  },
+  {
+   "Path": "known_exploited",
+   "Type": "boolean"
+  },
+  {
+   "Path": "last_recorded_at",
+   "Type": "string"
+  },
+  {
+   "Path": "metadata",
+   "Type": "object"
+  },
+  {
+   "Path": "metadata.prov_connector_id",
+   "Type": "string"
+  },
+  {
+   "Path": "must_fix_class",
+   "Type": "string"
+  },
+  {
+   "Path": "must_fix_reason",
+   "Type": "string"
+  },
+  {
+   "Path": "narrative",
+   "Type": "string"
+  },
+  {
+   "Path": "notes_known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "notes_truncated",
+   "Type": "boolean"
+  },
+  {
+   "Path": "owner_source",
+   "Type": "string"
+  },
+  {
+   "Path": "peers",
+   "Type": "array"
+  },
+  {
+   "Path": "peers[*]",
+   "Type": "object"
+  },
+  {
+   "Path": "peers[*].check_id",
+   "Type": "string"
+  },
+  {
+   "Path": "peers[*].score",
+   "Type": "number"
+  },
+  {
+   "Path": "peers[*].score_band",
+   "Type": "string"
+  },
+  {
+   "Path": "peers[*].score_known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "peers[*].severity",
+   "Type": "string"
+  },
+  {
+   "Path": "peers[*].title",
+   "Type": "string"
+  },
+  {
+   "Path": "peers[*].type",
+   "Type": "string"
+  },
+  {
+   "Path": "provenance",
+   "Type": "object"
+  },
+  {
+   "Path": "provenance.account_id",
+   "Type": "string"
+  },
+  {
+   "Path": "provenance.age_bucket",
+   "Type": "string"
+  },
+  {
+   "Path": "provenance.classified_environment",
+   "Type": "string"
+  },
+  {
+   "Path": "provenance.connector",
+   "Type": "string"
+  },
+  {
+   "Path": "provenance.environment",
+   "Type": "string"
+  },
+  {
+   "Path": "provenance.region",
+   "Type": "string"
+  },
+  {
+   "Path": "provenance.source_candidates",
+   "Type": "number"
+  },
+  {
+   "Path": "provenance.source_candidates_known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "reasoning",
+   "Type": "object"
+  },
+  {
+   "Path": "reasoning.action_class",
+   "Type": "string"
+  },
+  {
+   "Path": "reasoning.blast_radius",
+   "Type": "number"
+  },
+  {
+   "Path": "reasoning.blast_radius_known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "reasoning.confidence_band",
+   "Type": "string"
+  },
+  {
+   "Path": "reasoning.confidence_score",
+   "Type": "number"
+  },
+  {
+   "Path": "reasoning.decided_at",
+   "Type": "string"
+  },
+  {
+   "Path": "reasoning.effective_n",
+   "Type": "number"
+  },
+  {
+   "Path": "reasoning.outcome",
+   "Type": "string"
+  },
+  {
+   "Path": "reasoning.rationale",
+   "Type": "string"
+  },
+  {
+   "Path": "reasoning.safety_band",
+   "Type": "string"
+  },
+  {
+   "Path": "reasoning.sample_count",
+   "Type": "number"
+  },
+  {
+   "Path": "reasoning.stale",
+   "Type": "boolean"
+  },
+  {
+   "Path": "reasoning.summary",
+   "Type": "string"
+  },
+  {
+   "Path": "reasoning_known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "reasoning_status",
+   "Type": "string"
+  },
+  {
+   "Path": "region",
+   "Type": "string"
+  },
+  {
+   "Path": "resource_id",
+   "Type": "string"
+  },
+  {
+   "Path": "resource_name",
+   "Type": "string"
+  },
+  {
+   "Path": "resource_type",
+   "Type": "string"
+  },
+  {
+   "Path": "safety_class",
+   "Type": "string"
+  },
+  {
+   "Path": "score",
+   "Type": "number"
+  },
+  {
+   "Path": "score_band",
+   "Type": "string"
+  },
+  {
+   "Path": "score_logic_known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "score_logic_stale",
+   "Type": "boolean"
+  },
+  {
+   "Path": "score_logic_version",
+   "Type": "string"
+  },
+  {
+   "Path": "severity",
+   "Type": "string"
+  },
+  {
+   "Path": "skills",
+   "Type": "array"
+  },
+  {
+   "Path": "skills[*]",
+   "Type": "string"
+  },
+  {
+   "Path": "source",
+   "Type": "string"
+  },
+  {
+   "Path": "supersession_known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "suppression_known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "title",
+   "Type": "string"
+  },
+  {
+   "Path": "type",
+   "Type": "string"
+  },
+  {
+   "Path": "where",
+   "Type": "object"
+  },
+  {
+   "Path": "where.blast",
+   "Type": "object"
+  },
+  {
+   "Path": "where.blast.state",
+   "Type": "string"
+  },
+  {
+   "Path": "where.blast.text",
+   "Type": "string"
+  },
+  {
+   "Path": "where.environment",
+   "Type": "object"
+  },
+  {
+   "Path": "where.environment.state",
+   "Type": "string"
+  },
+  {
+   "Path": "where.environment.text",
+   "Type": "string"
+  },
+  {
+   "Path": "where.exposure",
+   "Type": "object"
+  },
+  {
+   "Path": "where.exposure.state",
+   "Type": "string"
+  },
+  {
+   "Path": "where.exposure.text",
+   "Type": "string"
+  },
+  {
+   "Path": "where.fix",
+   "Type": "object"
+  },
+  {
+   "Path": "where.fix.state",
+   "Type": "string"
+  },
+  {
+   "Path": "where.fix.text",
+   "Type": "string"
+  },
+  {
+   "Path": "where.kind",
+   "Type": "string"
+  },
+  {
+   "Path": "where.location",
+   "Type": "object"
+  },
+  {
+   "Path": "where.location.links",
+   "Type": "array"
+  },
+  {
+   "Path": "where.location.links[*]",
+   "Type": "object"
+  },
+  {
+   "Path": "where.location.links[*].id",
+   "Type": "string"
+  },
+  {
+   "Path": "where.location.links[*].kind",
+   "Type": "string"
+  },
+  {
+   "Path": "where.location.links[*].label",
+   "Type": "string"
+  },
+  {
+   "Path": "where.location.state",
+   "Type": "string"
+  },
+  {
+   "Path": "where.location.text",
+   "Type": "string"
+  },
+  {
+   "Path": "where.origin",
+   "Type": "object"
+  },
+  {
+   "Path": "where.origin.state",
+   "Type": "string"
+  },
+  {
+   "Path": "where.origin.text",
+   "Type": "string"
+  },
+  {
+   "Path": "where.owner",
+   "Type": "object"
+  },
+  {
+   "Path": "where.owner.state",
+   "Type": "string"
+  },
+  {
+   "Path": "where.owner.text",
+   "Type": "string"
+  },
+  {
+   "Path": "where.running",
+   "Type": "object"
+  },
+  {
+   "Path": "where.running.state",
+   "Type": "string"
+  },
+  {
+   "Path": "where.running.text",
+   "Type": "string"
+  },
+  {
+   "Path": "where.what",
+   "Type": "object"
+  },
+  {
+   "Path": "where.what.links",
+   "Type": "array"
+  },
+  {
+   "Path": "where.what.links[*]",
+   "Type": "object"
+  },
+  {
+   "Path": "where.what.links[*].id",
+   "Type": "string"
+  },
+  {
+   "Path": "where.what.links[*].kind",
+   "Type": "string"
+  },
+  {
+   "Path": "where.what.links[*].label",
+   "Type": "string"
+  },
+  {
+   "Path": "where.what.state",
+   "Type": "string"
+  },
+  {
+   "Path": "where.what.text",
+   "Type": "string"
+  }
+ ],
+ "get_findings_summary": [
+  {
+   "Path": "by_band",
+   "Type": "object"
+  },
+  {
+   "Path": "by_band.monitor",
+   "Type": "number"
+  },
+  {
+   "Path": "by_band.page",
+   "Type": "number"
+  },
+  {
+   "Path": "by_band.pipeline",
+   "Type": "number"
+  },
+  {
+   "Path": "by_environment",
+   "Type": "object"
+  },
+  {
+   "Path": "by_environment.unknown",
+   "Type": "number"
+  },
+  {
+   "Path": "by_must_fix_class",
+   "Type": "object"
+  },
+  {
+   "Path": "by_must_fix_class.must_fix",
+   "Type": "number"
+  },
+  {
+   "Path": "by_must_fix_class.routine",
+   "Type": "number"
+  },
+  {
+   "Path": "by_must_fix_class.unknown",
+   "Type": "number"
+  },
+  {
+   "Path": "by_owner",
+   "Type": "object"
+  },
+  {
+   "Path": "by_owner.unowned",
+   "Type": "number"
+  },
+  {
+   "Path": "by_severity",
+   "Type": "object"
+  },
+  {
+   "Path": "by_severity.critical",
+   "Type": "number"
+  },
+  {
+   "Path": "by_severity.high",
+   "Type": "number"
+  },
+  {
+   "Path": "by_severity.low",
+   "Type": "number"
+  },
+  {
+   "Path": "by_severity.medium",
+   "Type": "number"
+  },
+  {
+   "Path": "computed_at",
+   "Type": "string"
+  },
+  {
+   "Path": "owner_config_known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "quick_wins",
+   "Type": "number"
+  },
+  {
+   "Path": "runtime_alerts",
+   "Type": "number"
+  },
+  {
+   "Path": "stale_logic",
+   "Type": "number"
+  },
+  {
+   "Path": "total",
+   "Type": "number"
+  },
+  {
+   "Path": "unenriched",
+   "Type": "number"
+  }
+ ],
+ "get_graph_schema": [
+  {
+   "Path": "*",
+   "Type": "string"
+  },
+  {
+   "Path": "edge_types",
+   "Type": "array"
+  },
+  {
+   "Path": "edge_types[*]",
+   "Type": "object"
+  },
+  {
+   "Path": "edge_types[*].doc",
+   "Type": "string"
+  },
+  {
+   "Path": "edge_types[*].rel",
+   "Type": "string"
+  },
+  {
+   "Path": "edge_types[*].tier",
+   "Type": "string"
+  },
+  {
+   "Path": "edge_types[*].type",
+   "Type": "string"
+  },
+  {
+   "Path": "fingerprint",
+   "Type": "string"
+  },
+  {
+   "Path": "load_rule",
+   "Type": "string"
+  },
+  {
+   "Path": "nodes",
+   "Type": "array"
+  },
+  {
+   "Path": "nodes[*]",
+   "Type": "object"
+  },
+  {
+   "Path": "nodes[*].asset_types",
+   "Type": "array"
+  },
+  {
+   "Path": "nodes[*].asset_types[*]",
+   "Type": "string"
+  },
+  {
+   "Path": "nodes[*].doc",
+   "Type": "string"
+  },
+  {
+   "Path": "nodes[*].name",
+   "Type": "string"
+  },
+  {
+   "Path": "nodes[*].props",
+   "Type": "array"
+  },
+  {
+   "Path": "nodes[*].props[*]",
+   "Type": "object"
+  },
+  {
+   "Path": "nodes[*].props[*].doc",
+   "Type": "string"
+  },
+  {
+   "Path": "nodes[*].props[*].name",
+   "Type": "string"
+  },
+  {
+   "Path": "nodes[*].props[*].type",
+   "Type": "string"
+  },
+  {
+   "Path": "nodes[*].props[*].values",
+   "Type": "array"
+  },
+  {
+   "Path": "nodes[*].props[*].values[*]",
+   "Type": "string"
+  },
+  {
+   "Path": "nodes[*].queryable",
+   "Type": "boolean"
+  },
+  {
+   "Path": "nodes[*].reserved",
+   "Type": "boolean"
+  },
+  {
+   "Path": "rels",
+   "Type": "array"
+  },
+  {
+   "Path": "rels[*]",
+   "Type": "object"
+  },
+  {
+   "Path": "rels[*].doc",
+   "Type": "string"
+  },
+  {
+   "Path": "rels[*].expand",
+   "Type": "boolean"
+  },
+  {
+   "Path": "rels[*].from",
+   "Type": "string"
+  },
+  {
+   "Path": "rels[*].loaded",
+   "Type": "boolean"
+  },
+  {
+   "Path": "rels[*].name",
+   "Type": "string"
+  },
+  {
+   "Path": "rels[*].props",
+   "Type": "array"
+  },
+  {
+   "Path": "rels[*].props[*]",
+   "Type": "object"
+  },
+  {
+   "Path": "rels[*].props[*].doc",
+   "Type": "string"
+  },
+  {
+   "Path": "rels[*].props[*].name",
+   "Type": "string"
+  },
+  {
+   "Path": "rels[*].props[*].type",
+   "Type": "string"
+  },
+  {
+   "Path": "rels[*].props[*].values",
+   "Type": "array"
+  },
+  {
+   "Path": "rels[*].props[*].values[*]",
+   "Type": "string"
+  },
+  {
+   "Path": "rels[*].to",
+   "Type": "string"
+  },
+  {
+   "Path": "schema",
+   "Type": "string"
+  },
+  {
+   "Path": "sentinels",
+   "Type": "object"
+  },
+  {
+   "Path": "sentinels.id_prefixes",
+   "Type": "array"
+  },
+  {
+   "Path": "sentinels.id_prefixes[*]",
+   "Type": "string"
+  },
+  {
+   "Path": "sentinels.ids",
+   "Type": "array"
+  },
+  {
+   "Path": "sentinels.ids[*]",
+   "Type": "string"
+  },
+  {
+   "Path": "sentinels.types",
+   "Type": "array"
+  },
+  {
+   "Path": "sentinels.types[*]",
+   "Type": "string"
+  }
+ ],
+ "get_graph_stats": [
+  {
+   "Path": "behind",
+   "Type": "boolean"
+  },
+  {
+   "Path": "by_type",
+   "Type": "array"
+  },
+  {
+   "Path": "by_type[*]",
+   "Type": "object"
+  },
+  {
+   "Path": "by_type[*].inventory",
+   "Type": "number"
+  },
+  {
+   "Path": "by_type[*].loaded",
+   "Type": "number"
+  },
+  {
+   "Path": "by_type[*].type",
+   "Type": "string"
+  },
+  {
+   "Path": "by_type_known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "by_type_reason",
+   "Type": "string"
+  },
+  {
+   "Path": "last_built_at",
+   "Type": "string"
+  },
+  {
+   "Path": "load_rule",
+   "Type": "string"
+  },
+  {
+   "Path": "node_count",
+   "Type": "number"
+  },
+  {
+   "Path": "nodes",
+   "Type": "object"
+  },
+  {
+   "Path": "nodes.assets",
+   "Type": "number"
+  },
+  {
+   "Path": "nodes.repos",
+   "Type": "number"
+  },
+  {
+   "Path": "nodes.roles",
+   "Type": "number"
+  },
+  {
+   "Path": "query_health",
+   "Type": "array"
+  },
+  {
+   "Path": "query_health[*]",
+   "Type": "object"
+  },
+  {
+   "Path": "query_health[*].empty",
+   "Type": "boolean"
+  },
+  {
+   "Path": "query_health[*].healthy",
+   "Type": "boolean"
+  },
+  {
+   "Path": "query_health[*].name",
+   "Type": "string"
+  },
+  {
+   "Path": "query_health[*].not_probed_reason",
+   "Type": "string"
+  },
+  {
+   "Path": "query_health[*].probed",
+   "Type": "boolean"
+  },
+  {
+   "Path": "query_health_omitted",
+   "Type": "number"
+  },
+  {
+   "Path": "ready",
+   "Type": "boolean"
+  },
+  {
+   "Path": "refresh_interval_seconds",
+   "Type": "number"
+  },
+  {
+   "Path": "stale_seconds",
+   "Type": "number"
+  },
+  {
+   "Path": "state",
+   "Type": "string"
+  },
+  {
+   "Path": "worker_capacity",
+   "Type": "object"
+  },
+  {
+   "Path": "worker_capacity.cpu_known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "worker_capacity.cpu_quota",
+   "Type": "number"
+  },
+  {
+   "Path": "worker_capacity.cpu_utilization",
+   "Type": "number"
+  },
+  {
+   "Path": "worker_capacity.deferred",
+   "Type": "number"
+  },
+  {
+   "Path": "worker_capacity.enrich_concurrency",
+   "Type": "number"
+  },
+  {
+   "Path": "worker_capacity.limited_since",
+   "Type": "string"
+  },
+  {
+   "Path": "worker_capacity.memory_limit_bytes",
+   "Type": "number"
+  },
+  {
+   "Path": "worker_capacity.memory_used_bytes",
+   "Type": "number"
+  },
+  {
+   "Path": "worker_capacity.observed_at",
+   "Type": "string"
+  },
+  {
+   "Path": "worker_capacity.reason",
+   "Type": "string"
+  },
+  {
+   "Path": "worker_capacity.required_free_bytes",
+   "Type": "number"
+  },
+  {
+   "Path": "worker_capacity.state",
+   "Type": "string"
+  },
+  {
+   "Path": "worker_capacity.sync_concurrency",
+   "Type": "number"
+  },
+  {
+   "Path": "worker_capacity.waiting",
+   "Type": "number"
+  }
+ ],
+ "get_identity_summary": [
+  {
+   "Path": "admins",
+   "Type": "object"
+  },
+  {
+   "Path": "admins.confirmed",
+   "Type": "number"
+  },
+  {
+   "Path": "admins.principals",
+   "Type": "array"
+  },
+  {
+   "Path": "admins.principals_truncated",
+   "Type": "boolean"
+  },
+  {
+   "Path": "admins.summary",
+   "Type": "string"
+  },
+  {
+   "Path": "admins.unconfirmed",
+   "Type": "number"
+  },
+  {
+   "Path": "admins.unconfirmed_by_reason",
+   "Type": "object"
+  },
+  {
+   "Path": "admins.unknown",
+   "Type": "number"
+  },
+  {
+   "Path": "admins.unknown_by_reason",
+   "Type": "object"
+  },
+  {
+   "Path": "admins.unknown_by_reason.policies_unread",
+   "Type": "number"
+  },
+  {
+   "Path": "admins.unknown_reason",
+   "Type": "string"
+  },
+  {
+   "Path": "generated_at",
+   "Type": "string"
+  },
+  {
+   "Path": "humans",
+   "Type": "object"
+  },
+  {
+   "Path": "humans.by_provider",
+   "Type": "object"
+  },
+  {
+   "Path": "humans.console_principals",
+   "Type": "number"
+  },
+  {
+   "Path": "humans.distinct",
+   "Type": "number"
+  },
+  {
+   "Path": "humans.distinct_known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "humans.excluded",
+   "Type": "object"
+  },
+  {
+   "Path": "humans.excluded.console_access_unknown",
+   "Type": "number"
+  },
+  {
+   "Path": "humans.excluded.inactive_principals",
+   "Type": "number"
+  },
+  {
+   "Path": "humans.excluded.programmatic",
+   "Type": "number"
+  },
+  {
+   "Path": "humans.excluded.programmatic_distinct",
+   "Type": "number"
+  },
+  {
+   "Path": "humans.excluded.root_principals",
+   "Type": "number"
+  },
+  {
+   "Path": "humans.federation",
+   "Type": "object"
+  },
+  {
+   "Path": "humans.federation.directory_by_provider",
+   "Type": "object"
+  },
+  {
+   "Path": "humans.federation.directory_identities",
+   "Type": "number"
+  },
+  {
+   "Path": "humans.federation.saml_federation_roles",
+   "Type": "number"
+  },
+  {
+   "Path": "humans.federation.sso_federation_roles",
+   "Type": "number"
+  },
+  {
+   "Path": "humans.federation.sso_group_assignments",
+   "Type": "number"
+  },
+  {
+   "Path": "humans.federation.sso_groups",
+   "Type": "number"
+  },
+  {
+   "Path": "humans.federation.sso_permission_sets",
+   "Type": "number"
+  },
+  {
+   "Path": "humans.federation.sso_user_assignments",
+   "Type": "number"
+  },
+  {
+   "Path": "humans.unknown_reason",
+   "Type": "string"
+  },
+  {
+   "Path": "humans.with_corporate_email",
+   "Type": "number"
+  },
+  {
+   "Path": "roles",
+   "Type": "object"
+  },
+  {
+   "Path": "roles.accounts_unread",
+   "Type": "array"
+  },
+  {
+   "Path": "roles.by_class",
+   "Type": "object"
+  },
+  {
+   "Path": "roles.by_class.workload",
+   "Type": "number"
+  },
+  {
+   "Path": "roles.roles_known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "roles.stale_by_class",
+   "Type": "object"
+  },
+  {
+   "Path": "roles.total",
+   "Type": "number"
+  },
+  {
+   "Path": "roles.unlisted_by_class",
+   "Type": "object"
+  },
+  {
+   "Path": "staleness",
+   "Type": "object"
+  },
+  {
+   "Path": "staleness.stale_accounts",
+   "Type": "array"
+  },
+  {
+   "Path": "staleness.stale_accounts_total",
+   "Type": "number"
+  },
+  {
+   "Path": "staleness.stale_accounts_truncated",
+   "Type": "boolean"
+  },
+  {
+   "Path": "staleness.stale_by_type",
+   "Type": "object"
+  },
+  {
+   "Path": "staleness.threshold_days",
+   "Type": "number"
+  },
+  {
+   "Path": "staleness.total_by_type",
+   "Type": "object"
+  },
+  {
+   "Path": "staleness.total_by_type.iam_role",
+   "Type": "number"
+  },
+  {
+   "Path": "staleness.unlisted_by_type",
+   "Type": "object"
+  },
+  {
+   "Path": "workloads",
+   "Type": "object"
+  },
+  {
+   "Path": "workloads.by_provider",
+   "Type": "object"
+  },
+  {
+   "Path": "workloads.by_provider.aws",
+   "Type": "number"
+  },
+  {
+   "Path": "workloads.by_type",
+   "Type": "object"
+  },
+  {
+   "Path": "workloads.by_type.iam_role",
+   "Type": "number"
+  },
+  {
+   "Path": "workloads.gcp_default_service_accounts",
+   "Type": "number"
+  },
+  {
+   "Path": "workloads.programmatic_iam_users",
+   "Type": "number"
+  },
+  {
+   "Path": "workloads.roles_referenced_not_collected",
+   "Type": "number"
+  },
+  {
+   "Path": "workloads.total",
+   "Type": "number"
+  },
+  {
+   "Path": "workloads.trust_only_roles",
+   "Type": "number"
+  }
+ ],
+ "get_llm_usage": [
+  {
+   "Path": "background_spent_usd",
+   "Type": "number"
+  },
+  {
+   "Path": "budget_note",
+   "Type": "string"
+  },
+  {
+   "Path": "default_price_used_for_models",
+   "Type": "array"
+  },
+  {
+   "Path": "default_priced_usd",
+   "Type": "number"
+  },
+  {
+   "Path": "interactive_budget_usd",
+   "Type": "number"
+  },
+  {
+   "Path": "interactive_spent_usd",
+   "Type": "number"
+  },
+  {
+   "Path": "lines",
+   "Type": "array"
+  },
+  {
+   "Path": "month",
+   "Type": "string"
+  },
+  {
+   "Path": "monthly_budget_configured",
+   "Type": "boolean"
+  },
+  {
+   "Path": "monthly_budget_usd",
+   "Type": "number"
+  },
+  {
+   "Path": "price_source_known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "price_source_unknown_calls",
+   "Type": "number"
+  },
+  {
+   "Path": "price_source_unknown_for_models",
+   "Type": "array"
+  },
+  {
+   "Path": "price_source_unknown_usd",
+   "Type": "number"
+  },
+  {
+   "Path": "since",
+   "Type": "string"
+  },
+  {
+   "Path": "spent_usd",
+   "Type": "number"
+  },
+  {
+   "Path": "unpriced_models",
+   "Type": "array"
+  },
+  {
+   "Path": "unrecorded_known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "unrecorded_usd",
+   "Type": "number"
+  },
+  {
+   "Path": "until",
+   "Type": "string"
+  },
+  {
+   "Path": "user_daily_budget_usd",
+   "Type": "number"
+  },
+  {
+   "Path": "user_monthly_budget_usd",
+   "Type": "number"
+  }
+ ],
+ "get_note_gaps": [
+  {
+   "Path": "gaps",
+   "Type": "array"
+  },
+  {
+   "Path": "min_credentials",
+   "Type": "number"
+  },
+  {
+   "Path": "suggestions_known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "truncated",
+   "Type": "boolean"
+  },
+  {
+   "Path": "window_days",
+   "Type": "number"
+  }
+ ],
+ "get_ownership_settings": [
+  {
+   "Path": "aliases",
+   "Type": "array"
+  },
+  {
+   "Path": "env_tag_keys",
+   "Type": "array"
+  },
+  {
+   "Path": "env_tag_keys[*]",
+   "Type": "string"
+  },
+  {
+   "Path": "suggestions",
+   "Type": "object"
+  },
+  {
+   "Path": "suggestions.items",
+   "Type": "array"
+  },
+  {
+   "Path": "suggestions.truncated",
+   "Type": "boolean"
+  },
+  {
+   "Path": "tag_keys",
+   "Type": "array"
+  }
+ ],
+ "get_policy": [
+  {
+   "Path": "action_rules",
+   "Type": "object"
+  },
+  {
+   "Path": "id",
+   "Type": "string"
+  },
+  {
+   "Path": "suggest_threshold",
+   "Type": "number"
+  },
+  {
+   "Path": "updated_at",
+   "Type": "string"
+  },
+  {
+   "Path": "updated_by",
+   "Type": "string"
+  }
+ ],
+ "get_review_queue": [
+  {
+   "Path": "decisions_read",
+   "Type": "number"
+  },
+  {
+   "Path": "decisions_total",
+   "Type": "number"
+  },
+  {
+   "Path": "items",
+   "Type": "array"
+  },
+  {
+   "Path": "items[*]",
+   "Type": "object"
+  },
+  {
+   "Path": "items[*].action_class",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].blast_radius",
+   "Type": "number"
+  },
+  {
+   "Path": "items[*].blast_radius_known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "items[*].blast_radius_lower_bound",
+   "Type": "boolean"
+  },
+  {
+   "Path": "items[*].check_id",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].cluster_key",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].confidence_band",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].confidence_effective_n",
+   "Type": "number"
+  },
+  {
+   "Path": "items[*].confidence_gap",
+   "Type": "number"
+  },
+  {
+   "Path": "items[*].confidence_known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "items[*].confidence_reason",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].count",
+   "Type": "number"
+  },
+  {
+   "Path": "items[*].decided_at",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].finding_ids",
+   "Type": "array"
+  },
+  {
+   "Path": "items[*].finding_ids[*]",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].outcome",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].plan_digest",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].resources",
+   "Type": "number"
+  },
+  {
+   "Path": "items[*].safety_band",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].sample_targets",
+   "Type": "array"
+  },
+  {
+   "Path": "items[*].sample_targets[*]",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].stale_count",
+   "Type": "number"
+  },
+  {
+   "Path": "items[*].summary",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].title",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].unlocks",
+   "Type": "number"
+  },
+  {
+   "Path": "items[*].unused_count",
+   "Type": "number"
+  },
+  {
+   "Path": "items[*].worst_band",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].worst_score",
+   "Type": "number"
+  },
+  {
+   "Path": "next_cursor",
+   "Type": "string"
+  },
+  {
+   "Path": "next_scan_cursor",
+   "Type": "string"
+  },
+  {
+   "Path": "response_truncated",
+   "Type": "object"
+  },
+  {
+   "Path": "response_truncated.how_to_page",
+   "Type": "string"
+  },
+  {
+   "Path": "response_truncated.lists",
+   "Type": "array"
+  },
+  {
+   "Path": "response_truncated.lists[*]",
+   "Type": "object"
+  },
+  {
+   "Path": "response_truncated.lists[*].field",
+   "Type": "string"
+  },
+  {
+   "Path": "response_truncated.lists[*].kept",
+   "Type": "number"
+  },
+  {
+   "Path": "response_truncated.lists[*].total",
+   "Type": "number"
+  },
+  {
+   "Path": "response_truncated.max_bytes",
+   "Type": "number"
+  },
+  {
+   "Path": "response_truncated.next_cursor_dropped",
+   "Type": "boolean"
+  },
+  {
+   "Path": "response_truncated.result_bytes",
+   "Type": "number"
+  },
+  {
+   "Path": "total",
+   "Type": "number"
+  },
+  {
+   "Path": "total_lower_bound",
+   "Type": "boolean"
+  },
+  {
+   "Path": "truncated",
+   "Type": "boolean"
+  },
+  {
+   "Path": "verdicts",
+   "Type": "number"
+  },
+  {
+   "Path": "verdicts_lower_bound",
+   "Type": "boolean"
+  }
+ ],
+ "investigate_resource": [
+  {
+   "Path": "asset",
+   "Type": "object"
+  },
+  {
+   "Path": "asset.account_id",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.advisory_check",
+   "Type": "object"
+  },
+  {
+   "Path": "asset.advisory_check.packages",
+   "Type": "number"
+  },
+  {
+   "Path": "asset.advisory_check.packages_lower_bound",
+   "Type": "boolean"
+  },
+  {
+   "Path": "asset.advisory_check.reason",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.advisory_check.state",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.endpoint",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.environment",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.environment_source",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.exposure_tier",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.exposure_unknown_reason",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.finding_count",
+   "Type": "number"
+  },
+  {
+   "Path": "asset.first_discovered_at",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.graph_base_score",
+   "Type": "number"
+  },
+  {
+   "Path": "asset.id",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.internet_reach",
+   "Type": "object"
+  },
+  {
+   "Path": "asset.internet_reach.hops",
+   "Type": "number"
+  },
+  {
+   "Path": "asset.internet_reach.reason",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.internet_reach.state",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.internet_reach.summary",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.last_seen",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.max_score",
+   "Type": "number"
+  },
+  {
+   "Path": "asset.metadata",
+   "Type": "object"
+  },
+  {
+   "Path": "asset.metadata.archived",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.metadata.cluster",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.metadata.default_branch",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.metadata.desired_count",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.metadata.domain_name",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.metadata.endpoint_public_access",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.metadata.engine",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.metadata.exec_role",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.metadata.http_endpoint",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.metadata.http_tokens",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.metadata.image_id",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.metadata.image_ref",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.metadata.ingress",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.metadata.instance_type",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.metadata.launch_type",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.metadata.package_cve_matchable",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.metadata.package_ecosystem",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.metadata.package_inventory",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.metadata.package_inventory_gap",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.metadata.package_inventory_observed_on",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.metadata.port",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.metadata.prov_connector_id",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.metadata.prov_connector_type",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.metadata.publicly_accessible",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.metadata.running_count",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.metadata.security_groups",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.metadata.state",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.metadata.status",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.metadata.storage_encrypted",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.metadata.subnet_id",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.metadata.version",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.metadata.visibility",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.metadata.vpc_id",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.name",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.own_finding_count",
+   "Type": "number"
+  },
+  {
+   "Path": "asset.owner",
+   "Type": "object"
+  },
+  {
+   "Path": "asset.owner.source",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.owner.team",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.private_ip",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.provider",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.region",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.risk_band",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.risk_includes_packages",
+   "Type": "boolean"
+  },
+  {
+   "Path": "asset.risk_known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "asset.risk_lower_bound",
+   "Type": "boolean"
+  },
+  {
+   "Path": "asset.risk_lower_bound_reasons",
+   "Type": "array"
+  },
+  {
+   "Path": "asset.risk_lower_bound_reasons[*]",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.risk_unknown_reason",
+   "Type": "string"
+  },
+  {
+   "Path": "asset.type",
+   "Type": "string"
+  },
+  {
+   "Path": "blast_radius_known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "blast_radius_reason",
+   "Type": "string"
+  },
+  {
+   "Path": "findings",
+   "Type": "array"
+  },
+  {
+   "Path": "findings[*]",
+   "Type": "object"
+  },
+  {
+   "Path": "findings[*].check_id",
+   "Type": "string"
+  },
+  {
+   "Path": "findings[*].dependents",
+   "Type": "number"
+  },
+  {
+   "Path": "findings[*].dependents_known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "findings[*].dependents_lower_bound",
+   "Type": "boolean"
+  },
+  {
+   "Path": "findings[*].description",
+   "Type": "string"
+  },
+  {
+   "Path": "findings[*].detected_at",
+   "Type": "string"
+  },
+  {
+   "Path": "findings[*].enriched_at",
+   "Type": "string"
+  },
+  {
+   "Path": "findings[*].enrichment_state",
+   "Type": "string"
+  },
+  {
+   "Path": "findings[*].environment",
+   "Type": "string"
+  },
+  {
+   "Path": "findings[*].exception_expired",
+   "Type": "boolean"
+  },
+  {
+   "Path": "findings[*].first_detected_at",
+   "Type": "string"
+  },
+  {
+   "Path": "findings[*].fix_target",
+   "Type": "string"
+  },
+  {
+   "Path": "findings[*].id",
+   "Type": "string"
+  },
+  {
+   "Path": "findings[*].is_suppressed",
+   "Type": "boolean"
+  },
+  {
+   "Path": "findings[*].known_exploited",
+   "Type": "boolean"
+  },
+  {
+   "Path": "findings[*].last_recorded_at",
+   "Type": "string"
+  },
+  {
+   "Path": "findings[*].metadata",
+   "Type": "object"
+  },
+  {
+   "Path": "findings[*].metadata.affected_image_ids",
+   "Type": "string"
+  },
+  {
+   "Path": "findings[*].metadata.affected_instance_ids",
+   "Type": "string"
+  },
+  {
+   "Path": "findings[*].metadata.affected_instances",
+   "Type": "string"
+  },
+  {
+   "Path": "findings[*].metadata.app_layer_cves",
+   "Type": "string"
+  },
+  {
+   "Path": "findings[*].metadata.app_layer_kev",
+   "Type": "string"
+  },
+  {
+   "Path": "findings[*].metadata.app_runtime",
+   "Type": "string"
+  },
+  {
+   "Path": "findings[*].metadata.attribution",
+   "Type": "string"
+  },
+  {
+   "Path": "findings[*].metadata.base_group",
+   "Type": "string"
+  },
+  {
+   "Path": "findings[*].metadata.base_image",
+   "Type": "string"
+  },
+  {
+   "Path": "findings[*].metadata.base_image_source",
+   "Type": "string"
+  },
+  {
+   "Path": "findings[*].metadata.base_layer_cves",
+   "Type": "string"
+  },
+  {
+   "Path": "findings[*].metadata.base_layer_kev",
+   "Type": "string"
+  },
+  {
+   "Path": "findings[*].metadata.base_os",
+   "Type": "string"
+  },
+  {
+   "Path": "findings[*].metadata.default_db_port",
+   "Type": "string"
+  },
+  {
+   "Path": "findings[*].metadata.end_of_life",
+   "Type": "string"
+  },
+  {
+   "Path": "findings[*].metadata.exposed_instance_ids",
+   "Type": "string"
+  },
+  {
+   "Path": "findings[*].metadata.exposed_instances",
+   "Type": "string"
+  },
+  {
+   "Path": "findings[*].metadata.exposed_workloads",
+   "Type": "string"
+  },
+  {
+   "Path": "findings[*].metadata.final",
+   "Type": "string"
+  },
+  {
+   "Path": "findings[*].metadata.fixed_package",
+   "Type": "string"
+  },
+  {
+   "Path": "findings[*].metadata.fixed_version",
+   "Type": "string"
+  },
+  {
+   "Path": "findings[*].metadata.fleet_id",
+   "Type": "string"
+  },
+  {
+   "Path": "findings[*].metadata.fleet_kind",
+   "Type": "string"
+  },
+  {
+   "Path": "findings[*].metadata.image_ref",
+   "Type": "string"
+  },
+  {
+   "Path": "findings[*].metadata.os_release",
+   "Type": "string"
+  },
+  {
+   "Path": "findings[*].metadata.package",
+   "Type": "string"
+  },
+  {
+   "Path": "findings[*].metadata.package_cve_gap",
+   "Type": "string"
+  },
+  {
+   "Path": "findings[*].metadata.package_cve_gap_reason",
+   "Type": "string"
+  },
+  {
+   "Path": "findings[*].metadata.package_ecosystem",
+   "Type": "string"
+  },
+  {
+   "Path": "findings[*].metadata.package_finding_id",
+   "Type": "string"
+  },
+  {
+   "Path": "findings[*].metadata.package_inventory",
+   "Type": "string"
+  },
+  {
+   "Path": "findings[*].metadata.past_end_of_life",
+   "Type": "string"
+  },
+  {
+   "Path": "findings[*].metadata.port",
+   "Type": "string"
+  },
+  {
+   "Path": "findings[*].metadata.publicly_accessible",
+   "Type": "string"
+  },
+  {
+   "Path": "findings[*].metadata.purl",
+   "Type": "string"
+  },
+  {
+   "Path": "findings[*].metadata.recommended_base",
+   "Type": "string"
+  },
+  {
+   "Path": "findings[*].metadata.running_images",
+   "Type": "string"
+  },
+  {
+   "Path": "findings[*].metadata.support_note",
+   "Type": "string"
+  },
+  {
+   "Path": "findings[*].metadata.support_phase",
+   "Type": "string"
+  },
+  {
+   "Path": "findings[*].metadata.version",
+   "Type": "string"
+  },
+  {
+   "Path": "findings[*].metadata.workload_internet_exposed",
+   "Type": "string"
+  },
+  {
+   "Path": "findings[*].metadata.workloads",
+   "Type": "string"
+  },
+  {
+   "Path": "findings[*].must_fix_class",
+   "Type": "string"
+  },
+  {
+   "Path": "findings[*].must_fix_reason",
+   "Type": "string"
+  },
+  {
+   "Path": "findings[*].owner_source",
+   "Type": "string"
+  },
+  {
+   "Path": "findings[*].region",
+   "Type": "string"
+  },
+  {
+   "Path": "findings[*].remediation",
+   "Type": "string"
+  },
+  {
+   "Path": "findings[*].resource_id",
+   "Type": "string"
+  },
+  {
+   "Path": "findings[*].resource_name",
+   "Type": "string"
+  },
+  {
+   "Path": "findings[*].resource_type",
+   "Type": "string"
+  },
+  {
+   "Path": "findings[*].safety_class",
+   "Type": "string"
+  },
+  {
+   "Path": "findings[*].score",
+   "Type": "number"
+  },
+  {
+   "Path": "findings[*].score_band",
+   "Type": "string"
+  },
+  {
+   "Path": "findings[*].score_known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "findings[*].severity",
+   "Type": "string"
+  },
+  {
+   "Path": "findings[*].source",
+   "Type": "string"
+  },
+  {
+   "Path": "findings[*].suppression_known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "findings[*].title",
+   "Type": "string"
+  },
+  {
+   "Path": "findings[*].type",
+   "Type": "string"
+  },
+  {
+   "Path": "findings_count",
+   "Type": "number"
+  },
+  {
+   "Path": "findings_count_at_least",
+   "Type": "boolean"
+  },
+  {
+   "Path": "findings_count_at_least_reason",
+   "Type": "string"
+  },
+  {
+   "Path": "findings_known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "investigation_summary",
+   "Type": "string"
+  },
+  {
+   "Path": "notes",
+   "Type": "array"
+  },
+  {
+   "Path": "notes_known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "package_findings",
+   "Type": "object"
+  },
+  {
+   "Path": "package_findings.asset_id",
+   "Type": "string"
+  },
+  {
+   "Path": "package_findings.asset_type",
+   "Type": "string"
+  },
+  {
+   "Path": "package_findings.by_severity",
+   "Type": "object"
+  },
+  {
+   "Path": "package_findings.by_severity.critical",
+   "Type": "number"
+  },
+  {
+   "Path": "package_findings.by_severity.high",
+   "Type": "number"
+  },
+  {
+   "Path": "package_findings.by_severity.low",
+   "Type": "number"
+  },
+  {
+   "Path": "package_findings.by_severity.medium",
+   "Type": "number"
+  },
+  {
+   "Path": "package_findings.count_at_least",
+   "Type": "boolean"
+  },
+  {
+   "Path": "package_findings.cve_matchable",
+   "Type": "boolean"
+  },
+  {
+   "Path": "package_findings.inventory_known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "package_findings.kev_known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "package_findings.kev_unknown_reason",
+   "Type": "string"
+  },
+  {
+   "Path": "package_findings.known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "package_findings.known_exploited_count",
+   "Type": "number"
+  },
+  {
+   "Path": "package_findings.lower_bound_reasons",
+   "Type": "array"
+  },
+  {
+   "Path": "package_findings.lower_bound_reasons[*]",
+   "Type": "string"
+  },
+  {
+   "Path": "package_findings.max_score",
+   "Type": "number"
+  },
+  {
+   "Path": "package_findings.max_score_band",
+   "Type": "string"
+  },
+  {
+   "Path": "package_findings.packages_count",
+   "Type": "number"
+  },
+  {
+   "Path": "package_findings.packages_truncated",
+   "Type": "boolean"
+  },
+  {
+   "Path": "package_findings.suppressed_known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "package_findings.top",
+   "Type": "array"
+  },
+  {
+   "Path": "package_findings.top[*]",
+   "Type": "object"
+  },
+  {
+   "Path": "package_findings.top[*].exception_expired",
+   "Type": "boolean"
+  },
+  {
+   "Path": "package_findings.top[*].fixed_version",
+   "Type": "string"
+  },
+  {
+   "Path": "package_findings.top[*].id",
+   "Type": "string"
+  },
+  {
+   "Path": "package_findings.top[*].is_suppressed",
+   "Type": "boolean"
+  },
+  {
+   "Path": "package_findings.top[*].known_exploited",
+   "Type": "boolean"
+  },
+  {
+   "Path": "package_findings.top[*].package",
+   "Type": "string"
+  },
+  {
+   "Path": "package_findings.top[*].package_id",
+   "Type": "string"
+  },
+  {
+   "Path": "package_findings.top[*].score",
+   "Type": "number"
+  },
+  {
+   "Path": "package_findings.top[*].score_band",
+   "Type": "string"
+  },
+  {
+   "Path": "package_findings.top[*].score_known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "package_findings.top[*].severity",
+   "Type": "string"
+  },
+  {
+   "Path": "package_findings.top[*].suppression_known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "package_findings.top[*].title",
+   "Type": "string"
+  },
+  {
+   "Path": "package_findings.top[*].version",
+   "Type": "string"
+  },
+  {
+   "Path": "package_findings.top_suppressed_count",
+   "Type": "number"
+  },
+  {
+   "Path": "package_findings.total",
+   "Type": "number"
+  },
+  {
+   "Path": "package_findings.unscored_count",
+   "Type": "number"
+  },
+  {
+   "Path": "resolution",
+   "Type": "object"
+  },
+  {
+   "Path": "resolution.confidence",
+   "Type": "string"
+  },
+  {
+   "Path": "resolution.match_type",
+   "Type": "string"
+  },
+  {
+   "Path": "response_truncated",
+   "Type": "object"
+  },
+  {
+   "Path": "response_truncated.how_to_page",
+   "Type": "string"
+  },
+  {
+   "Path": "response_truncated.lists",
+   "Type": "array"
+  },
+  {
+   "Path": "response_truncated.lists[*]",
+   "Type": "object"
+  },
+  {
+   "Path": "response_truncated.lists[*].field",
+   "Type": "string"
+  },
+  {
+   "Path": "response_truncated.lists[*].kept",
+   "Type": "number"
+  },
+  {
+   "Path": "response_truncated.lists[*].total",
+   "Type": "number"
+  },
+  {
+   "Path": "response_truncated.max_bytes",
+   "Type": "number"
+  },
+  {
+   "Path": "response_truncated.result_bytes",
+   "Type": "number"
+  },
+  {
+   "Path": "runtime_events",
+   "Type": "array"
+  },
+  {
+   "Path": "runtime_events_known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "runtime_events_note",
+   "Type": "string"
+  },
+  {
+   "Path": "runtime_expectations_known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "skills",
+   "Type": "array"
+  },
+  {
+   "Path": "skills[*]",
+   "Type": "string"
+  },
+  {
+   "Path": "skills_known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "suppression_known",
+   "Type": "boolean"
+  }
+ ],
+ "list_assets": [
+  {
+   "Path": "items",
+   "Type": "array"
+  },
+  {
+   "Path": "items[*]",
+   "Type": "object"
+  },
+  {
+   "Path": "items[*].account_id",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].admin_known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "items[*].advisory_check_unread",
+   "Type": "boolean"
+  },
+  {
+   "Path": "items[*].endpoint",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].environment",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].environment_source",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].exposure_known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "items[*].exposure_tier",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].finding_count",
+   "Type": "number"
+  },
+  {
+   "Path": "items[*].footprint",
+   "Type": "object"
+  },
+  {
+   "Path": "items[*].footprint.hosts",
+   "Type": "number"
+  },
+  {
+   "Path": "items[*].footprint.images",
+   "Type": "number"
+  },
+  {
+   "Path": "items[*].footprint.known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "items[*].footprint.repos",
+   "Type": "number"
+  },
+  {
+   "Path": "items[*].footprint.running",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].footprint.running_images",
+   "Type": "number"
+  },
+  {
+   "Path": "items[*].footprint.running_why",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].footprint.top",
+   "Type": "array"
+  },
+  {
+   "Path": "items[*].footprint.top[*]",
+   "Type": "object"
+  },
+  {
+   "Path": "items[*].footprint.top[*].id",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].footprint.top[*].name",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].footprint.top[*].type",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].footprint.unknown_reason",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].footprint.workloads",
+   "Type": "number"
+  },
+  {
+   "Path": "items[*].graph_base_score",
+   "Type": "number"
+  },
+  {
+   "Path": "items[*].id",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].kind",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].last_seen",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].matched_on",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].max_score",
+   "Type": "number"
+  },
+  {
+   "Path": "items[*].metadata",
+   "Type": "object"
+  },
+  {
+   "Path": "items[*].metadata.admin_known",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].metadata.archived",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].metadata.assume_role_policy",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].metadata.cluster",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].metadata.default_branch",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].metadata.desired_count",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].metadata.domain_name",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].metadata.ecosystem",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].metadata.encryption",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].metadata.endpoint_public_access",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].metadata.engine",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].metadata.exec_role",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].metadata.http_endpoint",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].metadata.http_tokens",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].metadata.image_id",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].metadata.image_ref",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].metadata.ingress",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].metadata.instance_type",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].metadata.launch_type",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].metadata.organization_policy_complete",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].metadata.origin",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].metadata.package",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].metadata.package_cve_matchable",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].metadata.package_ecosystem",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].metadata.package_inventory",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].metadata.package_inventory_gap",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].metadata.package_inventory_observed_on",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].metadata.port",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].metadata.privilege_tier",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].metadata.privilege_tier_source",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].metadata.prov_connector_id",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].metadata.prov_connector_type",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].metadata.public_access_block",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].metadata.publicly_accessible",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].metadata.running_count",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].metadata.security_groups",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].metadata.source_package",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].metadata.state",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].metadata.status",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].metadata.storage_encrypted",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].metadata.subnet_id",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].metadata.version",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].metadata.versioning",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].metadata.visibility",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].metadata.vpc_id",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].name",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].own_finding_count",
+   "Type": "number"
+  },
+  {
+   "Path": "items[*].owner",
+   "Type": "object"
+  },
+  {
+   "Path": "items[*].owner.source",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].owner.team",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].owner_known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "items[*].private_ip",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].provider",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].region",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].risk_band",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].risk_known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "items[*].risk_lower_bound",
+   "Type": "boolean"
+  },
+  {
+   "Path": "items[*].risk_lower_bound_reasons",
+   "Type": "array"
+  },
+  {
+   "Path": "items[*].risk_lower_bound_reasons[*]",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].risk_unknown_reason",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].type",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].why",
+   "Type": "object"
+  },
+  {
+   "Path": "items[*].why.any_kev",
+   "Type": "boolean"
+  },
+  {
+   "Path": "items[*].why.check_id",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].why.finding_id",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].why.issues",
+   "Type": "number"
+  },
+  {
+   "Path": "items[*].why.issues_at_least",
+   "Type": "boolean"
+  },
+  {
+   "Path": "items[*].why.kev",
+   "Type": "boolean"
+  },
+  {
+   "Path": "items[*].why.must_fix_class",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].why.must_fix_count",
+   "Type": "number"
+  },
+  {
+   "Path": "items[*].why.must_fix_reason",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].why.score",
+   "Type": "number"
+  },
+  {
+   "Path": "items[*].why.title",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].why_known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "next_cursor",
+   "Type": "string"
+  },
+  {
+   "Path": "rank_truncated",
+   "Type": "boolean"
+  },
+  {
+   "Path": "rank_unranked_types",
+   "Type": "array"
+  },
+  {
+   "Path": "rank_unranked_types[*]",
+   "Type": "string"
+  },
+  {
+   "Path": "rank_window",
+   "Type": "number"
+  },
+  {
+   "Path": "scan_partial",
+   "Type": "boolean"
+  },
+  {
+   "Path": "sort",
+   "Type": "string"
+  }
+ ],
+ "list_connectors": [
+  {
+   "Path": "clusters_total",
+   "Type": "number"
+  },
+  {
+   "Path": "clusters_truncated",
+   "Type": "boolean"
+  },
+  {
+   "Path": "clusters_uncovered",
+   "Type": "number"
+  },
+  {
+   "Path": "connectors",
+   "Type": "array"
+  },
+  {
+   "Path": "connectors[*]",
+   "Type": "object"
+  },
+  {
+   "Path": "connectors[*].account_environments",
+   "Type": "object"
+  },
+  {
+   "Path": "connectors[*].account_id",
+   "Type": "string"
+  },
+  {
+   "Path": "connectors[*].disk_scan_mode",
+   "Type": "string"
+  },
+  {
+   "Path": "connectors[*].enabled",
+   "Type": "boolean"
+  },
+  {
+   "Path": "connectors[*].environment",
+   "Type": "string"
+  },
+  {
+   "Path": "connectors[*].health",
+   "Type": "string"
+  },
+  {
+   "Path": "connectors[*].id",
+   "Type": "string"
+  },
+  {
+   "Path": "connectors[*].last_success_at",
+   "Type": "string"
+  },
+  {
+   "Path": "connectors[*].last_synced_at",
+   "Type": "string"
+  },
+  {
+   "Path": "connectors[*].mode",
+   "Type": "string"
+  },
+  {
+   "Path": "connectors[*].name",
+   "Type": "string"
+  },
+  {
+   "Path": "connectors[*].partially_stale",
+   "Type": "boolean"
+  },
+  {
+   "Path": "connectors[*].scope_reads",
+   "Type": "array"
+  },
+  {
+   "Path": "connectors[*].scope_reads[*]",
+   "Type": "object"
+  },
+  {
+   "Path": "connectors[*].scope_reads[*].read_at",
+   "Type": "string"
+  },
+  {
+   "Path": "connectors[*].scope_reads[*].scope",
+   "Type": "string"
+  },
+  {
+   "Path": "connectors[*].scope_reads_total",
+   "Type": "number"
+  },
+  {
+   "Path": "connectors[*].scope_reads_unknown",
+   "Type": "boolean"
+  },
+  {
+   "Path": "connectors[*].stale",
+   "Type": "boolean"
+  },
+  {
+   "Path": "connectors[*].sync_status",
+   "Type": "string"
+  },
+  {
+   "Path": "connectors[*].type",
+   "Type": "string"
+  },
+  {
+   "Path": "count",
+   "Type": "number"
+  },
+  {
+   "Path": "org_accounts",
+   "Type": "array"
+  },
+  {
+   "Path": "org_accounts_discovered_at",
+   "Type": "string"
+  },
+  {
+   "Path": "org_accounts_known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "org_accounts_reason",
+   "Type": "string"
+  },
+  {
+   "Path": "uncovered_clusters",
+   "Type": "array"
+  },
+  {
+   "Path": "uncovered_clusters[*]",
+   "Type": "object"
+  },
+  {
+   "Path": "uncovered_clusters[*].account_id",
+   "Type": "string"
+  },
+  {
+   "Path": "uncovered_clusters[*].cluster_id",
+   "Type": "string"
+  },
+  {
+   "Path": "uncovered_clusters[*].covered",
+   "Type": "boolean"
+  },
+  {
+   "Path": "uncovered_clusters[*].detail",
+   "Type": "string"
+  },
+  {
+   "Path": "uncovered_clusters[*].guidance",
+   "Type": "string"
+  },
+  {
+   "Path": "uncovered_clusters[*].name",
+   "Type": "string"
+  },
+  {
+   "Path": "uncovered_clusters[*].reason",
+   "Type": "string"
+  },
+  {
+   "Path": "uncovered_clusters[*].region",
+   "Type": "string"
+  },
+  {
+   "Path": "uncovered_clusters[*].state",
+   "Type": "string"
+  },
+  {
+   "Path": "uncovered_clusters[*].type",
+   "Type": "string"
+  },
+  {
+   "Path": "uncovered_clusters_known",
+   "Type": "boolean"
+  }
+ ],
+ "list_correctness_reports": [
+  {
+   "Path": "items",
+   "Type": "array"
+  },
+  {
+   "Path": "returned",
+   "Type": "number"
+  },
+  {
+   "Path": "truncated",
+   "Type": "boolean"
+  }
+ ],
+ "list_decisions": [
+  {
+   "Path": "items",
+   "Type": "array"
+  },
+  {
+   "Path": "items[*]",
+   "Type": "object"
+  },
+  {
+   "Path": "items[*].action",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].actor",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].confidence_reason",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].details",
+   "Type": "object"
+  },
+  {
+   "Path": "items[*].details.action_class",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].details.outcome",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].id",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].target_id",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].target_must_fix_reason",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].target_resource",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].target_title",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].target_type",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].ts",
+   "Type": "string"
+  },
+  {
+   "Path": "next_cursor",
+   "Type": "string"
+  }
+ ],
+ "list_drift_analyses": [
+  {
+   "Path": "analyses",
+   "Type": "array"
+  },
+  {
+   "Path": "enabled",
+   "Type": "boolean"
+  },
+  {
+   "Path": "truncated",
+   "Type": "boolean"
+  }
+ ],
+ "list_drift_events": [
+  {
+   "Path": "count_at_least",
+   "Type": "boolean"
+  },
+  {
+   "Path": "events",
+   "Type": "array"
+  },
+  {
+   "Path": "events[*]",
+   "Type": "object"
+  },
+  {
+   "Path": "events[*].account_id",
+   "Type": "string"
+  },
+  {
+   "Path": "events[*].asset_id",
+   "Type": "string"
+  },
+  {
+   "Path": "events[*].asset_name",
+   "Type": "string"
+  },
+  {
+   "Path": "events[*].asset_type",
+   "Type": "string"
+  },
+  {
+   "Path": "events[*].detected_at",
+   "Type": "string"
+  },
+  {
+   "Path": "events[*].endpoint",
+   "Type": "string"
+  },
+  {
+   "Path": "events[*].findings_count",
+   "Type": "number"
+  },
+  {
+   "Path": "events[*].findings_known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "events[*].findings_unknown_reason",
+   "Type": "string"
+  },
+  {
+   "Path": "events[*].kind",
+   "Type": "string"
+  },
+  {
+   "Path": "events[*].max_score",
+   "Type": "number"
+  },
+  {
+   "Path": "events[*].private_ip",
+   "Type": "string"
+  },
+  {
+   "Path": "events[*].provider",
+   "Type": "string"
+  },
+  {
+   "Path": "events[*].region",
+   "Type": "string"
+  },
+  {
+   "Path": "events[*].score_known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "events[*].why",
+   "Type": "string"
+  },
+  {
+   "Path": "next_cursor",
+   "Type": "string"
+  },
+  {
+   "Path": "returned",
+   "Type": "number"
+  },
+  {
+   "Path": "truncated",
+   "Type": "boolean"
+  },
+  {
+   "Path": "unknown_account",
+   "Type": "number"
+  }
+ ],
+ "list_drift_mutes": [
+  {
+   "Path": "mutes",
+   "Type": "array"
+  }
+ ],
+ "list_finding_clusters": [
+  {
+   "Path": "items",
+   "Type": "array"
+  },
+  {
+   "Path": "items[*]",
+   "Type": "object"
+  },
+  {
+   "Path": "items[*].check_id",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].instances",
+   "Type": "number"
+  },
+  {
+   "Path": "items[*].known_exploited",
+   "Type": "boolean"
+  },
+  {
+   "Path": "items[*].last_detected",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].max_score",
+   "Type": "number"
+  },
+  {
+   "Path": "items[*].max_score_known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "items[*].remediation",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].remediation_differs",
+   "Type": "boolean"
+  },
+  {
+   "Path": "items[*].resources",
+   "Type": "number"
+  },
+  {
+   "Path": "items[*].severity",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].source",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].title",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].top_finding_id",
+   "Type": "string"
+  },
+  {
+   "Path": "items[*].unscored_count",
+   "Type": "number"
+  },
+  {
+   "Path": "items[*].worst_band",
+   "Type": "string"
+  },
+  {
+   "Path": "next_cursor",
+   "Type": "string"
+  },
+  {
+   "Path": "total",
+   "Type": "number"
+  },
+  {
+   "Path": "total_checks",
+   "Type": "number"
+  },
+  {
+   "Path": "truncated",
+   "Type": "boolean"
+  }
+ ],
+ "list_findings": [
+  {
+   "Path": "count",
+   "Type": "number"
+  },
+  {
+   "Path": "findings",
+   "Type": "array"
+  },
+  {
+   "Path": "findings[*]",
+   "Type": "object"
+  },
+  {
+   "Path": "findings[*].check_id",
+   "Type": "string"
+  },
+  {
+   "Path": "findings[*].dependents",
+   "Type": "number"
+  },
+  {
+   "Path": "findings[*].dependents_known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "findings[*].detected_at",
+   "Type": "string"
+  },
+  {
+   "Path": "findings[*].enriched_at",
+   "Type": "string"
+  },
+  {
+   "Path": "findings[*].enrichment_state",
+   "Type": "string"
+  },
+  {
+   "Path": "findings[*].environment",
+   "Type": "string"
+  },
+  {
+   "Path": "findings[*].exception_expired",
+   "Type": "boolean"
+  },
+  {
+   "Path": "findings[*].first_detected_at",
+   "Type": "string"
+  },
+  {
+   "Path": "findings[*].fix_target",
+   "Type": "string"
+  },
+  {
+   "Path": "findings[*].id",
+   "Type": "string"
+  },
+  {
+   "Path": "findings[*].is_suppressed",
+   "Type": "boolean"
+  },
+  {
+   "Path": "findings[*].known_exploited",
+   "Type": "boolean"
+  },
+  {
+   "Path": "findings[*].last_recorded_at",
+   "Type": "string"
+  },
+  {
+   "Path": "findings[*].must_fix_class",
+   "Type": "string"
+  },
+  {
+   "Path": "findings[*].must_fix_reason",
+   "Type": "string"
+  },
+  {
+   "Path": "findings[*].owner_source",
+   "Type": "string"
+  },
+  {
+   "Path": "findings[*].region",
+   "Type": "string"
+  },
+  {
+   "Path": "findings[*].resource_id",
+   "Type": "string"
+  },
+  {
+   "Path": "findings[*].resource_name",
+   "Type": "string"
+  },
+  {
+   "Path": "findings[*].resource_type",
+   "Type": "string"
+  },
+  {
+   "Path": "findings[*].safety_class",
+   "Type": "string"
+  },
+  {
+   "Path": "findings[*].score",
+   "Type": "number"
+  },
+  {
+   "Path": "findings[*].score_band",
+   "Type": "string"
+  },
+  {
+   "Path": "findings[*].score_known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "findings[*].severity",
+   "Type": "string"
+  },
+  {
+   "Path": "findings[*].source",
+   "Type": "string"
+  },
+  {
+   "Path": "findings[*].suppression_known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "findings[*].title",
+   "Type": "string"
+  },
+  {
+   "Path": "findings[*].type",
+   "Type": "string"
+  },
+  {
+   "Path": "next_cursor",
+   "Type": "string"
+  }
+ ],
+ "list_graph_examples": [
+  {
+   "Path": "count",
+   "Type": "number"
+  },
+  {
+   "Path": "examples",
+   "Type": "array"
+  },
+  {
+   "Path": "examples[*]",
+   "Type": "object"
+  },
+  {
+   "Path": "examples[*].category",
+   "Type": "string"
+  },
+  {
+   "Path": "examples[*].cypher",
+   "Type": "string"
+  },
+  {
+   "Path": "examples[*].description",
+   "Type": "string"
+  },
+  {
+   "Path": "examples[*].id",
+   "Type": "string"
+  },
+  {
+   "Path": "examples[*].params",
+   "Type": "array"
+  },
+  {
+   "Path": "examples[*].params[*]",
+   "Type": "string"
+  },
+  {
+   "Path": "examples[*].requires_connector",
+   "Type": "string"
+  },
+  {
+   "Path": "examples[*].source",
+   "Type": "string"
+  },
+  {
+   "Path": "examples[*].title",
+   "Type": "string"
+  }
+ ],
+ "list_intel_domains": [
+  {
+   "Path": "domains",
+   "Type": "array"
+  }
+ ],
+ "list_kev_additions": [
+  {
+   "Path": "additions",
+   "Type": "array"
+  },
+  {
+   "Path": "kev_known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "kev_unknown_reason",
+   "Type": "string"
+  }
+ ],
+ "list_my_proposals": [
+  {
+   "Path": "items",
+   "Type": "array"
+  },
+  {
+   "Path": "returned",
+   "Type": "number"
+  },
+  {
+   "Path": "truncated",
+   "Type": "boolean"
+  }
+ ],
+ "list_note_suggestions": [
+  {
+   "Path": "suggestions",
+   "Type": "array"
+  },
+  {
+   "Path": "suggestions_known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "unread_accounts",
+   "Type": "array"
+  }
+ ],
+ "list_notes": [
+  {
+   "Path": "count",
+   "Type": "number"
+  },
+  {
+   "Path": "notes",
+   "Type": "array"
+  },
+  {
+   "Path": "truncated",
+   "Type": "boolean"
+  }
+ ],
+ "list_phishing_candidates": [
+  {
+   "Path": "candidates",
+   "Type": "array"
+  },
+  {
+   "Path": "monitoring",
+   "Type": "boolean"
+  },
+  {
+   "Path": "monitoring_reason",
+   "Type": "string"
+  },
+  {
+   "Path": "scan_known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "scan_unknown_reason",
+   "Type": "string"
+  },
+  {
+   "Path": "total",
+   "Type": "number"
+  }
+ ],
+ "list_saved_queries": [
+  {
+   "Path": "queries",
+   "Type": "array"
+  }
+ ],
+ "list_skills": [
+  {
+   "Path": "count",
+   "Type": "number"
+  },
+  {
+   "Path": "skills",
+   "Type": "array"
+  },
+  {
+   "Path": "skills[*]",
+   "Type": "object"
+  },
+  {
+   "Path": "skills[*].applies_to",
+   "Type": "object"
+  },
+  {
+   "Path": "skills[*].applies_to.asset_types",
+   "Type": "array"
+  },
+  {
+   "Path": "skills[*].applies_to.check_ids",
+   "Type": "array"
+  },
+  {
+   "Path": "skills[*].applies_to.relations",
+   "Type": "array"
+  },
+  {
+   "Path": "skills[*].description",
+   "Type": "string"
+  },
+  {
+   "Path": "skills[*].digest",
+   "Type": "string"
+  },
+  {
+   "Path": "skills[*].missing_tools",
+   "Type": "array"
+  },
+  {
+   "Path": "skills[*].missing_tools[*]",
+   "Type": "string"
+  },
+  {
+   "Path": "skills[*].name",
+   "Type": "string"
+  },
+  {
+   "Path": "skills[*].required",
+   "Type": "boolean"
+  },
+  {
+   "Path": "skills[*].requires_tools",
+   "Type": "array"
+  },
+  {
+   "Path": "skills[*].requires_tools[*]",
+   "Type": "string"
+  },
+  {
+   "Path": "skills[*].source",
+   "Type": "string"
+  },
+  {
+   "Path": "skills[*].usable",
+   "Type": "boolean"
+  },
+  {
+   "Path": "skills[*].version",
+   "Type": "string"
+  }
+ ],
+ "list_suppressions": [
+  {
+   "Path": "count",
+   "Type": "number"
+  },
+  {
+   "Path": "suppressions",
+   "Type": "array"
+  }
+ ],
+ "list_truth_cases": [
+  {
+   "Path": "items",
+   "Type": "array"
+  },
+  {
+   "Path": "returned",
+   "Type": "number"
+  },
+  {
+   "Path": "truncated",
+   "Type": "boolean"
+  }
+ ],
+ "recheck_truth_cases": [
+  {
+   "Path": "fail",
+   "Type": "number"
+  },
+  {
+   "Path": "outcomes",
+   "Type": "array"
+  },
+  {
+   "Path": "pass",
+   "Type": "number"
+  },
+  {
+   "Path": "total_cases",
+   "Type": "number"
+  },
+  {
+   "Path": "truncated",
+   "Type": "boolean"
+  },
+  {
+   "Path": "unknown",
+   "Type": "number"
+  }
+ ],
+ "search_assets": [
+  {
+   "Path": "assets",
+   "Type": "array"
+  },
+  {
+   "Path": "assets[*]",
+   "Type": "object"
+  },
+  {
+   "Path": "assets[*].account_id",
+   "Type": "string"
+  },
+  {
+   "Path": "assets[*].graph_base_score",
+   "Type": "number"
+  },
+  {
+   "Path": "assets[*].id",
+   "Type": "string"
+  },
+  {
+   "Path": "assets[*].name",
+   "Type": "string"
+  },
+  {
+   "Path": "assets[*].private_ip",
+   "Type": "string"
+  },
+  {
+   "Path": "assets[*].provider",
+   "Type": "string"
+  },
+  {
+   "Path": "assets[*].public_ip",
+   "Type": "string"
+  },
+  {
+   "Path": "assets[*].region",
+   "Type": "string"
+  },
+  {
+   "Path": "assets[*].type",
+   "Type": "string"
+  },
+  {
+   "Path": "count",
+   "Type": "number"
+  },
+  {
+   "Path": "next_cursor",
+   "Type": "string"
+  }
+ ],
+ "search_knowledge": [
+  {
+   "Path": "claims",
+   "Type": "array"
+  },
+  {
+   "Path": "known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "truncated",
+   "Type": "boolean"
+  }
+ ],
+ "summarize_drift": [
+  {
+   "Path": "by_kind",
+   "Type": "array"
+  },
+  {
+   "Path": "by_kind[*]",
+   "Type": "object"
+  },
+  {
+   "Path": "by_kind[*].count",
+   "Type": "number"
+  },
+  {
+   "Path": "by_kind[*].value",
+   "Type": "string"
+  },
+  {
+   "Path": "complete",
+   "Type": "boolean"
+  },
+  {
+   "Path": "events",
+   "Type": "array"
+  },
+  {
+   "Path": "events_total",
+   "Type": "number"
+  },
+  {
+   "Path": "facets",
+   "Type": "object"
+  },
+  {
+   "Path": "facets.accounts",
+   "Type": "array"
+  },
+  {
+   "Path": "facets.accounts[*]",
+   "Type": "object"
+  },
+  {
+   "Path": "facets.accounts[*].count",
+   "Type": "number"
+  },
+  {
+   "Path": "facets.accounts[*].value",
+   "Type": "string"
+  },
+  {
+   "Path": "facets.asset_types",
+   "Type": "array"
+  },
+  {
+   "Path": "facets.asset_types[*]",
+   "Type": "object"
+  },
+  {
+   "Path": "facets.asset_types[*].count",
+   "Type": "number"
+  },
+  {
+   "Path": "facets.asset_types[*].value",
+   "Type": "string"
+  },
+  {
+   "Path": "facets.providers",
+   "Type": "array"
+  },
+  {
+   "Path": "facets.providers[*]",
+   "Type": "object"
+  },
+  {
+   "Path": "facets.providers[*].count",
+   "Type": "number"
+  },
+  {
+   "Path": "facets.providers[*].value",
+   "Type": "string"
+  },
+  {
+   "Path": "facets.regions",
+   "Type": "array"
+  },
+  {
+   "Path": "facets.regions[*]",
+   "Type": "object"
+  },
+  {
+   "Path": "facets.regions[*].count",
+   "Type": "number"
+  },
+  {
+   "Path": "facets.regions[*].value",
+   "Type": "string"
+  },
+  {
+   "Path": "groups",
+   "Type": "array"
+  },
+  {
+   "Path": "groups[*]",
+   "Type": "object"
+  },
+  {
+   "Path": "groups[*].account_id",
+   "Type": "string"
+  },
+  {
+   "Path": "groups[*].asset_type",
+   "Type": "string"
+  },
+  {
+   "Path": "groups[*].count",
+   "Type": "number"
+  },
+  {
+   "Path": "groups[*].findings_count",
+   "Type": "number"
+  },
+  {
+   "Path": "groups[*].findings_unknown",
+   "Type": "number"
+  },
+  {
+   "Path": "groups[*].first_detected",
+   "Type": "string"
+  },
+  {
+   "Path": "groups[*].hidden",
+   "Type": "number"
+  },
+  {
+   "Path": "groups[*].key",
+   "Type": "string"
+  },
+  {
+   "Path": "groups[*].kind",
+   "Type": "string"
+  },
+  {
+   "Path": "groups[*].last_detected",
+   "Type": "string"
+  },
+  {
+   "Path": "groups[*].max_score",
+   "Type": "number"
+  },
+  {
+   "Path": "groups[*].mute_mask",
+   "Type": "string"
+  },
+  {
+   "Path": "groups[*].mute_name",
+   "Type": "string"
+  },
+  {
+   "Path": "groups[*].pattern",
+   "Type": "string"
+  },
+  {
+   "Path": "groups[*].provider",
+   "Type": "string"
+  },
+  {
+   "Path": "groups[*].region",
+   "Type": "string"
+  },
+  {
+   "Path": "groups[*].sample",
+   "Type": "object"
+  },
+  {
+   "Path": "groups[*].sample.account_id",
+   "Type": "string"
+  },
+  {
+   "Path": "groups[*].sample.asset_id",
+   "Type": "string"
+  },
+  {
+   "Path": "groups[*].sample.asset_name",
+   "Type": "string"
+  },
+  {
+   "Path": "groups[*].sample.asset_type",
+   "Type": "string"
+  },
+  {
+   "Path": "groups[*].sample.detected_at",
+   "Type": "string"
+  },
+  {
+   "Path": "groups[*].sample.endpoint",
+   "Type": "string"
+  },
+  {
+   "Path": "groups[*].sample.findings_count",
+   "Type": "number"
+  },
+  {
+   "Path": "groups[*].sample.findings_known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "groups[*].sample.findings_unknown_reason",
+   "Type": "string"
+  },
+  {
+   "Path": "groups[*].sample.kind",
+   "Type": "string"
+  },
+  {
+   "Path": "groups[*].sample.max_score",
+   "Type": "number"
+  },
+  {
+   "Path": "groups[*].sample.private_ip",
+   "Type": "string"
+  },
+  {
+   "Path": "groups[*].sample.provider",
+   "Type": "string"
+  },
+  {
+   "Path": "groups[*].sample.region",
+   "Type": "string"
+  },
+  {
+   "Path": "groups[*].sample.score_known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "groups[*].sample.why",
+   "Type": "string"
+  },
+  {
+   "Path": "groups[*].score_unknown",
+   "Type": "number"
+  },
+  {
+   "Path": "groups_total",
+   "Type": "number"
+  },
+  {
+   "Path": "hidden",
+   "Type": "number"
+  },
+  {
+   "Path": "mute_hits",
+   "Type": "array"
+  },
+  {
+   "Path": "scanned",
+   "Type": "number"
+  },
+  {
+   "Path": "since",
+   "Type": "string"
+  },
+  {
+   "Path": "total",
+   "Type": "number"
+  },
+  {
+   "Path": "unknown_account",
+   "Type": "number"
+  },
+  {
+   "Path": "window_ceiling",
+   "Type": "number"
+  }
+ ],
+ "validate_cypher": [
+  {
+   "Path": "errors",
+   "Type": "array"
+  },
+  {
+   "Path": "ok",
+   "Type": "boolean"
+  }
+ ]
+}

@@ -96,6 +96,10 @@ export function Drift() {
   };
   const view = useDriftView({ ...params, view: f.flat ? "flat" : "grouped", offset: f.page * PAGE, limit: PAGE });
   const data = view.data;
+  // While a new window or filter loads, data is the previous one's: its
+  // counts are not this view's, so they are withheld and its rows dimmed.
+  const stale = view.isPlaceholderData;
+  const counted = data && !stale;
   const hits = useMemo(() => new Map((data?.mute_hits ?? []).map((h) => [h.id, h.hidden])), [data?.mute_hits]);
   const kindCount = (k: string) => data?.by_kind.find((b) => b.value === k)?.count ?? 0;
   const allKinds = data ? data.by_kind.reduce((n, b) => n + b.count, 0) : 0;
@@ -149,7 +153,7 @@ export function Drift() {
           aria-pressed={!f.kind}
           className={`rounded px-2.5 py-1 text-[12px] ${!f.kind ? "bg-surface-3 text-text" : "text-text-3 hover:text-text-2"}`}
         >
-          All {data ? `${atLeast}${allKinds.toLocaleString()}` : ""}
+          All {counted ? `${atLeast}${allKinds.toLocaleString()}` : ""}
         </button>
         {KIND_ORDER.map((k) => {
           const cfg = KIND_CONFIG[k];
@@ -162,7 +166,7 @@ export function Drift() {
               className={`rounded px-2.5 py-1 text-[12px] ${f.kind === k ? "bg-surface-3 text-text" : "text-text-3 hover:text-text-2"}`}
             >
               <span className={`${cfg.color} font-medium`}>{cfg.icon}</span> {cfg.label}{" "}
-              <span className={`tabular-nums ${n > 0 && k !== "new_asset" ? `${cfg.color} font-semibold` : ""}`}>{data ? `${atLeast}${n.toLocaleString()}` : ""}</span>
+              <span className={`tabular-nums ${n > 0 && k !== "new_asset" ? `${cfg.color} font-semibold` : ""}`}>{counted ? `${atLeast}${n.toLocaleString()}` : ""}</span>
             </button>
           );
         })}
@@ -186,8 +190,13 @@ export function Drift() {
         )}
       </div>
 
+      {stale && (
+        <p role="status" className="mb-2 text-[12px] text-text-3">
+          Updating… the counts and rows below are the previous view's until this one loads.
+        </p>
+      )}
       {/* Totals and what is hidden: a hidden change is always counted */}
-      {data && (
+      {counted && (
         <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-text-3">
           {/* total never includes hidden changes; Hidden (N) counts them apart */}
           <span>
@@ -215,7 +224,7 @@ export function Drift() {
 
       {view.isLoading && <Loading />}
       {view.isError && <ErrorNote message="Could not load drift changes." />}
-      {data && rows === 0 && (
+      {counted && rows === 0 && (
         <Empty
           message={
             filtered || data.hidden > 0
@@ -226,7 +235,7 @@ export function Drift() {
       )}
 
       {data && rows > 0 && (
-        <div className="glass overflow-x-auto rounded-xl">
+        <div className={`glass overflow-x-auto rounded-xl ${stale ? "opacity-50" : ""}`} aria-busy={stale}>
           <table className="w-full table-fixed">
             <DriftTableHead />
             <tbody>

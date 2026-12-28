@@ -114,7 +114,7 @@ func TestPGRepo_PendingRanksCountsAndFinds(t *testing.T) {
 	for _, n := range after {
 		total += n
 	}
-	all, err := svc.ListPending(ctx, total, "")
+	all, err := svc.ListPending(ctx, PendingQuery{Limit: total})
 	require.NoError(t, err)
 	pos := map[string]int{}
 	for i, e := range all {
@@ -123,8 +123,59 @@ func TestPGRepo_PendingRanksCountsAndFinds(t *testing.T) {
 	require.Less(t, pos[prefix+"isolate-old"], pos[prefix+"remediate"], "isolate ranks ahead of remediate, however old")
 	require.Less(t, pos[prefix+"remediate"], pos[prefix+"observe-new"], "observe ranks last, however new")
 
+	// A window read after a key resumes right past it, in the same order.
+	cut := pos[prefix+"remediate"]
+	rest, err := svc.ListPending(ctx, PendingQuery{Limit: total, After: all[cut].ScanKey()})
+	require.NoError(t, err)
+	require.Equal(t, all[cut+1:], rest)
+
 	found, err := svc.PendingFor(ctx, []string{prefix + "isolate-old", prefix + "done", prefix + "missing"})
 	require.NoError(t, err)
 	require.Len(t, found, 1)
 	require.Equal(t, prefix+"isolate-old", found[0].FindingID)
+}
+
+// Within an action class the scan reads an unknown priority first, then the
+// most urgent, then the oldest; stamping a priority fills only an unknown one.
+func TestPGRepo_PendingRanksByPriorityThenAge(t *testing.T) {
+	ctx := context.Background()
+	pool, err := db.NewPool(ctx, "postgres://graph:graph@localhost:5432/graph?sslmode=disable", db.MaxConnsWorker)
+	require.NoError(t, err)
+	t.Cleanup(pool.Close)
+	svc := NewService(NewPGRepo(pool))
+
+	prefix := "prio-" + time.Now().Format("150405.000000") + "-"
+	now := time.Now().UTC()
+	rows := []Entry{
+		{FindingID: prefix + "routine-old", QueuePriority: 1040, QueuePriorityKnown: true, DecidedAt: now.Add(-48 * time.Hour)},
+		{FindingID: prefix + "mustfix-old", QueuePriority: 13061, QueuePriorityKnown: true, DecidedAt: now.Add(-24 * time.Hour)},
+		{FindingID: prefix + "mustfix-new", QueuePriority: 13061, QueuePriorityKnown: true, DecidedAt: now},
+		{FindingID: prefix + "unknown", DecidedAt: now},
+	}
+	ids := make([]string, len(rows))
+	for i, e := range rows {
+		e.Fingerprint, e.ActionClass, e.Outcome = "fp", "x-"+prefix, "escalated"
+		require.NoError(t, svc.Put(ctx, e))
+		ids[i] = e.FindingID
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(ctx, "DELETE FROM reasoning_cache WHERE finding_id = ANY($1)", ids)
+	})
+
+	got, err := svc.ListPending(ctx, PendingQuery{Limit: 10, ActionClass: "x-" + prefix})
+	require.NoError(t, err)
+	var order []string
+	for _, e := range got {
+		order = append(order, e.FindingID)
+	}
+	require.Equal(t, []string{prefix + "unknown", prefix + "mustfix-old", prefix + "mustfix-new", prefix + "routine-old"}, order)
+
+	require.NoError(t, svc.SetQueuePriorities(ctx, map[string]int{prefix + "unknown": 5, prefix + "mustfix-old": 1}))
+	stamped, err := svc.Get(ctx, prefix+"unknown")
+	require.NoError(t, err)
+	require.True(t, stamped.QueuePriorityKnown)
+	require.Equal(t, 5, stamped.QueuePriority)
+	kept, err := svc.Get(ctx, prefix+"mustfix-old")
+	require.NoError(t, err)
+	require.Equal(t, 13061, kept.QueuePriority, "a known priority is left as Decide wrote it")
 }

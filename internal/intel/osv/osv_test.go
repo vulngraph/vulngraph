@@ -249,12 +249,14 @@ func TestQuery_DistroAdvisory_UsesUpstreamCVEAndCVSS(t *testing.T) {
 		"the release-qualified ecosystem must match the affected entry")
 }
 
-// alpineCVE is the ALPINE-CVE-2023-5363 record as the live API serves it
-// (trimmed). Its CVSS base score is 7.5 — a HIGH that the
-// GHSA-only severity read reported as medium, on every Alpine package.
+// alpineCVE is a synthetic record in the shape the live API serves Alpine
+// advisories (Alpine SecDB is CC BY-SA, so no real record is kept): the CVE
+// in upstream and a CVSS vector at the top level. Its base score is 7.5 — a
+// HIGH that the GHSA-only severity read reported as medium, on every Alpine
+// package.
 const alpineCVE = `{
-	"id": "ALPINE-CVE-2023-5363",
-	"upstream": ["CVE-2023-5363"],
+	"id": "ALPINE-CVE-0000-0002",
+	"upstream": ["CVE-0000-0002"],
 	"severity": [{"type": "CVSS_V3", "score": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N"}],
 	"affected": [{
 		"package": {"ecosystem": "Alpine:v3.19", "name": "openssl"},
@@ -264,14 +266,14 @@ const alpineCVE = `{
 
 func TestQuery_DistroAdvisory_EscalatesOnCVSS(t *testing.T) {
 	fake := &fakeOSV{
-		vulnsByPkg: map[string][]string{"Alpine:v3.19/openssl@3.1.4-r5": {"ALPINE-CVE-2023-5363"}},
-		records:    map[string]string{"ALPINE-CVE-2023-5363": alpineCVE},
+		vulnsByPkg: map[string][]string{"Alpine:v3.19/openssl@3.1.4-r5": {"ALPINE-CVE-0000-0002"}},
+		records:    map[string]string{"ALPINE-CVE-0000-0002": alpineCVE},
 	}
 	pkg := Package{Ecosystem: "Alpine:v3.19", Name: "openssl", Version: "3.1.4-r5"}
 	got, _, err := newTestClient(fake.server(t)).Query(context.Background(), []Package{pkg})
 	require.NoError(t, err)
 	require.Len(t, got[pkg], 1)
-	require.Equal(t, "CVE-2023-5363", got[pkg][0].CVE(pkg))
+	require.Equal(t, "CVE-0000-0002", got[pkg][0].CVE(pkg))
 	require.Equal(t, finding.SeverityHigh, got[pkg][0].Severity,
 		"CVSS:3.1 base 7.5 is high; database_specific is null on every distro record")
 }
@@ -294,7 +296,7 @@ func TestCVSS3BaseScore(t *testing.T) {
 		want   float64
 	}{
 		{"CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:N/A:H", 5.9}, // CVE-2024-2511
-		{"CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N", 7.5}, // CVE-2023-5363-style
+		{"CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N", 7.5}, // the alpineCVE vector
 		{"CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H", 9.8}, // classic critical
 		{"CVSS:3.1/AV:L/AC:H/PR:H/UI:R/S:U/C:L/I:N/A:N", 1.8}, // low
 		{"CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:L/I:L/A:N", 6.1}, // scope changed

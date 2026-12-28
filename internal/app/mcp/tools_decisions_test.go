@@ -11,10 +11,36 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/vulngraph/vulngraph/internal/app/executor"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
 	"github.com/vulngraph/vulngraph/internal/app/govern"
 	"github.com/vulngraph/vulngraph/internal/app/respond"
+	"github.com/vulngraph/vulngraph/internal/estatescope"
 )
+
+type fakeExecutionAudit struct {
+	cursor string
+}
+
+func (f *fakeExecutionAudit) PlanDecisionPage(_ context.Context, _, cursor string) (executor.DecisionPlan, error) {
+	f.cursor = cursor
+	return executor.DecisionPlan{AuditKnown: true, AuditTruncated: true, AuditNextCursor: "next", Audit: []executor.AuditEvent{{Actor: "user"}}}, nil
+}
+
+func TestDecisionExecutionAudit_AdminAndCursor(t *testing.T) {
+	r := &fakeExecutionAudit{}
+	h := newHandler().WithDecisionExecution(r)
+	call := toolCall(t, "get_decision_execution_audit", map[string]any{"decision_id": "d", "cursor": "previous"})
+	got := fencedBody(t, rpcCtx(t, adminCtx(), h, call))
+	require.Equal(t, true, got["audit_known"])
+	require.Equal(t, true, got["audit_truncated"])
+	require.Equal(t, "next", got["next_cursor"])
+	require.Equal(t, "previous", r.cursor)
+	require.NotNil(t, rpcCtx(t, viewerCtx(), h, call).Error)
+	scope, ok := estatescope.New([]string{"111"})
+	require.True(t, ok)
+	require.NotNil(t, rpcCtx(t, estatescope.With(adminCtx(), scope), h, call).Error)
+}
 
 // fakeTrail is the decision trail behind the real respond.Handler, so MCP and
 // REST are driven by one source.
@@ -79,12 +105,20 @@ type fakeQueue struct {
 	log      *reads
 	// pending is the decisions pending beyond those read; 0 is a complete scan.
 	pending int
+	gotScan *string
 }
 
-func (f fakeQueue) Queue(_ context.Context, class string) (govern.Queue, error) {
+func (f fakeQueue) QueueFrom(_ context.Context, class, scanCursor string) (govern.Queue, error) {
 	f.log.add("Queue")
 	*f.gotClass = class
-	return govern.Queue{Items: f.items, DecisionsTotal: len(f.items) + f.pending, DecisionsRead: len(f.items)}, f.err
+	if f.gotScan != nil {
+		*f.gotScan = scanCursor
+	}
+	q := govern.Queue{Items: f.items, DecisionsTotal: len(f.items) + f.pending, DecisionsRead: len(f.items)}
+	if f.pending > 0 {
+		q.NextScanCursor = "next-scan"
+	}
+	return q, f.err
 }
 
 type decisionFixture struct {
@@ -329,6 +363,19 @@ func TestGetReviewQueue_ACutScanCountsAreLowerBounds(t *testing.T) {
 	require.Equal(t, true, got["total_lower_bound"])
 	require.Equal(t, true, got["verdicts_lower_bound"])
 	require.EqualValues(t, govern.SummarizeQueue(queueItems()).Verdicts, got["verdicts"])
+	require.Equal(t, "next-scan", got["next_scan_cursor"], "a cut scan says where to read past its cap")
+}
+
+// scan_cursor reaches the service, so the decisions past the scan cap are
+// readable; one the queue did not issue is invalid params.
+func TestGetReviewQueue_ScanCursorReadsPastTheCap(t *testing.T) {
+	scan := ""
+	fx := newDecisionFixture(fakeTrail{}, fakeQueue{items: queueItems(), gotScan: &scan})
+	fencedBody(t, callTool(t, viewerCtx(), fx.h, "get_review_queue", map[string]any{"scan_cursor": "next-scan"}))
+	require.Equal(t, "next-scan", scan)
+
+	bad := newDecisionFixture(fakeTrail{}, fakeQueue{err: fmt.Errorf("Queue: %w", govern.ErrInvalidQueuePage)})
+	requireRPCError(t, callTool(t, viewerCtx(), bad.h, "get_review_queue", map[string]any{"scan_cursor": "garbled"}), codeInvalidParams)
 }
 
 // The queue pages: every cluster is read once across the pages, total counts

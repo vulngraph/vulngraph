@@ -37,12 +37,13 @@ func TestFindingView_WireShape(t *testing.T) {
 			finding.Finding{ID: "f1", Score: 80, ScoreBand: "page", EnrichedAt: now}, "enriched", true,
 		},
 		"stale": {
-			finding.Finding{ID: "f1", Score: 80, EnrichedAt: now.Add(-finding.StaleEnrichmentAfter - time.Hour)}, "stale", true,
+			finding.Finding{ID: "f1", Score: 80, ScoreBand: "page", EnrichedAt: now.Add(-finding.StaleEnrichmentAfter - time.Hour)}, "stale", true,
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			got := wireOf(t, FindingView{Finding: tc.f})
 			require.Equal(t, tc.state, got["enrichment_state"])
+			require.Equal(t, tc.state == string(finding.StateEnriched), got["score_known"])
 			if tc.enrichedAt {
 				require.NotNil(t, got["enriched_at"])
 			} else {

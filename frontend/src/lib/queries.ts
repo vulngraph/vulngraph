@@ -51,7 +51,7 @@ import {
   type ConnectorDiskScan,
   type DeclaredEnvironment,
   type DiskScanMode,
-  type OrgAccount,
+  type OrgAccountListing,
   type OrgTestReport,
   type KubernetesTestReport,
   type CreateAPIKeyPayload,
@@ -716,17 +716,17 @@ export function useFindingCodeFix(findingId: string) {
   });
 }
 
-export function useAgentProposals(status: string) {
+export function useAgentProposals(status: string, cursor = "") {
   return useQuery({
-    queryKey: ["agent-proposals", status],
-    queryFn: () => api.get<AgentProposal[]>(`/api/agent/proposals?status=${encodeURIComponent(status)}&limit=100`),
+    queryKey: ["agent-proposals", status, cursor],
+    queryFn: () => api.get<{ items: AgentProposal[]; truncated: boolean; next_cursor?: string }>(`/api/agent/proposals?status=${encodeURIComponent(status)}&limit=100&cursor=${encodeURIComponent(cursor)}`),
   });
 }
 
-export function useAgentWorkItems(status: string) {
+export function useAgentWorkItems(status: string, cursor = "") {
   return useQuery({
-    queryKey: ["agent-work", status],
-    queryFn: () => api.get<AgentWorkItem[]>(`/api/agent/work-items?status=${encodeURIComponent(status)}&limit=100`),
+    queryKey: ["agent-work", status, cursor],
+    queryFn: () => api.get<{ items: AgentWorkItem[]; truncated: boolean; next_cursor?: string }>(`/api/agent/work-items?status=${encodeURIComponent(status)}&limit=100&cursor=${encodeURIComponent(cursor)}`),
   });
 }
 
@@ -1297,7 +1297,7 @@ export function usePhishingCandidates(status = "pending") {
   return useQuery({
     queryKey: ["phishing-candidates", status],
     queryFn: () =>
-      api.get<{ candidates: PhishingCandidate[]; total: number }>(
+      api.get<{ candidates: PhishingCandidate[]; total: number; monitoring: boolean; monitoring_reason?: string; scan_known: boolean; scan_unknown_reason?: string }>(
         `/api/intel/phishing?status=${encodeURIComponent(status)}`,
       ),
     staleTime: 2 * 60 * 1000,
@@ -1483,7 +1483,7 @@ export interface AssetChange {
 export function useAssetChanges(id: string) {
   return useQuery({
     queryKey: ["asset-changes", id],
-    queryFn: () => api.get<{ changes: AssetChange[]; complete: boolean }>(`/api/assets/${encodeURIComponent(id)}/changes`),
+    queryFn: () => api.get<{ changes: AssetChange[]; complete: boolean; truncated: boolean }>(`/api/assets/${encodeURIComponent(id)}/changes`),
     enabled: !!id,
   });
 }
@@ -1761,7 +1761,7 @@ export function useClearRuntimeExpected() {
 export function useOrgAccounts(id: string, enabled: boolean) {
   return useQuery({
     queryKey: ["connectors", id, "org-accounts"],
-    queryFn: () => api.get<OrgAccount[]>(`/api/connectors/${encodeURIComponent(id)}/org-accounts`),
+    queryFn: () => api.get<OrgAccountListing>(`/api/connectors/${encodeURIComponent(id)}/org-accounts`),
     enabled,
   });
 }
@@ -1791,15 +1791,16 @@ export function useTestKubernetesConnector() {
 // useDecisionsInfinite's filter: it is part of queryKey, so switching it
 // mounts a fresh query instead of re-filtering whatever page happened to
 // already be loaded under the old key.
-// The key is the request: no class and an empty class send the same URL, so
-// they share one cache entry (Decisions asks for both and fetched it twice).
-export function useQueue(actionClass?: string) {
+// The key is the request: no class and an empty class share a cache entry;
+// each scan cursor has its own response.
+export function useQueue(actionClass?: string, scanCursor = "") {
   const cls = actionClass ?? "";
   return useQuery({
-    queryKey: ["queue", "list", cls],
+    queryKey: ["queue", "list", cls, scanCursor],
     queryFn: () => {
       const params = new URLSearchParams();
       if (cls) params.set("action_class", cls);
+      if (scanCursor) params.set("scan_cursor", scanCursor);
       const qs = params.toString();
       return api.get<Queue>(`/api/queue${qs ? `?${qs}` : ""}`);
     },
@@ -2200,4 +2201,3 @@ export function useGraphStats() {
     retry: false,
   });
 }
-

@@ -5,15 +5,15 @@ name: CI
 # the Helm chart in deploy/helm-chart (see deploy/README.md) — this repo ships
 # none.
 #
-# Two lanes. A pull request runs the fast lane: lint, unit and generated-file
-# checks, race on the packages it touches, frontend, Helm, the guard rows it
-# touches, the secret scan, docs, migration numbering and dependency review.
-# The merge queue and every push to main run everything, adding race on every
-# package, the full guard audit, govulncheck, integration, the release stack,
-# the Docker smoke test and the performance soak on both architectures. The
-# account's ~20 concurrent runners are shared with releases, so the heavy jobs
-# run once per merge instead of once per push to a pull request. `CI required`
-# is the one required check in both events; see the aggregate at the end.
+# Two lanes, both change-scoped. A pull request runs lint, unit, generated-file
+# checks, race on touched packages, affected structural guards, frontend, Helm,
+# secret scan, docs, migration numbering, dependency review, plus integration
+# (+ OpenAPI contract) and the invariant suite whenever Go/SQL/OpenAPI changed.
+# The merge queue runs the same functional checks scoped to the merge diff
+# (avoiding 16-shard guard sweeps and 25-min throughput runs on unrelated PRs)
+# while push to main runs the full unconditional suite on both architectures.
+# `CI required` is the one required check in every event; see the aggregate at
+# the end.
 
 on:
   workflow_call:
@@ -63,6 +63,11 @@ jobs:
       pull-requests: read
     outputs:
       docs_only: ${{ steps.classify.outputs.docs_only }}
+      needs_go_heavy: ${{ steps.classify.outputs.needs_go_heavy }}
+      needs_throughput: ${{ steps.classify.outputs.needs_throughput }}
+      needs_docker: ${{ steps.classify.outputs.needs_docker }}
+      needs_vulncheck: ${{ steps.classify.outputs.needs_vulncheck }}
+      needs_release_stack: ${{ steps.classify.outputs.needs_release_stack }}
       changed_dirs: ${{ steps.classify.outputs.changed_dirs }}
       guard_deferred: ${{ steps.plan.outputs.deferred }}
       guard_run: ${{ steps.plan.outputs.run }}
@@ -79,22 +84,56 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           REPO: ${{ github.repository }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
+          MERGE_BASE_SHA: ${{ github.event.merge_group.base_sha }}
         run: |
           set -euo pipefail
           docs_only=false
+          needs_go_heavy=true
+          needs_throughput=true
+          needs_docker=true
+          needs_vulncheck=true
+          needs_release_stack=true
           changed_dirs=""
+          files=""
           if [ "$EVENT_NAME" = "pull_request" ]; then
             files="$(gh api --paginate "repos/$REPO/pulls/$PR_NUMBER/files" --jq '.[] | .filename, (.previous_filename // empty)')"
-            if [ -n "$files" ] && ! printf '%s\n' "$files" | grep -qvE '^(.+\.md|docs/images/.+|llms\.txt|mkdocs\.yml|requirements-docs\.txt)$'; then
+          elif [ "$EVENT_NAME" = "merge_group" ] && [ -n "$MERGE_BASE_SHA" ]; then
+            git fetch --no-tags --depth=1 origin "$MERGE_BASE_SHA"
+            files="$(git diff --name-only --no-renames "$MERGE_BASE_SHA" HEAD)"
+          fi
+          if [ -n "$files" ]; then
+            if ! printf '%s\n' "$files" | grep -qvE '^(.+\.md|docs/images/.+|llms\.txt|mkdocs\.yml|requirements-docs\.txt)$'; then
               docs_only=true
+            fi
+            if [ "$docs_only" = "true" ] || ! printf '%s\n' "$files" | grep -qvE '^(.+\.md|docs/images/.+|llms\.txt|mkdocs\.yml|requirements-docs\.txt|frontend/.*)$'; then
+              needs_go_heavy=false
+            fi
+            if ! printf '%s\n' "$files" | grep -qE '^(go\.(mod|sum)|\.tool-versions|Dockerfile|docker-compose\.yml|\.github/workflows/(ci|pipeline-throughput)\.yaml|internal/(app/(asset|connector|correlate|enrich|enrichcache|finding|graphstore)|collect|db|graphmem|graphnative|graphschema|jobs|migrate|perfassurance|throughput)/|cmd/(graph|perf-inventory)/|migrations/|scripts/(benchmark-|performance_trend|run_bounded)|deploy/helm-chart/graph/)'; then
+              needs_throughput=false
+            fi
+            if ! printf '%s\n' "$files" | grep -qE '^(Dockerfile|\.dockerignore|\.tool-versions|go\.(mod|sum)|frontend/(package\.json|bun\.lock|vite\.config\..*|tsconfig.*\.json)|scripts/fetch-ladybug\.sh|web/|\.github/workflows/ci\.yaml)'; then
+              needs_docker=false
+            fi
+            if ! printf '%s\n' "$files" | grep -qE '^(go\.(mod|sum)|\.tool-versions|\.github/workflows/ci\.yaml)'; then
+              needs_vulncheck=false
+            fi
+            if ! printf '%s\n' "$files" | grep -qE '^(deploy/|migrations/|Dockerfile|go\.(mod|sum)|\.tool-versions|internal/(migrate|db|app/(asset|finding|auth)|scanner/diskscan)/|cmd/graph/|\.github/workflows/ci\.yaml)'; then
+              needs_release_stack=false
             fi
             # The directories holding a changed file, for race's touched-package selection.
             changed_dirs="$(printf '%s\n' "$files" | sed -n 's|/[^/]*$||p' | sort -u | tr '\n' ' ')"
             printf '%s\n' "$files" > "$RUNNER_TEMP/changed.txt"
           fi
-          echo "docs_only=$docs_only" >> "$GITHUB_OUTPUT"
-          echo "changed_dirs=$changed_dirs" >> "$GITHUB_OUTPUT"
-          echo "docs_only=$docs_only"
+          {
+            echo "docs_only=$docs_only"
+            echo "needs_go_heavy=$needs_go_heavy"
+            echo "needs_throughput=$needs_throughput"
+            echo "needs_docker=$needs_docker"
+            echo "needs_vulncheck=$needs_vulncheck"
+            echo "needs_release_stack=$needs_release_stack"
+            echo "changed_dirs=$changed_dirs"
+          } >> "$GITHUB_OUTPUT"
+          echo "docs_only=$docs_only needs_go_heavy=$needs_go_heavy needs_throughput=$needs_throughput"
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: "1.26.12"
@@ -122,10 +161,14 @@ jobs:
         name: Plan the guard rows and check the harness detects a non-biting guard
         env:
           EVENT_NAME: ${{ github.event_name }}
-          GUARD_PLAN_CHANGED: ${{ github.event_name == 'pull_request' && format('{0}/changed.txt', runner.temp) || '' }}
           GUARD_PLAN_OUT: ${{ runner.temp }}/plan.txt
         run: |
           set -euo pipefail
+          if { [ "$EVENT_NAME" = "pull_request" ] || [ "$EVENT_NAME" = "merge_group" ]; } && [ -s "$RUNNER_TEMP/changed.txt" ]; then
+            export GUARD_PLAN_CHANGED="$RUNNER_TEMP/changed.txt"
+          else
+            export GUARD_PLAN_CHANGED=""
+          fi
           go test -tags=guardmutation ./internal/guardmutation -count=1 -v \
             -run '^(TestPlanGuardRows|TestHarnessDetectsANonBitingGuard)$'
           grep '^summary=' "$GUARD_PLAN_OUT" | cut -d= -f2- >> "$GITHUB_STEP_SUMMARY"
@@ -416,7 +459,8 @@ jobs:
 
   govulncheck:
     name: govulncheck
-    if: github.event_name != 'pull_request'
+    needs: changes
+    if: github.event_name != 'pull_request' && needs.changes.outputs.needs_vulncheck == 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -627,10 +671,11 @@ jobs:
       - run: go test -count=1 ./web/
         working-directory: .
 
-  # ── Integration + OpenAPI contract (merge queue and main) ──────────────
+  # ── Integration + OpenAPI contract ──────────────────────────────────────
   integration:
     name: integration + spec contract
-    if: github.event_name != 'pull_request'
+    needs: changes
+    if: needs.changes.outputs.needs_go_heavy == 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -698,7 +743,7 @@ jobs:
           # without it.
           TEST_CLICKHOUSE_ADMIN_URL: clickhouse://graph:graph@localhost:9000/graph
 
-  # ── Invariant suite (merge queue and main) ─────────────────────────────
+  # ── Invariant suite ─────────────────────────────────────────────────────
   # ADR 118, docs/invariants.md: the production worker and serve in one
   # process against a scripted estate, every read surface checked against the
   # knownness, parity and caps catalogues. Its own compose project, so it
@@ -707,7 +752,8 @@ jobs:
   # parity coverage guard) run in `unit` on every pull request, forks included.
   invariants:
     name: invariant suite
-    if: github.event_name != 'pull_request'
+    needs: changes
+    if: needs.changes.outputs.needs_go_heavy == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     permissions:
@@ -773,7 +819,8 @@ jobs:
   # Merge queue and main only, like integration.
   release-stack:
     name: release stack (least-privilege datastore users)
-    if: github.event_name != 'pull_request'
+    needs: changes
+    if: github.event_name != 'pull_request' && needs.changes.outputs.needs_release_stack == 'true'
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -1240,6 +1287,8 @@ jobs:
   # Actions cache.
   docker-build:
     name: docker image smoke test (${{ matrix.arch }})
+    needs: changes
+    if: github.event_name != 'pull_request' && needs.changes.outputs.needs_docker == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -1251,7 +1300,6 @@ jobs:
     runs-on: ${{ matrix.runner }}
     permissions:
       contents: read
-    if: github.event_name != 'pull_request'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1345,18 +1393,18 @@ jobs:
           fail-on-severity: high
           comment-summary-in-pr: never
 
-  # The performance soak on AMD64 and ARM64. It gates the merge queue and runs
-  # again on every push to main, so a regression that lands shows on main. A
-  # pull request skips it, and a release reuses main's run.
+  # The performance soak. It runs in the merge queue (amd64) when
+  # throughput-relevant paths changed and runs on every push to main (both
+  # architectures), so a regression shows on main. A pull request skips it, and
+  # a release reuses main's run.
   pipeline-throughput:
-    if: github.event_name != 'pull_request'
+    needs: changes
+    if: github.event_name != 'pull_request' && needs.changes.outputs.needs_throughput == 'true'
     uses: $/.github/workflows/pipeline-throughput.yaml
 
   # The one required check, in every event. It runs even when a job it needs
   # failed, refuses a missing result, and accepts a skip only where the event
-  # says one is due: a pull request skips the merge-queue lane and may skip the
-  # documentation-blind jobs or the guard audit as its plan says; the merge
-  # queue and main skip only the jobs that need a pull request's base.
+  # and change classifier say one is due.
   required:
     name: CI required
     if: always()
@@ -1368,18 +1416,32 @@ jobs:
           RESULTS: ${{ toJSON(needs) }}
           EVENT_NAME: ${{ github.event_name }}
           DOCS_ONLY: ${{ needs.changes.outputs.docs_only }}
+          NEEDS_GO_HEAVY: ${{ needs.changes.outputs.needs_go_heavy }}
+          NEEDS_THROUGHPUT: ${{ needs.changes.outputs.needs_throughput }}
+          NEEDS_DOCKER: ${{ needs.changes.outputs.needs_docker }}
+          NEEDS_VULNCHECK: ${{ needs.changes.outputs.needs_vulncheck }}
+          NEEDS_RELEASE_STACK: ${{ needs.changes.outputs.needs_release_stack }}
           GUARD_ROWS: ${{ needs.changes.outputs.guard_rows }}
           GUARD_DEFERRED: ${{ needs.changes.outputs.guard_deferred }}
         run: |
           python3 - <<'PYCODE'
           import json, os, sys
           results = json.loads(os.environ["RESULTS"])
-          every_event = {"changes", "lint", "unit", "race", "generated", "guard-mutation", "secret-scan", "frontend", "helm", "docs"}
+          every_event = {"changes", "unit", "generated", "secret-scan", "docs"}
           pr_only = {"dependency-review", "migration-order"}
-          queue_only = {"govulncheck", "integration", "invariants", "release-stack", "docker-build", "pipeline-throughput"}
           docs_blind = {"lint", "race", "frontend", "helm"}
-          pull_request = os.environ["EVENT_NAME"] == "pull_request"
-          expected = every_event | pr_only | queue_only
+          go_heavy = {"integration", "invariants"}
+          queue_gated = {
+              "govulncheck": "NEEDS_VULNCHECK",
+              "release-stack": "NEEDS_RELEASE_STACK",
+              "docker-build": "NEEDS_DOCKER",
+              "pipeline-throughput": "NEEDS_THROUGHPUT",
+          }
+          event = os.environ["EVENT_NAME"]
+          pull_request = event == "pull_request"
+          merge_group = event == "merge_group"
+          scoped = pull_request or merge_group
+          expected = every_event | pr_only | docs_blind | go_heavy | set(queue_gated) | {"guard-mutation"}
           if set(results) != expected:
               sys.exit("Required job inventory does not match workflow dependencies")
           errors = []
@@ -1387,16 +1449,33 @@ jobs:
               result = results[job]["result"]
               if job in pr_only:
                   want = {"success"} if pull_request else {"skipped"}
-              elif job in queue_only:
-                  want = {"skipped"} if pull_request else {"success"}
+              elif job in queue_gated:
+                  if pull_request:
+                      want = {"skipped"}
+                  elif merge_group and os.environ.get(queue_gated[job], "true") != "true":
+                      want = {"skipped"}
+                  else:
+                      want = {"success"}
+              elif job in go_heavy:
+                  if scoped and os.environ.get("NEEDS_GO_HEAVY", "true") != "true":
+                      want = {"skipped"}
+                  else:
+                      want = {"success"}
+              elif job in docs_blind:
+                  if scoped and os.environ.get("DOCS_ONLY") == "true":
+                      want = {"success", "skipped"}
+                  else:
+                      want = {"success"}
+              elif job == "guard-mutation":
+                  if scoped and (
+                      os.environ.get("GUARD_ROWS") == "0"
+                      or (pull_request and os.environ.get("GUARD_DEFERRED") == "true")
+                  ):
+                      want = {"skipped"}
+                  else:
+                      want = {"success"}
               else:
                   want = {"success"}
-              if pull_request and job in docs_blind and os.environ.get("DOCS_ONLY") == "true":
-                  want = {"success", "skipped"}
-              # The plan selected no guard row, or every row (left to the merge queue).
-              if pull_request and job == "guard-mutation" and (
-                      os.environ.get("GUARD_ROWS") == "0" or os.environ.get("GUARD_DEFERRED") == "true"):
-                  want = {"skipped"}
               if result not in want:
                   errors.append(f"{job}: {result} (expected {' or '.join(sorted(want))})")
           if errors:

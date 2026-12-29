@@ -54,8 +54,34 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Check relevant files
+        id: relevant
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          LANG: ${{ matrix.language }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --depth=1 origin "$BASE_SHA"
+          files="$(git diff --name-only --no-renames "$BASE_SHA" HEAD)"
+          run=false
+          if [ -z "$files" ]; then
+            run=true
+          elif [ "$LANG" = "go" ]; then
+            if printf '%s\n' "$files" | grep -qE '(\.go$|go\.(mod|sum)$|\.github/workflows/codeql\.yaml)'; then
+              run=true
+            fi
+          elif [ "$LANG" = "javascript-typescript" ]; then
+            if printf '%s\n' "$files" | grep -qE '^(frontend/|website/|scripts/.*\.mjs$|\.github/workflows/codeql\.yaml)'; then
+              run=true
+            fi
+          else
+            run=true
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+
       - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
-        if: github.event_name != 'merge_group'
+        if: github.event_name != 'merge_group' && (github.event_name != 'pull_request' || steps.relevant.outputs.run == 'true')
         with:
           languages: ${{ matrix.language }}
           build-mode: ${{ matrix.build-mode }}
@@ -65,13 +91,13 @@ jobs:
       # ("lost communication with the server"). Build with limited parallelism and a
       # memory limit instead.
       - name: Build
-        if: github.event_name != 'merge_group' && matrix.language == 'go'
+        if: github.event_name != 'merge_group' && (github.event_name != 'pull_request' || steps.relevant.outputs.run == 'true') && matrix.language == 'go'
         env:
           GOFLAGS: -p=2
           GOMEMLIMIT: 4GiB
         run: go build ./...
 
       - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
-        if: github.event_name != 'merge_group'
+        if: github.event_name != 'merge_group' && (github.event_name != 'pull_request' || steps.relevant.outputs.run == 'true')
         with:
           category: "/language:${{ matrix.language }}"

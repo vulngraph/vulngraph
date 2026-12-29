@@ -421,12 +421,12 @@ key and the route:
 - `POST /api/users`, `PATCH`/`DELETE /api/users/{id}` and
   `POST /api/users/{id}/revoke-sessions`, so a leaked admin key cannot create
   or promote an account that keeps access after the key is revoked.
-- `POST /api/connectors`: a key cannot register a credential, role or
-  endpoint that Vulngraph then uses on every sync, or add a source whose
-  assets and findings the graph trusts.
 - `PUT /api/connectors/{id}/mode`, `POST /api/connectors/{id}/purge` and
   `DELETE /api/connectors/{id}`: a key cannot make a connector `read_write`,
   or destroy a connector's assets, findings and edges.
+  `POST /api/connectors` itself is open to an admin key, so an agent can register a connector: it starts
+  `read_only`, the create is a `connector.create` audit row naming the key, and the worker can only assume roles
+  its own cloud identity is allowed to assume.
 - `PUT /api/connectors/{id}/disk-scan`: a key cannot opt a connector into reading, or creating
   snapshots of, VM disks.
 - `PUT /api/connectors/{id}/environment`: a key cannot declare a production account

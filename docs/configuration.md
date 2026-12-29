@@ -428,7 +428,7 @@ Secret named below; Azure and GitHub App credentials from a Secret named
 
 | Variable | Default | Format | Sensitive | Description |
 |---|---|---|---|---|
-| **`GRAPH_ADMIN_TOKEN`** | none (required) | session token | Yes | An admin's session token, used to call the Vulngraph API (`graph user token --email <admin>`). Creating a connector takes a session, so an API key is refused with 403. |
+| **`GRAPH_ADMIN_TOKEN`** | none (required) | session token | Yes | An admin's session token, used to call the Vulngraph API (`graph user token --email <admin>`). Creating a connector takes an admin session or an admin API key. |
 | `GRAPH_API_URL` | `http://localhost:8080` | URL | No | Vulngraph API to register connectors with. |
 | `GRAPH_MIGRATION_NAMESPACE` | `graph-bootstrap` | Kubernetes namespace | No | Namespace holding the source credential Secrets. |
 | `GRAPH_MIGRATION_AWS_SECRET_NAME` | `graph-aws-credentials` | Secret name | No | Secret containing the AWS credentials file. |

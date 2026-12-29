@@ -419,8 +419,10 @@ export const connectorOptionalConfigKeys: Partial<Record<ConnectorType, string[]
   // In-cluster: the inventory prefix and the cluster's kube-system UID.
   kubernetes: ["cluster_name", "kube_system_uid"],
   // excluded_regions: comma-separated region names left out of the collection on
-  // purpose; Posture names them as a coverage gap.
-  aws: ["event_queue_name", "excluded_regions"],
+  // purpose; Posture names them as a coverage gap. external_id is the sts:ExternalId
+  // the role's trust policy requires (the StackSet roles do); leave it empty for a
+  // role without one.
+  aws: ["event_queue_name", "excluded_regions", "external_id"],
   // hub_auth defaults to Vulngraph's own ambient identity; access_key (with the two
   // key fields) is the fallback. hub_role_arn is the hub role to assume first when
   // it trusts a principal (TrustType=principal), required with access_key.

@@ -17,8 +17,8 @@ package main
 // subset of providers; empty enables all — useful for phasing a rollout while
 // other providers' credentials are still being wired up.
 //
-// GRAPH_ADMIN_TOKEN is an admin's session token (`graph user token`), not an
-// API key: creating a connector is session-only.
+// GRAPH_ADMIN_TOKEN is an admin's session token (`graph user token`) or an
+// admin API key: creating a connector accepts either.
 //
 // Idempotent: connectors already present (matched by name) are skipped.
 //

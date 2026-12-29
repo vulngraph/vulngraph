@@ -495,9 +495,9 @@ func newMux(h Handlers) *http.ServeMux {
 	mux.Handle("/", spaFallback(mux, web.Handler()))
 
 	mux.HandleFunc("GET /api/connectors", authH.RequireAuth(h.Connector.List))
-	// Session-only like the other connector credential writes: a connector
-	// is a credential, role or endpoint the platform then uses on every sync.
-	mux.HandleFunc("POST /api/connectors", authH.RequireAuth(authH.RequireSession(auth.RequireRole(auth.RoleAdmin, h.Connector.Create))))
+	// Open to an admin key so an agent can register a connector; mode,
+	// environment, disk-scan, purge and delete stay session-only below.
+	mux.HandleFunc("POST /api/connectors", authH.RequireAuth(auth.RequireRole(auth.RoleAdmin, h.Connector.Create)))
 	mux.HandleFunc("DELETE /api/connectors/{id}", authH.RequireAuth(authH.RequireSession(auth.RequireRole(auth.RoleAdmin, h.Connector.Delete))))
 	mux.HandleFunc("POST /api/connectors/{id}/purge", authH.RequireAuth(authH.RequireSession(auth.RequireRole(auth.RoleAdmin, h.Connector.Purge))))
 	mux.HandleFunc("POST /api/connectors/{id}/sync", authH.RequireAuth(auth.RequireRole(auth.RoleAdmin, h.Connector.TriggerSync)))

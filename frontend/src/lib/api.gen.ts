@@ -2372,7 +2372,7 @@ export interface paths {
         put?: never;
         /**
          * Create a connector (admin only)
-         * @description Session-only: a request authenticated with an API key or agent access token is refused (403) before the body is read, and audited as auth.api_key_refused.
+         * @description Open to an admin session or an admin API key. A key with a lower role, a tool or account limit, or an agent token scoped below admin is refused (403). The connector starts read_only and the create is audited as connector.create naming the key.
          */
         post: operations["createConnector"];
         delete?: never;

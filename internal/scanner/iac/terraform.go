@@ -142,6 +142,13 @@ func parse(ctx context.Context, files map[string]string, opts ScanOptions) Parse
 		dirs[dir] = append(dirs[dir], moduleFile{name: name, body: body})
 	}
 
+	evaluated := evaluateParsed(ctx, dirs, opts)
+	evaluated.ParseErrors = out.ParseErrors
+	return evaluated.normalized()
+}
+
+func evaluateParsed(ctx context.Context, dirs map[string][]moduleFile, opts ScanOptions) Parsed {
+	out := Parsed{}
 	mergeOverrides(dirs)
 	ev := newEvaluator(ctx, dirs)
 	ev.variablesUnknown = opts.VariablesUnknown

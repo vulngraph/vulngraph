@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -15,6 +16,7 @@ import (
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/auth"
+	"github.com/vulngraph/vulngraph/internal/app/connector"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
 	"github.com/vulngraph/vulngraph/internal/checks"
 	"github.com/vulngraph/vulngraph/internal/checks/benchmarks"
@@ -271,6 +273,42 @@ func TestFrameworkRollupPropagatesErrors(t *testing.T) {
 func TestFrameworkNotFound(t *testing.T) {
 	_, err := requirementService(t, nil, nil, &fakeOpen{}).Framework(context.Background(), "nope")
 	require.ErrorIs(t, err, ErrFrameworkNotFound)
+}
+
+type countedFindings struct {
+	fakeFindings
+	reads atomic.Int32
+}
+
+func (f *countedFindings) OpenCheckIDs(ctx context.Context, source string) (finding.OpenChecks, error) {
+	f.reads.Add(1)
+	return f.fakeFindings.OpenCheckIDs(ctx, source)
+}
+
+type countedConnectors struct {
+	fakeConnectors
+	reads atomic.Int32
+}
+
+func (c *countedConnectors) List(ctx context.Context, all bool) ([]connector.Connector, error) {
+	c.reads.Add(1)
+	return c.fakeConnectors.List(ctx, all)
+}
+
+func TestFrameworkUnknownDoesNotReadEvidence(t *testing.T) {
+	findings, conns := &countedFindings{}, &countedConnectors{}
+	svc := NewService(findings, &fakeInventory{}, checks.Default(), conns).WithRequirements(serviceCatalog(), &fakeOpen{})
+	_, err := svc.Framework(context.Background(), "CIS")
+	require.ErrorIs(t, err, ErrFrameworkNotFound)
+	require.Zero(t, findings.reads.Load())
+	require.Zero(t, conns.reads.Load())
+	ids := svc.FrameworkIDs()
+	require.Equal(t, []string{"fw"}, ids)
+	ids[0] = "changed"
+	require.Equal(t, []string{"fw"}, svc.FrameworkIDs())
+	_, err = NewService(findings, nil, nil, nil).Framework(context.Background(), "CIS")
+	require.ErrorContains(t, err, "requirement rollup not wired")
+	require.NotErrorIs(t, err, ErrFrameworkNotFound)
 }
 
 func TestExportCountsDistinctFailingResources(t *testing.T) {

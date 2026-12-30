@@ -106,6 +106,7 @@ type (
 	}
 	ComplianceComputer interface {
 		Compute(ctx context.Context) (compliance.Coverage, error)
+		FrameworkIDs() []string
 		Frameworks(ctx context.Context) ([]compliance.FrameworkSummary, error)
 		Framework(ctx context.Context, id string) (compliance.FrameworkStatus, error)
 		ControlResources(ctx context.Context, controlID, checkID, cursor string, limit int) (compliance.ResourcePage, error)

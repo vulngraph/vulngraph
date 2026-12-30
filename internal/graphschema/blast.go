@@ -124,6 +124,10 @@ var blastSinkTypes = map[string]string{
 	"gcp_secret":                "what a secret unlocks is not recorded, so its reach cannot be measured",
 	"s3_bucket":                 "what a bucket's contents unlock is not recorded, so its reach cannot be measured",
 	"gcs_bucket":                "what a bucket's contents unlock is not recorded, so its reach cannot be measured",
+	"dynamodb_table":            "what a table's contents unlock is not recorded, so its reach cannot be measured",
+	"efs_file_system":           "what a file system's contents unlock is not recorded, so its reach cannot be measured",
+	"azure_blob_container":      "what a blob container's contents unlock is not recorded, so its reach cannot be measured",
+	"firestore_collection":      "what a collection's contents unlock is not recorded, so its reach cannot be measured",
 	"cloudsql_instance":         "what a database's contents unlock is not recorded, so its reach cannot be measured",
 	"azure_sql_server":          "what a database server's contents unlock is not recorded, so its reach cannot be measured",
 	"azure_sql_database":        "what a database's contents unlock is not recorded, so its reach cannot be measured",
@@ -210,7 +214,8 @@ func BlastSinkReason(assetType, id string) string {
 // each one a sink.
 var blastUnrecordedReach = sliceToSet([]string{
 	"exposed_secret", "secretsmanager_secret", "ssm_parameter", "gcp_secret",
-	"s3_bucket", "gcs_bucket", "cloudsql_instance", "azure_sql_server", "azure_sql_database",
+	"s3_bucket", "gcs_bucket", "dynamodb_table", "efs_file_system", "azure_blob_container", "firestore_collection",
+	"cloudsql_instance", "azure_sql_server", "azure_sql_database",
 	"azure_managed_identity", "azure_service_principal", "api_gateway", "eks_cluster", "ecs_cluster",
 	"rds_cluster", "docdb_cluster", "cloudfront_distribution", "cloud_account",
 	"container_image", "container", "k8s_deployment", "k8s_statefulset", "k8s_daemonset", "k8s_job",

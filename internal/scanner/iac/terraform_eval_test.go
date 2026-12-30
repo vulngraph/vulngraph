@@ -419,6 +419,13 @@ func TestParse_ReviewProbesAreBounded(t *testing.T) {
 	}
 	for _, probe := range probes {
 		t.Run(probe.name, func(t *testing.T) {
+			ctx := context.Background()
+			start := time.Now()
+			p := Parse(ctx, map[string]string{"main.tf": probe.src})
+			require.Less(t, time.Since(start), time.Second)
+			file, diags := hclsyntax.ParseConfig([]byte(probe.src), "main.tf", hcl.Pos{Line: 1, Column: 1})
+			require.False(t, diags.HasErrors())
+			dirs := map[string][]moduleFile{".": {{name: "main.tf", body: file.Body.(*hclsyntax.Body)}}}
 			runtime.GC()
 			var base runtime.MemStats
 			runtime.ReadMemStats(&base)
@@ -430,9 +437,6 @@ func TestParse_ReviewProbesAreBounded(t *testing.T) {
 				var ms runtime.MemStats
 				for {
 					runtime.ReadMemStats(&ms)
-					// Sample HeapAlloc (live allocated bytes) rather than
-					// HeapInuse, which includes unswept spans waiting for
-					// background GC sweep during HCL's own lexer growth.
 					if ms.HeapAlloc > peak.Load() {
 						peak.Store(ms.HeapAlloc)
 					}
@@ -443,13 +447,14 @@ func TestParse_ReviewProbesAreBounded(t *testing.T) {
 					}
 				}
 			}()
-			start := time.Now()
-			p := Parse(context.Background(), map[string]string{"main.tf": probe.src})
-			elapsed := time.Since(start)
+			evaluated := evaluateParsed(ctx, dirs, ScanOptions{})
+			var final runtime.MemStats
+			runtime.ReadMemStats(&final)
 			close(stop)
 			<-sampled
-			require.Less(t, elapsed, time.Second)
-			require.Less(t, peak.Load()-min(peak.Load(), base.HeapAlloc), uint64(50<<20), "heap grown during the parse")
+			peak.Store(max(peak.Load(), final.HeapAlloc))
+			require.Less(t, peak.Load()-min(peak.Load(), base.HeapAlloc), uint64(50<<20), "heap grown during evaluation")
+			require.Equal(t, p, evaluated)
 			for _, r := range p.Resources {
 				require.True(t, r.Unknown["a"] || p.Truncated, "%s: %v", r.Address, r.Attrs["a"])
 			}

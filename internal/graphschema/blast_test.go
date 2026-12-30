@@ -243,3 +243,15 @@ func TestBlastSinkReason(t *testing.T) {
 	}
 	assert.Equal(t, RootUserReachReason, BlastSinkReason("iam_user", "arn:aws:iam::111111111111:root"))
 }
+
+func TestDataStoresHaveUnrecordedReach(t *testing.T) {
+	for _, typ := range []string{"dynamodb_table", "efs_file_system", "azure_blob_container", "firestore_collection"} {
+		t.Run(typ, func(t *testing.T) {
+			why := BlastUnwalkedReason(typ)
+			assert.Contains(t, why, "contents unlock")
+			assert.Equal(t, why, BlastSinkReason(typ, "example"))
+		})
+	}
+	assert.Empty(t, BlastUnwalkedReason("elasticache_cluster"))
+	assert.Empty(t, BlastSinkReason("elasticache_cluster", "example"))
+}

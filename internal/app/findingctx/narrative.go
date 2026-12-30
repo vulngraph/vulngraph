@@ -120,7 +120,7 @@ func buildNarrative(pack respond.ContextPack) string {
 	}
 
 	// Repository lineage identifies workloads to investigate for this package.
-	if sc := pack.SupplyChain; sc != nil || f.Source == "supply_chain" {
+	if sc := pack.SupplyChain; sc != nil || (f.Source == "supply_chain" && f.ResourceType == "package") {
 		s = append(s, sc.Summary())
 	}
 

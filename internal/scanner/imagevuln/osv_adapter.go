@@ -52,3 +52,35 @@ func (a OSVAdapter) VulnsFor(ctx context.Context, pkgs []Package) (map[Package][
 	}
 	return out, nil
 }
+
+// VulnsForCommits matches git revisions without applying package filters.
+func (a OSVAdapter) VulnsForCommits(ctx context.Context, commits []string) (map[string][]Vuln, error) {
+	res, incomplete, err := a.Client.QueryCommits(ctx, commits)
+	if err != nil {
+		return nil, fmt.Errorf("VulnsForCommits: %w", err)
+	}
+	if len(incomplete) > 0 {
+		return nil, fmt.Errorf("%w: %d of %d commits", errOSVIncomplete, len(incomplete), len(commits))
+	}
+	out := make(map[string][]Vuln, len(res))
+	for commit, vulns := range res {
+		for _, h := range osv.Hits(osv.Package{}, vulns) {
+			repo := h.GitRepo()
+			label := repo
+			if label == "" {
+				label = commitUnknownLabel
+			}
+			title, description := h.Describe(label)
+			v := Vuln{CheckID: h.CheckID, Advisory: h.Advisory(), AdvisoryMeta: h.Metadata(),
+				Title: title, Description: description, Severity: h.Severity, SourceRepo: repo}
+			if fixed := h.FixedCommits(); len(fixed) == 1 {
+				v.FixedCommit = fixed[0]
+			}
+			if osv.IsMalicious(h.CheckID) {
+				v.CVE = h.Vuln.CVE(osv.Package{})
+			}
+			out[commit] = append(out[commit], v)
+		}
+	}
+	return out, nil
+}

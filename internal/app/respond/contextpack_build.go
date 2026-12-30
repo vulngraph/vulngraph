@@ -63,7 +63,7 @@ type packInputs struct {
 	edgeTier    string
 	edgeKnown   bool
 	edgeUnknown asset.ExposureUnknown
-	// supply is the supply-chain path; nil unless f is a supply_chain finding.
+	// supply is the package lineage path; nil for other findings.
 	supply    *SupplyChainPath
 	deps      []asset.Edge
 	depsKnown bool
@@ -90,7 +90,7 @@ func isPackageFinding(f finding.Finding) bool {
 // unreadPackInputs is packInputs with every read unknown.
 func unreadPackInputs(f finding.Finding) packInputs {
 	in := packInputs{edgeUnknown: asset.ExposureUnknownReadFailed}
-	if f.Source == "supply_chain" {
+	if isPackageFinding(f) {
 		in.supply = unreadSupplyChain(f.ResourceID)
 	}
 	return in
@@ -128,7 +128,7 @@ func (s *Service) readPackInputs(ctx context.Context, f finding.Finding, prefetc
 			in.edgeTier, in.edgeKnown, in.edgeUnknown = s.exposureEdgeTier(ctx, f.ResourceID)
 		}, unknown: func() { in.edgeTier, in.edgeKnown, in.edgeUnknown = "", false, asset.ExposureUnknownReadFailed }})
 	}
-	if f.Source == "supply_chain" {
+	if isPackageFinding(f) {
 		reads = append(reads, bestEffortRead{name: "supply chain", read: func() {
 			in.supply = s.buildSupplyChainPath(ctx, f.ResourceID)
 		}, unknown: func() { in.supply = unreadSupplyChain(f.ResourceID) }})
@@ -274,15 +274,13 @@ func (s *Service) assemblePack(f finding.Finding, br asset.BlastRadius, blastKno
 		pack.Identity = sd.identity
 	}
 
-	// ── Supply-chain blast path (supply_chain findings only) ───────────────────
-	if f.Source == "supply_chain" {
+	// ── Supply-chain blast path (package findings only) ────────────────────────
+	if isPackageFinding(f) {
 		pack.SupplyChain = in.supply
-		if isPackage {
-			if enrich.ReachabilityEvidenced(f.MustFixClass, f.MustFixReason) {
-				pack.SupplyChain.noteModeledReach()
-			}
-			pack.SupplyChain.applyExposure(&pack.Exposure)
+		if enrich.ReachabilityEvidenced(f.MustFixClass, f.MustFixReason) {
+			pack.SupplyChain.noteModeledReach()
 		}
+		pack.SupplyChain.applyExposure(&pack.Exposure)
 		pack.Blast.UnmeasuredReason += lineageReachHint(pack.Blast, pack.SupplyChain)
 	}
 

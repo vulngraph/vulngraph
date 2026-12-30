@@ -143,7 +143,7 @@ func (SupplyChainExposure) Name() string { return "supply_chain_exposure" }
 func (s SupplyChainExposure) lineage() LineageProvider { return pageLineage{s.Graph} }
 
 func (s SupplyChainExposure) Evaluate(ctx context.Context, f finding.Finding) (Factor, bool, error) {
-	if !isSupplyChainPackage(f) {
+	if !isSupplyChainPackage(f) && !isSupplyChainImage(f) {
 		return Factor{}, false, nil
 	}
 	canonical, instances, err := s.FleetCanonical(ctx, f)
@@ -157,11 +157,20 @@ func (s SupplyChainExposure) Evaluate(ctx context.Context, f finding.Finding) (F
 		// over a page floor (Factor.RootCause) — it stays visible and linked.
 		return Factor{Source: s.Name(), RootCause: true, Detail: fleetCanonicalDetail(instances)}, true, nil
 	}
-	w, err := s.deployWalk(ctx, f.ResourceID)
+	var w *deployResult
+	if isSupplyChainImage(f) {
+		w, err = s.imageWalk(ctx, f.ResourceID)
+	} else {
+		w, err = s.deployWalk(ctx, f.ResourceID)
+	}
 	if err != nil {
 		return Factor{}, false, err
 	}
 	de, state, inv := w.de, w.state, w.inv
+	subject := "package"
+	if isSupplyChainImage(f) {
+		subject = "image"
+	}
 	if !de.deployed {
 		// Only a package in a container image whose runtime may be unread is
 		// scored on that doubt. One with no lineage at all, or only a repository
@@ -172,26 +181,26 @@ func (s SupplyChainExposure) Evaluate(ctx context.Context, f finding.Finding) (F
 		return Factor{
 			Source: s.Name(),
 			Points: unknownDeployPoints,
-			Detail: "deploy state unknown: no workload found running the package, but " + unknownDeployReason(de, inv),
+			Detail: "deploy state unknown: no workload found running the " + subject + ", but " + unknownDeployReason(de, inv),
 		}, true, nil
 	}
 	if de.exposed {
 		if reason, downrated := advisoryDownrated(f); downrated {
 			// Same rule as must-fix: exposure earns its points, not the
 			// pipeline floor, for a CVE its own advisory calls a non-issue.
-			return Factor{Source: s.Name(), Points: 20, Detail: "vulnerable package runs on a workload with a modeled internet path; not floored: " + reason}, true, nil
+			return Factor{Source: s.Name(), Points: 20, Detail: "vulnerable " + subject + " runs on a workload with a modeled internet path; not floored: " + reason}, true, nil
 		}
 		return Factor{
 			Source: s.Name(),
 			Points: 20,
 			Floor:  ThresholdPipeline,
-			Detail: "vulnerable package runs on a workload with a modeled internet path",
+			Detail: "vulnerable " + subject + " runs on a workload with a modeled internet path",
 		}, true, nil
 	}
 	return Factor{
 		Source: s.Name(),
 		Points: 10,
-		Detail: "vulnerable package runs on a deployed workload",
+		Detail: "vulnerable " + subject + " runs on a deployed workload",
 	}, true, nil
 }
 
@@ -490,6 +499,10 @@ func isSupplyChainPackage(f finding.Finding) bool {
 	return f.Source == "supply_chain" && f.ResourceType == "package"
 }
 
+func isSupplyChainImage(f finding.Finding) bool {
+	return f.Source == "supply_chain" && f.ResourceType == "container_image" && f.Type != "coverage"
+}
+
 // isMaliciousPackage reports whether a supply-chain finding is a confirmed
 // OpenSSF Malicious Packages advisory (MAL-<year>-<n>) rather than an ordinary
 // vulnerability — the published artefact IS hostile (credential-stealing
@@ -497,13 +510,13 @@ func isSupplyChainPackage(f finding.Finding) bool {
 // Mirrors osv.IsMalicious's prefix check; duplicated rather than imported
 // because internal/intel/osv is an HTTP client package with nothing else
 // worth pulling into enrich's pure scoring/classification logic. Gated on
-// isSupplyChainPackage so an unrelated CheckID that happens to start with
+// isSupplyChainPackage or isSupplyChainImage so an unrelated CheckID that starts with
 // "MAL-" from some other source can never match. Used by both
 // assessSupplyChainMustFix (mustfix.go) and CriticalFloor
 // (sources_critical_floor.go) — deployment/reachability and score ceilings
 // must never apply to this class; see both call sites for why.
 func isMaliciousPackage(f finding.Finding) bool {
-	return isSupplyChainPackage(f) && strings.HasPrefix(f.CheckID, "MAL-")
+	return (isSupplyChainPackage(f) || isSupplyChainImage(f)) && strings.HasPrefix(f.CheckID, "MAL-")
 }
 
 func uniqueSrcIDs(edges []asset.Edge) []string {

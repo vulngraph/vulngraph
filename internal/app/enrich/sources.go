@@ -105,10 +105,20 @@ func (k KEV) Evaluate(ctx context.Context, f finding.Finding) (Factor, bool, err
 		factor.Detail = "known exploited (CISA KEV), held below page: " + reason
 		return factor, true, nil
 	}
-	if k.Deploy == nil || !isSupplyChainPackage(f) || isMaliciousPackage(f) {
+	if k.Deploy == nil || (!isSupplyChainPackage(f) && !isSupplyChainImage(f)) || isMaliciousPackage(f) {
 		return factor, true, nil
 	}
-	state, _, err := k.Deploy.PackageDeployState(ctx, f.ResourceID)
+	var state asset.DeployState
+	var err error
+	if isSupplyChainImage(f) {
+		images, ok := k.Deploy.(ImageDeployProvider)
+		if !ok {
+			return factor, true, nil
+		}
+		_, _, _, _, state, err = images.ImageDeploy(ctx, f.ResourceID)
+	} else {
+		state, _, err = k.Deploy.PackageDeployState(ctx, f.ResourceID)
+	}
 	if err != nil {
 		// An unreadable deploy state is unknown, and unknown pages. Returning the
 		// factor with the error keeps the floor while the source is reported unmeasured.
@@ -116,7 +126,11 @@ func (k KEV) Evaluate(ctx context.Context, f finding.Finding) (Factor, bool, err
 	}
 	if state == asset.DeployAbsent {
 		factor.Floor = ThresholdHigh
-		factor.Detail = "known exploited (CISA KEV), but absent from every inventoried runtime: no workload runs the package and every container runtime has a workload inventory"
+		kind := "package"
+		if isSupplyChainImage(f) {
+			kind = "image"
+		}
+		factor.Detail = "known exploited (CISA KEV), but absent from every inventoried runtime: no workload runs the " + kind + " and every container runtime has a workload inventory"
 	}
 	return factor, true, nil
 }

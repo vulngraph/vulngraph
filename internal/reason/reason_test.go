@@ -584,7 +584,7 @@ func TestBuildPrompt_EveryStringFieldIsFenced(t *testing.T) {
 }
 
 func TestBuildPromptRepositoryLookupStates(t *testing.T) {
-	pack := respond.ContextPack{Finding: finding.Finding{Source: "supply_chain"}}
+	pack := respond.ContextPack{Finding: finding.Finding{Source: "supply_chain", ResourceType: "package"}}
 	require.Contains(t, buildPrompt(pack), "Repository deployment lineage is unavailable")
 	pack.SupplyChain = &respond.SupplyChainPath{RepoIDs: []string{"org/app"}, RepoRead: respond.LineageComplete, WorkloadRead: respond.LineageUnavailable}
 	prompt := buildPrompt(pack)
@@ -724,4 +724,9 @@ func TestReason_OnlyTwiceRejectedPlanIsUnusable(t *testing.T) {
 	}}}
 	_, err = oneBad.Reason(context.Background(), respond.ContextPack{})
 	require.NotErrorIs(t, err, ErrUnusablePlan)
+}
+
+func TestBuildPromptSupplyChainImageHasNoPackageLineage(t *testing.T) {
+	pack := respond.ContextPack{Finding: finding.Finding{Source: "supply_chain", ResourceType: "container_image"}}
+	require.NotContains(t, buildPrompt(pack), "Repository deployment lineage")
 }

@@ -303,7 +303,7 @@ func buildPrompt(pack respond.ContextPack) string {
 	}
 
 	// Only repository dependency and deployment edges contribute to this section.
-	if sc := pack.SupplyChain; sc != nil || f.Source == "supply_chain" {
+	if sc := pack.SupplyChain; sc != nil || (f.Source == "supply_chain" && f.ResourceType == "package") {
 		fmt.Fprintf(&b, "- Repository deployment lineage: %s\n", sc.Summary())
 		if sc != nil && len(sc.RepoIDs) > 0 {
 			fmt.Fprintf(&b, "  repositories observed: %s\n", fence(strings.Join(sc.RepoIDs, ", ")))

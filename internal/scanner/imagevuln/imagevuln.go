@@ -31,6 +31,7 @@ package imagevuln
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
 	"maps"
@@ -124,6 +125,8 @@ type Vuln struct {
 	Description  string
 	Severity     finding.Severity
 	FixedVersion string
+	SourceRepo   string
+	FixedCommit  string
 }
 
 // VulnQuerier matches installed packages to known advisories. An adapter over
@@ -131,6 +134,11 @@ type Vuln struct {
 // image CVE matching reuses the OSV/KEV/EPSS path with no new feed.
 type VulnQuerier interface {
 	VulnsFor(ctx context.Context, pkgs []Package) (map[Package][]Vuln, error)
+}
+
+// CommitVulnQuerier optionally matches an image's full source revision.
+type CommitVulnQuerier interface {
+	VulnsForCommits(ctx context.Context, commits []string) (map[string][]Vuln, error)
 }
 
 // Scanner resolves a container image to its installed packages, matches them
@@ -164,9 +172,11 @@ func (s *Scanner) Name() string { return "imagevuln" }
 // package assets + runs_package edges to ingest so the graph links the image to
 // its vulnerable dependencies.
 type Result struct {
-	Findings []finding.Finding
-	Assets   []asset.Asset
-	Edges    []asset.Edge
+	// CommitScanned means a revision was matched successfully and fully.
+	CommitScanned bool
+	Findings      []finding.Finding
+	Assets        []asset.Asset
+	Edges         []asset.Edge
 	// Base is what the scan learned about the image's base (baseimage.go).
 	Base BaseIdentity
 	// Source is the repository and commit the image says it was built from
@@ -208,7 +218,20 @@ func (s *Scanner) ScanImage(ctx context.Context, digest, ref string) (Result, er
 	}
 	root, cleanup, err := s.source.Open(ctx, ref, digest)
 	if err != nil {
-		return Result{}, fmt.Errorf("ScanImage: open image %s: %w", digest, err)
+		openErr := fmt.Errorf("ScanImage: open image %s: %w", digest, err)
+		if !errors.Is(err, ErrNoManifests) {
+			return Result{}, openErr
+		}
+		var noManifest *noManifestsError
+		root = manifestFS{}
+		if errors.As(err, &noManifest) {
+			root = noManifest.root
+		}
+		res := Result{}
+		if scanErr := s.scanCommit(ctx, root, ref, digest, &res); scanErr != nil {
+			return Result{}, scanErr
+		}
+		return res, openErr
 	}
 	defer cleanup()
 
@@ -246,6 +269,9 @@ func (s *Scanner) ScanImage(ctx context.Context, digest, ref string) (Result, er
 	res.Source = identifySource(root)
 	if gap != "" {
 		res.Findings = append(res.Findings, osCoverageFinding(imgID, ref, eco, gap, detail, now))
+	}
+	if err := s.scanCommit(ctx, root, ref, digest, &res); err != nil {
+		return Result{}, err
 	}
 
 	logger := log.FromContext(ctx)

@@ -254,6 +254,7 @@ func TestHit_FixedVersionNeedsEveryMergedAdvisoryToAgree(t *testing.T) {
 		a := entry("Debian:12", "glibc")
 		a.Ranges = append(a.Ranges, struct {
 			Type   string       `json:"type"`
+			Repo   string       `json:"repo"`
 			Events []rangeEvent `json:"events"`
 		}{Type: "ECOSYSTEM", Events: []rangeEvent{{Introduced: "0"}, {Fixed: fix}}})
 		return Vuln{ID: id, Aliases: []string{"CVE-2026-0001"}, affected: []affectedPkg{a}}
@@ -278,4 +279,12 @@ func TestHit_FixedVersionNeedsEveryMergedAdvisoryToAgree(t *testing.T) {
 			require.Equal(t, tc.want, Hits(glibc, reduced)[0].FixedVersion(glibc), "reduced")
 		})
 	}
+}
+
+func TestCommitHitsKeepUpstreamAsContext(t *testing.T) {
+	v := Vuln{ID: "CVE-2099-1111", Upstream: []string{"CVE-2098-9999"}}
+	hits := Hits(Package{}, []Vuln{v})
+	require.Len(t, hits, 1)
+	require.Equal(t, "CVE-2099-1111", hits[0].CheckID)
+	require.Equal(t, []string{"CVE-2098-9999"}, hits[0].RelatedCVEs)
 }

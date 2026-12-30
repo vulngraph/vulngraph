@@ -86,7 +86,9 @@ export function Decisions() {
   const agentProposals = useAgentProposals("pending");
   const queued = queueVerdicts(allQueue.data?.items ?? []);
   const badgeCount = queued.proposals + (agentProposals.data?.items.length ?? 0);
-  const badgeIncomplete = !allQueue.data || !agentProposals.data || allQueue.data.truncated || allQueue.data.total_lower_bound || !!allQueue.data.next_cursor || agentProposals.data.truncated;
+  const badgeReady = !allQueue.isLoading && !agentProposals.isLoading && (allQueue.isSuccess || agentProposals.isSuccess);
+  const badgeIncomplete = (allQueue.isError || agentProposals.isError)
+    || Boolean(allQueue.data?.truncated || allQueue.data?.total_lower_bound || allQueue.data?.next_cursor || agentProposals.data?.truncated);
   // outcome/actionClass are passed straight to the backend — needs_action and
   // safe_to_fix are not raw outcome values, but the backend accepts both as
   // derived groupings. They must not be computed client-side over whatever
@@ -190,7 +192,7 @@ export function Decisions() {
           }`}
         >
           Approval Queue
-          {(badgeCount > 0 || badgeIncomplete) && (
+          {badgeReady && (badgeCount > 0 || (badgeIncomplete && (allQueue.isSuccess && (allQueue.data.truncated || allQueue.data.total_lower_bound || !!allQueue.data.next_cursor) || Boolean(agentProposals.data?.truncated)))) && (
             <span title="Decision proposals and pending agent fix proposals" className="ml-1.5 rounded-full bg-red/10 px-1.5 py-0.5 text-[10px] font-semibold text-red">
               {badgeCount}{badgeIncomplete ? "+" : ""}
             </span>
@@ -212,7 +214,7 @@ export function Decisions() {
           )}
           {queued.proposals > 0 && (
             // Opens the queue it counts: unfiltered, as the count is.
-            <button onClick={() => setView(true)} className="font-medium text-red hover:underline">
+            <button onClick={() => { changeActionClass(""); setView(true); }} className="font-medium text-red hover:underline">
               {/* A cut scan counts a floor, as Home's verdicts card says. */}
               {allQueue.data?.truncated ? "At least " : ""}
               {queued.verdicts.toLocaleString()} {queued.verdicts === 1 ? "verdict awaits" : "verdicts await"} you, covering{" "}

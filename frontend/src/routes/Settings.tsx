@@ -153,7 +153,7 @@ export function Settings() {
       {Active ? (
         <Suspense fallback={<Loading rows={6} />} key={section.id}>
           <Active
-            initialTab={section.id === "access" && search.sub === "access" && !search.tab ? undefined : section.tab}
+            initialTab={section.id === "access" && typeof search.sub === "string" && search.sub.trim().toLowerCase() === "access" && !search.tab ? undefined : section.tab}
             onTabChange={(tab) => void navigate({ to: "/settings", search: { ...search, sub: section.id, tab } as Record<string, string>, replace: true })}
           />
         </Suspense>

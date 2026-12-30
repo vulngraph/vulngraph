@@ -219,7 +219,6 @@ export function Explore() {
 
   function editQuery(q: string) {
     lastLink.current = "";
-    requestId.current++;
     setQuery(q);
   }
 

@@ -348,13 +348,18 @@ export function AssetDetail() {
                 : `Through its ${blast.data.via_pods} pod${blast.data.via_pods !== 1 ? "s" : ""}: a workload's own row has no outgoing edges, its pods do.`}
             </p>
           )}
+          {isIdentityAsset(asset.data?.type) && !canAttack && (
+            <p className="mb-2 text-[11px] text-amber">
+              Outgoing reach is unmeasured: {blastUnwalkedReason(asset.data?.type, id)}.
+            </p>
+          )}
           {blast.data && blast.data.reachable === 0 && !reachedByInternet && (
             isIdentityAsset(asset.data?.type) ? (
               <div className="rounded-lg border border-border-subtle bg-surface p-4 text-[11px] text-text-2">
                 <span className="mb-1 block font-medium text-text">Identity asset</span>
                 {!canAttack ? (
                   <>
-                    Outgoing reach is unmeasured: {blastUnwalkedReason(asset.data?.type, id)}. Nothing modelled reaches this identity. {identityRiskNote(findings.isError ? undefined : findingItems, findingTotal)}
+                    Nothing modelled reaches this identity. {identityRiskNote(findings.isError ? undefined : findingItems, findingTotal)}
                   </>
                 ) : (
                   <>

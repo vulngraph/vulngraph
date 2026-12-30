@@ -35,7 +35,7 @@ export type KnowledgeTab = "declared" | "proposals" | "skills";
 // Rendered as the Knowledge & Skills console inside Settings. Reads are open to
 // any signed-in user; declaring and deleting are admin-only, like notes.
 // Organised into 3 focused internal tabs: Declared, Proposals & Leads, and Skills.
-export function KnowledgeSection({ initialTab = "declared" }: { initialTab?: string } = {}) {
+export function KnowledgeSection({ initialTab = "declared", onTabChange }: { initialTab?: string; onTabChange?: (tab: string) => void } = {}) {
   const isAdmin = useIsAdmin();
   const { isLoading: meLoading } = useMe();
   const q = useClaims();
@@ -58,6 +58,7 @@ export function KnowledgeSection({ initialTab = "declared" }: { initialTab?: str
   const declareFor = (g: NoteGap) => {
     setPrefill((p) => ({ seq: p.seq + 1, form: gapPrefill(g) }));
     setActiveTab("declared");
+    onTabChange?.("declared");
   };
 
   return (
@@ -68,7 +69,7 @@ export function KnowledgeSection({ initialTab = "declared" }: { initialTab?: str
           type="button"
           role="tab"
           aria-selected={activeTab === "declared"}
-          onClick={() => setActiveTab("declared")}
+          onClick={() => { setActiveTab("declared"); onTabChange?.("declared"); }}
           className={`border-b-2 px-3 py-2 text-xs font-medium transition-colors ${
             activeTab === "declared"
               ? "border-teal text-text"
@@ -81,7 +82,7 @@ export function KnowledgeSection({ initialTab = "declared" }: { initialTab?: str
           type="button"
           role="tab"
           aria-selected={activeTab === "proposals"}
-          onClick={() => setActiveTab("proposals")}
+          onClick={() => { setActiveTab("proposals"); onTabChange?.("proposals"); }}
           className={`border-b-2 px-3 py-2 text-xs font-medium transition-colors ${
             activeTab === "proposals"
               ? "border-teal text-text"
@@ -94,7 +95,7 @@ export function KnowledgeSection({ initialTab = "declared" }: { initialTab?: str
           type="button"
           role="tab"
           aria-selected={activeTab === "skills"}
-          onClick={() => setActiveTab("skills")}
+          onClick={() => { setActiveTab("skills"); onTabChange?.("skills"); }}
           className={`border-b-2 px-3 py-2 text-xs font-medium transition-colors ${
             activeTab === "skills"
               ? "border-teal text-text"

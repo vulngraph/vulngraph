@@ -127,3 +127,21 @@ test("clusters sharing a reason and guidance list it once", async () => {
   for (const i of [0, 15]) expect(screen.getByRole("link", { name: `example-${i}` })).toBeInTheDocument();
   expect(screen.getByRole("link", { name: "gke-1" })).toBeInTheDocument();
 });
+
+test("collapsed coverage keeps caveats visible and preserves toggle focus", async () => {
+  server.use(meHandler(), http.get("/api/assets/kubernetes-coverage", () =>
+    HttpResponse.json({ clusters: [row()], total: 4, uncovered: 4, truncated: true }),
+  ));
+  renderApp("/compliance");
+  const region = await screen.findByRole("region", { name: "Clusters whose workloads are not read" });
+  expect(region).toHaveTextContent("unknown, not absent");
+  expect(region).toHaveTextContent("the list is incomplete");
+  const button = screen.getByRole("button", { name: /Show clusters/ });
+  button.focus();
+  fireEvent.click(button);
+  expect(screen.getByRole("button", { name: /Hide clusters/ })).toBe(button);
+  expect(button).toHaveFocus();
+  fireEvent.click(button);
+  expect(button).toHaveFocus();
+  expect(region).toHaveTextContent("the list is incomplete");
+});

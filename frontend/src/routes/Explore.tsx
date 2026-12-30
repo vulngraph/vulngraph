@@ -155,6 +155,8 @@ export function Explore() {
   const autorun = String(search.autorun ?? "") === "1";
   const taRef = useRef<HTMLTextAreaElement>(null);
   const workbenchRef = useRef<HTMLDivElement>(null);
+  const requestId = useRef(0);
+  const lastLink = useRef<string | undefined>(undefined);
   const [query, setQuery] = useState(DEFAULT_QUERY);
   const [activeChipId, setActiveChipId] = useState<string | null>(null);
   const [libraryOpen, setLibraryOpen] = useState(false);
@@ -182,48 +184,60 @@ export function Explore() {
   const ranWithoutConnector = ranExample ? missingConnector(ranExample, connectorTypes) : undefined;
 
   const runCypher = useMutation({
-    mutationFn: (q: string) => api.post<CypherResult>("/api/graph/cypher", { query: q, max_nodes: 500, max_edges: 2000 }),
+    mutationFn: ({ q }: { q: string; id: number; chipId: string | null }) => api.post<CypherResult>("/api/graph/cypher", { query: q, max_nodes: 500, max_edges: 2000 }),
     ...graphReadRetry,
     // The result on screen always belongs to the query that last ran: a failed
     // or rate-limited run must not leave the previous answer (often "0 nodes")
     // under the new query, where it reads as that query's empty result.
-    onMutate: () => setResult(undefined),
+    onMutate: (variables) => { if (variables.id === requestId.current) setResult(undefined); },
     onSuccess: (data, variables) => {
+      if (variables.id !== requestId.current) return;
       setResult(data);
-      setLastRun(variables);
+      setLastRun(variables.q);
       // Record to query history (skip the auto-run default query on first load).
       const entry: HistoryEntry = {
-        query: variables,
+        query: variables.q,
         timestamp: Date.now(),
         nodeCount: data.nodes?.length ?? 0,
       };
       setHistory((prev) => saveHistory(entry, prev));
     },
-    onError: () => {
+    onError: (_error, variables) => {
+      if (variables.id !== requestId.current) return;
       // Mark the chip that triggered this run as failed so the user knows
       // not to click it again without investigating.
-      if (activeChipId) {
-        setFailedQueryIds((s) => new Set(s).add(activeChipId));
+      if (variables.chipId) {
+        setFailedQueryIds((s) => new Set(s).add(variables.chipId!));
         setActiveChipId(null);
       }
     },
   });
 
+  function runQuery(q: string, chipId: string | null = null) {
+    runCypher.mutate({ q, id: ++requestId.current, chipId });
+  }
+
+  function editQuery(q: string) {
+    lastLink.current = "";
+    requestId.current++;
+    setQuery(q);
+  }
+
   // A linked query replaces the default; changing the URL updates an already-open workbench.
-  const lastLink = useRef<string | undefined>(undefined);
   useEffect(() => {
     if (!linkedQuery) {
-      if (lastLink.current === undefined) runCypher.mutate(DEFAULT_QUERY);
+      if (lastLink.current === undefined) runQuery(DEFAULT_QUERY);
       lastLink.current = "";
       return;
     }
     const key = JSON.stringify([linkedQuery, autorun]);
     if (lastLink.current === key) return;
     lastLink.current = key;
+    requestId.current++;
     setQuery(linkedQuery);
     setActiveChipId(null);
     setResult(undefined);
-    if (autorun) runCypher.mutate(linkedQuery);
+    if (autorun) runQuery(linkedQuery);
   }, [linkedQuery, autorun]);
 
   // Accept Cypher queries dispatched from ChatPanel ("Run in graph" button).
@@ -231,9 +245,9 @@ export function Explore() {
     function onRunCypher(e: Event) {
       const cypher = (e as CustomEvent<{ cypher: string }>).detail?.cypher;
       if (cypher) {
-        setQuery(cypher);
+        editQuery(cypher);
         setActiveChipId(null);
-        runCypher.mutate(cypher);
+        runQuery(cypher);
       }
     }
     window.addEventListener("graph:run-cypher", onRunCypher);
@@ -244,21 +258,22 @@ export function Explore() {
   // and answers it in words above the result — so land the query in the
   // editor and adopt the result it came with instead of executing it twice.
   function handleNLQ(cypher: string, _label: string, nlResult?: NLResult) {
-    setQuery(cypher);
+    editQuery(cypher);
     setActiveChipId(null);
     if (nlResult) {
       setResult(nlResult);
       setHistory((prev) => saveHistory({ query: cypher, timestamp: Date.now(), nodeCount: nlResult.nodes?.length ?? 0 }, prev));
     } else {
-      runCypher.mutate(cypher);
+      runQuery(cypher);
     }
   }
 
   function submitCypher() {
     const q = query.trim();
     if (q) {
+      lastLink.current = "";
       setActiveChipId(null); // manual run — not from a chip
-      runCypher.mutate(q);
+      runQuery(q);
     }
   }
 
@@ -320,9 +335,9 @@ export function Explore() {
             <button
               key={ex.id}
               onClick={() => {
-                setQuery(ex.cypher);
+                editQuery(ex.cypher);
                 setActiveChipId(ex.id);
-                runCypher.mutate(ex.cypher);
+                runQuery(ex.cypher, ex.id);
                 setTimeout(() => workbenchRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
               }}
               title={ex.desc}
@@ -357,10 +372,10 @@ export function Explore() {
                     <button
                       key={ex.id}
                       onClick={() => {
-                        setQuery(ex.cypher);
+                        editQuery(ex.cypher);
                         setActiveChipId(ex.id);
                         if (failed) setFailedQueryIds((s) => { const n = new Set(s); n.delete(ex.id); return n; });
-                        runCypher.mutate(ex.cypher);
+                        runQuery(ex.cypher, ex.id);
                         setTimeout(() => workbenchRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
                       }}
                       title={failed ? "This query errored — click to retry" : ex.cypher}
@@ -401,7 +416,7 @@ export function Explore() {
             <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
               {saved.map((s) => (
                 <div key={s.name} className="glass flex items-center justify-between gap-1 rounded-xl border border-teal/30 bg-teal/5 px-3 py-2.5">
-                  <button onClick={() => { setQuery(s.cypher); setActiveChipId(null); runCypher.mutate(s.cypher); }} className="min-w-0 flex-1 truncate text-left text-[12px] font-semibold text-teal hover:underline" title={s.cypher}>{s.name}</button>
+                  <button onClick={() => { editQuery(s.cypher); setActiveChipId(null); runQuery(s.cypher); }} className="min-w-0 flex-1 truncate text-left text-[12px] font-semibold text-teal hover:underline" title={s.cypher}>{s.name}</button>
                   <button onClick={() => persistSaved(saved.filter((x) => x.name !== s.name))} className="shrink-0 text-text-3 hover:text-red" title="Remove">×</button>
                 </div>
               ))}
@@ -417,7 +432,7 @@ export function Explore() {
           {visibleSuggestions.map((s) => (
             <span key={s.id} className="inline-flex items-center gap-1 rounded-full border border-teal/30 bg-teal/5 px-2.5 py-1 text-[11px] text-teal">
               <button
-                onClick={() => { setQuery(s.cypher); setActiveChipId(s.id); runCypher.mutate(s.cypher); }}
+                onClick={() => { editQuery(s.cypher); setActiveChipId(s.id); runQuery(s.cypher, s.id); }}
                 className="hover:underline"
                 title={s.cypher}
               >
@@ -437,17 +452,17 @@ export function Explore() {
         workbenchRef={workbenchRef}
         taRef={taRef}
         query={query}
-        onQueryChange={setQuery}
+        onQueryChange={editQuery}
         onSubmit={submitCypher}
         isPending={runCypher.isPending}
         saved={saved}
         onPersistSaved={persistSaved}
         history={history}
-        onSelectHistory={setQuery}
+        onSelectHistory={editQuery}
         showDetections={showDetections}
         onToggleDetections={() => setShowDetections((v) => !v)}
         onShowDetections={() => setShowDetections(true)}
-        onClear={() => { setQuery(""); setResult(undefined); }}
+        onClear={() => { editQuery(""); setResult(undefined); }}
       />
 
       {/* Errors — immediately below the editor so failures are impossible to miss */}
@@ -463,7 +478,7 @@ export function Explore() {
         <div className="mt-3">
           <SavedDetections
             onClose={() => setShowDetections(false)}
-            onLoad={(c) => { setQuery(c); setShowDetections(false); }}
+            onLoad={(c) => { editQuery(c); setShowDetections(false); }}
           />
         </div>
       )}
@@ -485,7 +500,7 @@ export function Explore() {
           </div>
           <div className="mt-4 flex flex-wrap justify-center gap-2">
             {STARTER_EXAMPLES.filter((ex) => !missingConnector(ex, connectorTypes)).map((ex) => (
-              <button key={ex.id} onClick={() => setQuery(ex.cypher)}
+              <button key={ex.id} onClick={() => editQuery(ex.cypher)}
                 className="rounded border border-border-subtle bg-surface px-3 py-1.5 text-[11px] text-text-2 hover:border-teal/30 hover:text-text transition-colors">
                 {ex.label}
               </button>
@@ -504,7 +519,7 @@ export function Explore() {
           // Seed the console with the node's outgoing neighbourhood over the Asset-sourced
           // rel types, so the query stays scoped to topology edges and is easy to edit.
           const safeId = id.replace(/\\/g, "\\\\").replace(/'/g, "\\'");
-          setQuery(
+          editQuery(
             `MATCH (n:Asset {id: '${safeId}'})-[r:ConnectedViaSG|ExecutesAs|HasRole|Accesses|DnsPointsTo|ProtectedBy|AllowsFrom|Binds|ExposedToInternet]->(m)\nRETURN n, r, m LIMIT 50`
           );
           // Scroll editor into view
@@ -512,8 +527,8 @@ export function Explore() {
         }}
         onLimit50={() => {
           const limited = withLimit50(query);
-          setQuery(limited);
-          runCypher.mutate(limited);
+          editQuery(limited);
+          runQuery(limited);
         }}
       />
     </div>

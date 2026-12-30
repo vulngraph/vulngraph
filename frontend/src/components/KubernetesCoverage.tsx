@@ -91,27 +91,6 @@ export function UncoveredClusters({ defaultCollapsed = false }: { defaultCollaps
   const rows: KubernetesCoverageRow[] = q.data?.clusters ?? [];
   if (rows.length === 0) return null;
 
-  if (collapsed) {
-    return (
-      <section aria-label="Clusters whose workloads are not read" className={noteClass}>
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className="font-medium">
-            {q.data.uncovered} of {q.data.total} managed Kubernetes {q.data.total === 1 ? "cluster has" : "clusters have"} no
-            workload inventory —{" "}
-            <button
-              type="button"
-              onClick={() => setCollapsed(false)}
-              className="font-medium underline hover:text-amber/80"
-              aria-expanded={false}
-            >
-              Show clusters ▸
-            </button>
-          </p>
-        </div>
-      </section>
-    );
-  }
-
   return (
     <section aria-label="Clusters whose workloads are not read" className={noteClass}>
       <div className="flex flex-wrap items-start justify-between gap-2">
@@ -122,17 +101,18 @@ export function UncoveredClusters({ defaultCollapsed = false }: { defaultCollaps
         </p>
         <button
           type="button"
-          onClick={() => setCollapsed(true)}
+          onClick={() => setCollapsed((v) => !v)}
           className="shrink-0 text-[11px] font-medium underline hover:text-amber/80"
-          aria-expanded={true}
+          aria-expanded={!collapsed}
         >
-          Hide clusters ▾
+          {collapsed ? "Show clusters ▸" : "Hide clusters ▾"}
         </button>
       </div>
+      {q.data.truncated && <p className="mt-1">More clusters exist than were read; the list is incomplete.</p>}
       {/* Clusters sharing a reason and guidance are one group: the guidance is
           a paragraph, and the same one under each of sixteen EKS clusters
           buried the controls below it. */}
-      {groupByGuidance(rows).map((g) => (
+      {!collapsed && groupByGuidance(rows).map((g) => (
         <div key={`${g.reason}\u0000${g.guidance}`} className="mt-2">
           <p>
             {g.reason}. <span className="text-text-2">{g.guidance}</span>
@@ -153,7 +133,6 @@ export function UncoveredClusters({ defaultCollapsed = false }: { defaultCollaps
           </ul>
         </div>
       ))}
-      {q.data.truncated && <p className="mt-1">More clusters exist than were read; the list is incomplete.</p>}
     </section>
   );
 }

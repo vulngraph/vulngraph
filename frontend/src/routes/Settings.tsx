@@ -1,7 +1,7 @@
-import { Link, lazyRouteComponent, useRouterState } from "@tanstack/react-router";
+import { Link, lazyRouteComponent, useNavigate, useRouterState } from "@tanstack/react-router";
 import { Suspense, useEffect, useState, type ComponentType } from "react";
 import { Loading, PageHeader } from "../components/ui";
-import { useIsAdmin } from "../lib/queries";
+import { useIsAdmin, useMe } from "../lib/queries";
 import { resolveSettingsSection, SETTINGS_SECTION_IDS, SETTINGS_SECTIONS, type SettingsSectionId } from "./settingsSections";
 
 // Each section is its own chunk, loaded when it opens. lazyRouteComponent (not
@@ -20,7 +20,7 @@ const AppearanceSection = lazyRouteComponent(() => import("./Appearance"), "Appe
 const SuppressionsSection = lazyRouteComponent(() => import("./Suppressions"), "SuppressionsSection");
 
 // Consolidated Policy & Budgets console: internal tabs for Remediation Policy and LLM Usage.
-function PolicyConsole({ initialTab = "policy" }: { initialTab?: string }) {
+function PolicyConsole({ initialTab = "policy", onTabChange }: ConsoleProps) {
   const [activeTab, setActiveTab] = useState<"policy" | "llmusage">(() =>
     initialTab === "llmusage" ? "llmusage" : "policy"
   );
@@ -36,7 +36,7 @@ function PolicyConsole({ initialTab = "policy" }: { initialTab?: string }) {
           type="button"
           role="tab"
           aria-selected={activeTab === "policy"}
-          onClick={() => setActiveTab("policy")}
+          onClick={() => { setActiveTab("policy"); onTabChange?.("policy"); }}
           className={`border-b-2 px-3 py-2 text-xs font-medium transition-colors ${
             activeTab === "policy"
               ? "border-teal text-text"
@@ -49,7 +49,7 @@ function PolicyConsole({ initialTab = "policy" }: { initialTab?: string }) {
           type="button"
           role="tab"
           aria-selected={activeTab === "llmusage"}
-          onClick={() => setActiveTab("llmusage")}
+          onClick={() => { setActiveTab("llmusage"); onTabChange?.("llmusage"); }}
           className={`border-b-2 px-3 py-2 text-xs font-medium transition-colors ${
             activeTab === "llmusage"
               ? "border-teal text-text"
@@ -65,14 +65,16 @@ function PolicyConsole({ initialTab = "policy" }: { initialTab?: string }) {
 }
 
 // Consolidated Access console: internal tabs for Users and API Keys.
-function AccessConsole({ initialTab = "users" }: { initialTab?: string }) {
-  const [activeTab, setActiveTab] = useState<"users" | "apikeys">(() =>
-    initialTab === "apikeys" ? "apikeys" : "users"
-  );
-
-  useEffect(() => {
-    setActiveTab(initialTab === "apikeys" ? "apikeys" : "users");
-  }, [initialTab]);
+function AccessConsole({ initialTab, onTabChange }: ConsoleProps) {
+  const me = useMe();
+  const [chosenTab, setChosenTab] = useState<string | undefined>(initialTab);
+  useEffect(() => { setChosenTab(initialTab); }, [initialTab]);
+  if (me.isLoading) return <Loading />;
+  const activeTab = chosenTab === "apikeys" || (!chosenTab && me.data?.role !== "admin") ? "apikeys" : "users";
+  const selectTab = (tab: "users" | "apikeys") => {
+    setChosenTab(tab);
+    onTabChange?.(tab);
+  };
 
   return (
     <div className="space-y-4">
@@ -81,7 +83,7 @@ function AccessConsole({ initialTab = "users" }: { initialTab?: string }) {
           type="button"
           role="tab"
           aria-selected={activeTab === "users"}
-          onClick={() => setActiveTab("users")}
+          onClick={() => selectTab("users")}
           className={`border-b-2 px-3 py-2 text-xs font-medium transition-colors ${
             activeTab === "users"
               ? "border-teal text-text"
@@ -94,7 +96,7 @@ function AccessConsole({ initialTab = "users" }: { initialTab?: string }) {
           type="button"
           role="tab"
           aria-selected={activeTab === "apikeys"}
-          onClick={() => setActiveTab("apikeys")}
+          onClick={() => selectTab("apikeys")}
           className={`border-b-2 px-3 py-2 text-xs font-medium transition-colors ${
             activeTab === "apikeys"
               ? "border-teal text-text"
@@ -109,7 +111,9 @@ function AccessConsole({ initialTab = "users" }: { initialTab?: string }) {
   );
 }
 
-const SECTION_COMPONENTS: Record<SettingsSectionId, ComponentType<{ initialTab?: string }>> = {
+type ConsoleProps = { initialTab?: string; onTabChange?: (tab: string) => void };
+
+const SECTION_COMPONENTS: Record<SettingsSectionId, ComponentType<ConsoleProps>> = {
   policy: PolicyConsole,
   knowledge: KnowledgeSection,
   access: AccessConsole,
@@ -128,7 +132,9 @@ const SECTION_COMPONENTS: Record<SettingsSectionId, ComponentType<{ initialTab?:
 // (?sub=appearance, ?sub=suppressions) remain fully accessible directly.
 export function Settings() {
   const { location } = useRouterState();
-  const section = resolveSettingsSection(location.search as Record<string, unknown>);
+  const navigate = useNavigate();
+  const search = location.search as Record<string, unknown>;
+  const section = resolveSettingsSection(search);
 
   if (!("id" in section)) {
     return (
@@ -146,7 +152,10 @@ export function Settings() {
       <PageHeader title={section.title} subtitle={section.subtitle} />
       {Active ? (
         <Suspense fallback={<Loading rows={6} />} key={section.id}>
-          <Active initialTab={section.tab} />
+          <Active
+            initialTab={section.id === "access" && search.sub === "access" && !search.tab ? undefined : section.tab}
+            onTabChange={(tab) => void navigate({ to: "/settings", search: { ...search, sub: section.id, tab } as Record<string, string>, replace: true })}
+          />
         </Suspense>
       ) : (
         <UnknownSection requested={section.id} />

@@ -7,7 +7,9 @@ import { describe, expect, test, vi } from "vitest";
 import css from "../index.css?raw";
 import { SlideOver } from "./SlideOver";
 import { DropdownMenu } from "./DropdownMenu";
-import { ChatPanel } from "./ChatPanel";
+import { renderApp } from "../test/render";
+import { server } from "../test/setup";
+import { meHandler } from "../test/handlers";
 
 const ARN = "arn:aws:iam::123456789012:role/acme-prod-eks-nodegroup-default-NodeInstanceRole-1A2B3C4D5E6F7G8H9I0J";
 
@@ -73,9 +75,10 @@ describe("overlays carry the containment class", () => {
     expect(panel).toHaveTextContent(ARN);
   });
 
-  test("the assistant panel, never wider than a phone screen", () => {
-    render(<ChatPanel userId="u1" />);
-    fireEvent.click(screen.getByRole("button", { name: "Open AI assistant" }));
+  test("the assistant panel, never wider than a phone screen", async () => {
+    server.use(meHandler());
+    renderApp("/settings?sub=appearance");
+    fireEvent.click(await screen.findByRole("button", { name: "Open AI assistant" }));
     const panel = screen.getByRole("dialog", { name: "Ask Vulngraph AI" });
     expect(panel).toHaveClass("vg-overlay-text");
     expect(panel.style.width).toBe("min(460px, 100vw)");

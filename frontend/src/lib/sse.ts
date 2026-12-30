@@ -26,11 +26,11 @@ export async function readEventStream(
 
   // Returns true once a terminal success event has been seen.
   const dispatch = (): boolean => {
+    const name = eventName;
+    eventName = "";
     if (data.length === 0) return false;
     const payload = data.join("\n").trim();
     data = [];
-    const name = eventName;
-    eventName = "";
     if (payload === "[DONE]") return true;
     let evt: StreamEvent;
     try {

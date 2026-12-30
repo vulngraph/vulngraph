@@ -1792,6 +1792,9 @@ export interface paths {
          *     exactly one terminal event — `{"type":"done"}` on success or
          *     `{"type":"error","message":…}` when the turn failed mid-stream. A stream
          *     that ends without a terminal event was cut and must be treated as failed.
+         *     Successful read-only tool calls may also emit named `action` events.
+         *     Their JSON data contains `kind`, `label`, `path`, and optionally `query`
+         *     or `params`; these are navigation targets derived from tool results.
          *     A turn that fails before any output is sent gets a 503 problem response
          *     instead of a 200. Blank turns in `messages` are ignored.
          */

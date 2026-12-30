@@ -16,6 +16,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/respond"
 	"github.com/vulngraph/vulngraph/internal/llm"
 	"github.com/vulngraph/vulngraph/internal/llm/toolloop"
+	"github.com/vulngraph/vulngraph/pkg/sse"
 )
 
 type actionDeps struct{ fakeDeps }
@@ -100,4 +101,27 @@ func TestActionEventsFromSuccessfulTools(t *testing.T) {
 			require.Contains(t, rec.Body.String(), `"type":"done"`)
 		})
 	}
+}
+
+func TestActionDoesNotStartStreamBeforeIterationError(t *testing.T) {
+	newClient := func() *fakeLLM {
+		return &fakeLLM{turns: []fakeTurn{
+			{resp: &llm.Response{StopReason: llm.StopToolUse, ToolCalls: []llm.ToolCall{{ID: "call", Name: "get_asset", Input: []byte(`{"id":"asset-1"}`)}}}},
+			{err: llm.ErrBudgetExceeded},
+		}}
+	}
+	deps := actionDeps{}
+	rec := httptest.NewRecorder()
+	out := sse.NewWriter(rec)
+	svc := NewService(newClient(), deps, deps, deps)
+	err := svc.StreamWithActions(context.Background(), []Message{{Role: "user", Content: "hi"}}, "", out.Text, func(a Action) { out.Event("action", a) })
+	require.ErrorIs(t, err, llm.ErrBudgetExceeded)
+	require.False(t, out.Started())
+	require.NotContains(t, rec.Body.String(), "event: action")
+
+	rec = httptest.NewRecorder()
+	NewHandler(NewService(newClient(), deps, deps, deps)).Stream(rec, httptest.NewRequest(http.MethodPost, "/api/chat", strings.NewReader(oneQuestion)))
+	require.Equal(t, http.StatusServiceUnavailable, rec.Code)
+	require.Contains(t, rec.Header().Get("Content-Type"), "application/problem+json")
+	require.NotContains(t, rec.Body.String(), "event: action")
 }

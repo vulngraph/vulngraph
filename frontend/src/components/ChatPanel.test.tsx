@@ -231,3 +231,40 @@ test("clicking outside or pressing Escape closes the panel; clicking inside does
   fireEvent.keyDown(document, { key: "Escape" });
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
 });
+
+test("action validation rejects fragments and non-string filter values", async () => {
+  const actions = [
+    { kind: "asset", label: "Bad asset", path: "/investigate/assets/a#other" },
+    { kind: "finding", label: "Bad finding", path: "/investigate/findings/a#other" },
+    { kind: "findings_filter", label: "Bad array", path: "/investigate/findings", params: [] },
+    { kind: "findings_filter", label: "Bad value", path: "/investigate/findings", params: { ids: 42 } },
+    { kind: "asset", label: "Good asset", path: "/investigate/assets/a#blast-radius" },
+  ];
+  scriptedChat([sse(actions.map((a) => `event: action\ndata: ${JSON.stringify(a)}\n\n`).join("") + 'data: {"type":"done"}\n\n')]);
+  render(<ChatPanel userId="u1" />);
+  openChat("investigate", "asset:a");
+  expect(await screen.findByRole("button", { name: /Good asset/ })).toBeInTheDocument();
+  for (const label of ["Bad asset", "Bad finding", "Bad array", "Bad value"]) {
+    expect(screen.queryByRole("button", { name: new RegExp(label) })).not.toBeInTheDocument();
+  }
+});
+
+test("the same graph action can be rerun after a manual edit", async () => {
+  const query = "MATCH (n) RETURN n LIMIT 1";
+  router.pathname = "/investigate/graph";
+  router.search = { q: query, autorun: "1" };
+  const calls: string[] = [];
+  server.use(http.post("/api/graph/cypher", async ({ request }) => {
+    calls.push(((await request.json()) as { query: string }).query);
+    return HttpResponse.json({ nodes: [], edges: [], rows: [], columns: [], truncated: false });
+  }));
+  scriptedChat([sse(`event: action\ndata: ${JSON.stringify({ kind: "graph_query", label: "Open graph", path: "/investigate/graph", query })}\n\ndata: {"type":"done"}\n\n`)]);
+  const client = createQueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><Explore /><ChatPanel userId="u1" /></QueryClientProvider>);
+  await waitFor(() => expect(calls).toEqual([query]));
+  fireEvent.change(screen.getByDisplayValue(query), { target: { value: "MATCH (x) RETURN x LIMIT 2" } });
+  openChat("investigate", "asset:a");
+  fireEvent.click(await screen.findByRole("button", { name: /Open graph/ }));
+  await waitFor(() => expect(calls).toEqual([query, query]));
+  expect(screen.getByDisplayValue(query)).toBeInTheDocument();
+});

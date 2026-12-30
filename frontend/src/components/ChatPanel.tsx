@@ -139,9 +139,9 @@ function isAction(value: unknown): value is ChatAction {
   const a = value as Record<string, unknown>;
   if (typeof a.label !== "string" || typeof a.path !== "string") return false;
   if (a.kind === "graph_query") return a.path === "/investigate/graph" && typeof a.query === "string" && !!a.query.trim();
-  if (a.kind === "findings_filter") return a.path === "/investigate/findings" && !!a.params && typeof a.params === "object";
-  if (a.kind === "finding") return /^\/investigate\/findings\/[^/]+$/.test(a.path);
-  if (a.kind === "asset") return /^\/investigate\/assets\/[^/]+(?:#blast-radius)?$/.test(a.path);
+  if (a.kind === "findings_filter") return a.path === "/investigate/findings" && typeof a.params === "object" && a.params !== null && !Array.isArray(a.params) && Object.values(a.params).every((v) => typeof v === "string");
+  if (a.kind === "finding") return /^\/investigate\/findings\/[^/#]+$/.test(a.path);
+  if (a.kind === "asset") return /^\/investigate\/assets\/[^/#]+(?:#blast-radius)?$/.test(a.path);
   return a.kind === "compliance" && a.path === "/compliance";
 }
 
@@ -150,6 +150,7 @@ function isAction(value: unknown): value is ChatAction {
 export function ChatPanel({ userId }: { userId: string }) {
   const navigate = useNavigate();
   const pathname = useRouterState({ select: (s) => s.location.pathname });
+  const search = useRouterState({ select: (s) => s.location.search as Record<string, unknown> });
   const [open, setOpen]       = useState(false);
   const [showSessions, setShowSessions] = useState(false);
   const [store] = useState(() => openChatStore(userId));
@@ -440,6 +441,10 @@ export function ChatPanel({ userId }: { userId: string }) {
 
   function openAction(action: ChatAction) {
     if (action.kind === "graph_query") {
+      if (pathname === "/investigate/graph" && search.q === action.query && String(search.autorun) === "1") {
+        window.dispatchEvent(new CustomEvent("graph:run-cypher", { detail: { cypher: action.query } }));
+        return;
+      }
       void navigate({ to: "/investigate/graph", search: { q: action.query!, autorun: "1" } });
     } else if (action.kind === "findings_filter") {
       void navigate({ to: "/investigate/findings", search: action.params ?? {} });

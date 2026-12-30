@@ -395,3 +395,28 @@ test("a failed run does not leave the previous query's result on screen", async 
   expect(await screen.findByText(/Parser exception/)).toBeInTheDocument();
   expect(screen.queryByText(/nodes ·/)).not.toBeInTheDocument();
 });
+
+test("an older graph response cannot overwrite a newer quick-start result", async () => {
+  let release!: () => void;
+  let oldStarted = false;
+  let oldFinished = false;
+  const blocked = new Promise<void>((resolve) => { release = resolve; });
+  let requests = 0;
+  server.use(meHandler("viewer"), http.post("/api/graph/cypher", async () => {
+    requests++;
+    const n = requests;
+    if (n === 2) { oldStarted = true; await blocked; oldFinished = true; }
+    return HttpResponse.json({ nodes: [], edges: [], truncated: false, columns: ["value"], rows: [{ value: n === 2 ? 111 : 222 }] });
+  }));
+  renderApp("/investigate/graph");
+  await waitFor(() => expect(requests).toBe(1));
+  fireEvent.click(screen.getAllByRole("button", { name: /High-risk exposed/ })[0]);
+  await waitFor(() => expect(oldStarted).toBe(true));
+  fireEvent.click(screen.getAllByRole("button", { name: /CanAssume chains/ })[0]);
+  await waitFor(() => expect(requests).toBe(3));
+  expect(await screen.findByText("222")).toBeInTheDocument();
+  release();
+  await waitFor(() => expect(oldFinished).toBe(true));
+  expect(screen.queryByText("111")).not.toBeInTheDocument();
+  expect(screen.getByText("222")).toBeInTheDocument();
+});

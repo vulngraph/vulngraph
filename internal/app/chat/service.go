@@ -413,7 +413,8 @@ func (s *Service) StreamWithActions(ctx context.Context, msgs []Message, pageCon
 	}
 
 	emitted := false
-	actions := newActionCollector(emitAction)
+	var pendingActions []Action
+	actions := newActionCollector(func(a Action) { pendingActions = append(pendingActions, a) })
 	tr, err := toolloop.Run(ctx, s.client,
 		llm.Request{System: system, Messages: history, MaxTokens: maxTokens},
 		chatTools{s: s, tools: s.toolsFor(ctx)},
@@ -434,6 +435,11 @@ func (s *Service) StreamWithActions(ctx context.Context, msgs []Message, pageCon
 		if note := stopNote(tr.Last, emitted); note != "" {
 			logger.Warn().Str("stop_reason", string(tr.Last.StopReason)).Str("refusal_category", tr.Last.Refusal.Category).Msg("chat: turn ended abnormally")
 			emit(note)
+		}
+	}
+	if emitAction != nil {
+		for _, action := range pendingActions {
+			emitAction(action)
 		}
 	}
 	return nil

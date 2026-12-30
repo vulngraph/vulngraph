@@ -46,3 +46,13 @@ test("an empty 200 body is a failure", async () => {
 test("multi-line data is joined per the SSE spec", async () => {
   await expect(collect('data: {"type":"text",\ndata: "text":"joined"}\n\ndata: {"type":"done"}')).resolves.toBe("joined");
 });
+
+
+test("an empty named event does not name the following data event", async () => {
+  const events: string[] = [];
+  let text = "";
+  await readEventStream(streamOf('event: action\n\ndata: {"type":"text","text":"hello"}\n\ndata: {"type":"done"}\n\n'),
+    (delta) => { text += delta; }, (name) => events.push(name));
+  expect(text).toBe("hello");
+  expect(events).toEqual([]);
+});

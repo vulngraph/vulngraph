@@ -159,3 +159,23 @@ test("legacy ?sub=suppressions renders standalone view", async () => {
   expect(await screen.findByRole("heading", { level: 1, name: "Suppressions" })).toBeInTheDocument();
   expect(await screen.findByText(/No suppressions/)).toBeInTheDocument();
 });
+
+test("console tab changes update the URL, including legacy links", async () => {
+  server.use(meHandler("admin"), http.get("/api/keys", () => HttpResponse.json([])));
+  const { router } = renderApp("/settings?sub=llmusage");
+  fireEvent.click(await screen.findByRole("tab", { name: "Remediation Policy" }));
+  await waitFor(() => expect(router.state.location.search).toMatchObject({ sub: "policy", tab: "policy" }));
+  await router.navigate({ to: "/settings", search: { sub: "knowledge", tab: "skills" } });
+  fireEvent.click(await screen.findByRole("tab", { name: "Proposals & Leads" }));
+  await waitFor(() => expect(router.state.location.search).toMatchObject({ sub: "knowledge", tab: "proposals" }));
+  await router.navigate({ to: "/settings", search: { sub: "access" } });
+  fireEvent.click(await screen.findByRole("tab", { name: "API Keys" }));
+  await waitFor(() => expect(router.state.location.search).toMatchObject({ sub: "access", tab: "apikeys" }));
+});
+
+test("the access console defaults viewers to API keys", async () => {
+  server.use(meHandler("viewer"), http.get("/api/keys", () => HttpResponse.json([])));
+  renderApp("/settings?sub=access");
+  expect(await screen.findByRole("tab", { name: "API Keys" })).toHaveAttribute("aria-selected", "true");
+  expect(await screen.findByText(/No API keys/)).toBeInTheDocument();
+});

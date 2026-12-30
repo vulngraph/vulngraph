@@ -81,7 +81,7 @@ test("leads from repo files are listed apart, and a repo's context file can be i
       return HttpResponse.json(put);
     }),
   );
-  renderApp("/settings?sub=knowledge");
+  renderApp("/settings?sub=knowledge&tab=proposals");
   expect(await screen.findByText("Leads from repo files")).toBeInTheDocument();
   expect([...new Set(asked)].sort()).toEqual(["agent", "file"]);
   fireEvent.click(await screen.findByLabelText("Ignore the context file of acme/infra"));

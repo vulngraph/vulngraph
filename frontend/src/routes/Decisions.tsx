@@ -68,6 +68,7 @@ export function Decisions() {
     setScanCursors([""]);
   };
   const [showLegend, setShowLegend] = useState(false);
+  const [hotspotsExpanded, setHotspotsExpanded] = useState(true);
   const [selectedDecision, setSelectedDecision] = useState<Decision | null>(null);
   const isAdmin = useIsAdmin();
   const firstQueue = useQueue(actionClass);
@@ -153,6 +154,41 @@ export function Decisions() {
         subtitle="The agent's reasoning log — what it planned, why it escalated, and what happened."
       />
 
+      {/* View switcher */}
+      <div role="tablist" aria-label="Decisions views" className="-mx-1 mb-4 flex gap-1 border-b border-border-subtle">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={outcome !== "needs_action"}
+          onClick={() => { if (outcome === "needs_action") setOutcome(""); }}
+          className={`border-b-2 px-3 py-2 text-xs font-medium transition-colors ${
+            outcome !== "needs_action"
+              ? "border-teal text-text"
+              : "border-transparent text-text-3 hover:text-text-2"
+          }`}
+        >
+          Decision Log
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={outcome === "needs_action"}
+          onClick={() => { changeActionClass(""); setOutcome("needs_action"); }}
+          className={`border-b-2 px-3 py-2 text-xs font-medium transition-colors ${
+            outcome === "needs_action"
+              ? "border-teal text-text"
+              : "border-transparent text-text-3 hover:text-text-2"
+          }`}
+        >
+          Approval Queue
+          {queued.proposals > 0 && (
+            <span className="ml-1.5 rounded-full bg-red/10 px-1.5 py-0.5 text-[10px] font-semibold text-red">
+              {queued.proposals}
+            </span>
+          )}
+        </button>
+      </div>
+
       {/* Summary banner — whole-trail aggregates, independent of loaded pages. */}
       {(summary?.total ?? 0) > 0 && (
         <div className="glass mb-4 flex flex-wrap items-center gap-x-6 gap-y-1 rounded-lg px-4 py-3 text-[11px]">
@@ -214,44 +250,56 @@ export function Decisions() {
         </div>
       )}
 
-      {/* Repeated-escalation hotspots */}
+      {/* Repeated-escalation hotspots — collapsible so it never buries actionable items */}
       {hotspots.length > 0 && (
         <div className="mb-4 rounded-lg border border-red/20 bg-red/5 p-3">
-          <div className="mb-2 text-[11px] uppercase tracking-wide text-text-3">
-            Repeated escalations — 3+ in the last 30 days, each on new evidence or a new conclusion; unchanged repeats count once
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="text-[11px] uppercase tracking-wide text-text-3">
+              Repeated escalations — {hotspots.length} {hotspots.length === 1 ? "entity has" : "entities have"} 3+ escalations in the last 30 days
+            </div>
+            <button
+              type="button"
+              onClick={() => setHotspotsExpanded((v) => !v)}
+              className="text-[11px] font-medium text-red hover:underline"
+              aria-expanded={hotspotsExpanded}
+            >
+              {hotspotsExpanded ? "Hide repeated escalations ▾" : `Show repeated escalations (${hotspots.length}) ▸`}
+            </button>
           </div>
-          <div className="space-y-1.5">
-            {hotspots.map(([key, v]) => (
-              <div key={key} className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]">
-                <span className="shrink-0 rounded border border-red/30 bg-red/10 px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-red">
-                  {v.count}×
-                </span>
-                <span className="min-w-0 max-w-full truncate font-medium text-text-2" title={v.title}>
-                  {v.title}
-                </span>
-                <span className="min-w-0 max-w-full truncate font-mono text-[11px] text-text-3" title={key}>{shortenArn(key)}</span>
-                <div className="ml-auto flex shrink-0 items-center gap-2">
-                  <Link
-                    to="/investigate/assets/$id"
-                    params={{ id: key }}
-                    className="text-[11px] text-text-3 hover:text-teal"
-                  >
-                    asset →
-                  </Link>
-                  <Link
-                    to="/investigate/findings"
-                    search={findingsListSearch({ ids: v.findingId })}
-                    className="text-[11px] text-teal hover:underline"
-                  >
-                    findings →
-                  </Link>
+          {hotspotsExpanded && (
+            <div className="mt-2 space-y-1.5 border-t border-red/20 pt-2">
+              {hotspots.map(([key, v]) => (
+                <div key={key} className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]">
+                  <span className="shrink-0 rounded border border-red/30 bg-red/10 px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-red">
+                    {v.count}×
+                  </span>
+                  <span className="min-w-0 max-w-full truncate font-medium text-text-2" title={v.title}>
+                    {v.title}
+                  </span>
+                  <span className="min-w-0 max-w-full truncate font-mono text-[11px] text-text-3" title={key}>{shortenArn(key)}</span>
+                  <div className="ml-auto flex shrink-0 items-center gap-2">
+                    <Link
+                      to="/investigate/assets/$id"
+                      params={{ id: key }}
+                      className="text-[11px] text-text-3 hover:text-teal"
+                    >
+                      asset →
+                    </Link>
+                    <Link
+                      to="/investigate/findings"
+                      search={findingsListSearch({ ids: v.findingId })}
+                      className="text-[11px] text-teal hover:underline"
+                    >
+                      findings →
+                    </Link>
+                  </div>
                 </div>
-              </div>
-            ))}
-          </div>
-          <p className="mt-2 text-[11px] text-text-3">
-            These entities keep triggering escalations — they likely need a direct fix rather than repeated approvals.
-          </p>
+              ))}
+              <p className="mt-2 text-[11px] text-text-3">
+                These entities keep triggering escalations — they likely need a direct fix rather than repeated approvals.
+              </p>
+            </div>
+          )}
         </div>
       )}
 

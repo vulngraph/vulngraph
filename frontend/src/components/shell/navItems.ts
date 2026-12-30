@@ -35,7 +35,7 @@ const settingsItems = (group: "Agent" | "System"): NavItem[] =>
       icon: s.icon,
       to: "/settings",
       sub: id,
-      adminOnly: "adminOnly" in s ? s.adminOnly : undefined,
+      adminOnly: "adminOnly" in s && typeof s.adminOnly === "boolean" ? s.adminOnly : undefined,
     };
   });
 

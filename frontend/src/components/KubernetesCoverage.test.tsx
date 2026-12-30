@@ -1,4 +1,4 @@
-import { screen } from "@testing-library/react";
+import { fireEvent, screen } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import { expect, test } from "vitest";
 import { server } from "../test/setup";
@@ -88,6 +88,29 @@ test("the list renders nothing when every cluster is covered", async () => {
   const { container } = renderWithClient(<UncoveredClusters />);
   await new Promise((r) => setTimeout(r, 20));
   expect(container).toBeEmptyDOMElement();
+});
+
+test("uncovered clusters banner is collapsible when defaultCollapsed is true", async () => {
+  serve([row()], 3);
+  server.use(meHandler());
+  renderApp("/compliance");
+  const region = await screen.findByRole("region", { name: "Clusters whose workloads are not read" });
+  expect(region).toHaveTextContent("1 of 3 managed Kubernetes clusters have no workload inventory");
+  // In collapsed state, cluster links and guidance are not yet displayed
+  expect(screen.queryByRole("link", { name: "example" })).not.toBeInTheDocument();
+  const expandBtn = screen.getByRole("button", { name: /Show clusters/i });
+  expect(expandBtn).toHaveAttribute("aria-expanded", "false");
+
+  // Clicking expand shows the full list and guidance
+  fireEvent.click(expandBtn);
+  expect(await screen.findByRole("link", { name: "example" })).toBeInTheDocument();
+  expect(region).toHaveTextContent("config.mode eks");
+
+  // Clicking collapse hides the details again
+  const collapseBtn = screen.getByRole("button", { name: /Hide clusters/i });
+  expect(collapseBtn).toHaveAttribute("aria-expanded", "true");
+  fireEvent.click(collapseBtn);
+  expect(screen.queryByRole("link", { name: "example" })).not.toBeInTheDocument();
 });
 
 // Sixteen EKS clusters share one guidance paragraph: it is said once, above

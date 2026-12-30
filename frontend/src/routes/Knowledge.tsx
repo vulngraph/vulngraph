@@ -1,13 +1,14 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import type { Note, NoteGap } from "../lib/api";
-import { useAddClaim, useClaims, useDeleteNote, useIsAdmin } from "../lib/queries";
+import { useAddClaim, useClaims, useDeleteNote, useIsAdmin, useMe } from "../lib/queries";
 import { Card, Empty, ErrorNote, Loading } from "../components/ui";
 import { ConfirmButton, FormActions, FormField, SuccessNote } from "../components/form";
 import { ClaimSuggestions } from "./KnowledgeSuggestions";
 import { AgentProposals, FileLeads, KnowledgeGaps } from "./KnowledgeProposals";
 import { ContextRepos } from "./KnowledgeRepos";
 import { KnowledgeTransfer } from "./KnowledgeTransfer";
+import { SkillsSection } from "./Skills";
 import { ExpiryPicker } from "../components/SuppressionExpiry";
 import { expiryAfterDays, expiryBounds, expiryToISO } from "../lib/expiry";
 import { timeAgo } from "../lib/format";
@@ -29,52 +30,141 @@ import {
   type ClaimRelation,
 } from "../lib/claims";
 
-// Rendered as the Agent knowledge section inside Settings. Reads are open to
+export type KnowledgeTab = "declared" | "proposals" | "skills";
+
+// Rendered as the Knowledge & Skills console inside Settings. Reads are open to
 // any signed-in user; declaring and deleting are admin-only, like notes.
-export function KnowledgeSection() {
+// Organised into 3 focused internal tabs: Declared, Proposals & Leads, and Skills.
+export function KnowledgeSection({ initialTab = "declared" }: { initialTab?: string } = {}) {
   const isAdmin = useIsAdmin();
+  const { isLoading: meLoading } = useMe();
   const q = useClaims();
   const rows = q.data?.pages.flatMap((p) => p.items);
   // A gap's Declare button remounts the form with its fields filled in.
   const [prefill, setPrefill] = useState<{ seq: number; form: Partial<ClaimForm> }>({ seq: 0, form: {} });
-  const declareFor = (g: NoteGap) => setPrefill((p) => ({ seq: p.seq + 1, form: gapPrefill(g) }));
+
+  const normalizeTab = (t?: string): KnowledgeTab => {
+    if (t === "skills" || t === "skill") return "skills";
+    if (t === "proposals" || t === "leads" || t === "proposal" || t === "lead") return "proposals";
+    return "declared";
+  };
+
+  const [activeTab, setActiveTab] = useState<KnowledgeTab>(() => normalizeTab(initialTab));
+
+  useEffect(() => {
+    setActiveTab(normalizeTab(initialTab));
+  }, [initialTab]);
+
+  const declareFor = (g: NoteGap) => {
+    setPrefill((p) => ({ seq: p.seq + 1, form: gapPrefill(g) }));
+    setActiveTab("declared");
+  };
 
   return (
     <div className="space-y-4">
-      <p className="text-xs text-text-3">
-        Facts agents cannot observe: where an asset deploys from, who is accountable, the runbook, a ground rule.
-        Assistants receive them with a label saying how far to rely on them. They never change a score or silence a
-        finding.
-      </p>
-      {q.isLoading && <Loading />}
-      {q.error && <ErrorNote message={`Could not load claims: ${(q.error as Error).message}`} />}
-      {rows && rows.length === 0 && !q.error && <Empty message="No claims declared yet." />}
-      {rows && rows.length > 0 && (
-        <div className="glass overflow-hidden rounded-xl">
-          {rows.map((n) => (
-            <ClaimRow key={n.id} claim={n} isAdmin={isAdmin} />
-          ))}
+      {/* Console tabs */}
+      <div role="tablist" aria-label="Knowledge & Skills tabs" className="-mx-1 mb-2 flex gap-1 border-b border-border-subtle">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === "declared"}
+          onClick={() => setActiveTab("declared")}
+          className={`border-b-2 px-3 py-2 text-xs font-medium transition-colors ${
+            activeTab === "declared"
+              ? "border-teal text-text"
+              : "border-transparent text-text-3 hover:text-text-2"
+          }`}
+        >
+          Declared
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === "proposals"}
+          onClick={() => setActiveTab("proposals")}
+          className={`border-b-2 px-3 py-2 text-xs font-medium transition-colors ${
+            activeTab === "proposals"
+              ? "border-teal text-text"
+              : "border-transparent text-text-3 hover:text-text-2"
+          }`}
+        >
+          Proposals & Leads
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === "skills"}
+          onClick={() => setActiveTab("skills")}
+          className={`border-b-2 px-3 py-2 text-xs font-medium transition-colors ${
+            activeTab === "skills"
+              ? "border-teal text-text"
+              : "border-transparent text-text-3 hover:text-text-2"
+          }`}
+        >
+          Skills
+        </button>
+      </div>
+
+      {activeTab === "declared" && (
+        <div className="space-y-4">
+          <p className="text-xs text-text-3">
+            Facts agents cannot observe: where an asset deploys from, who is accountable, the runbook, a ground rule.
+            Assistants receive them with a label saying how far to rely on them. They never change a score or silence a
+            finding.
+          </p>
+          {q.isLoading && <Loading />}
+          {q.error && <ErrorNote message={`Could not load claims: ${(q.error as Error).message}`} />}
+          {rows && rows.length === 0 && !q.error && <Empty message="No claims declared yet." />}
+          {rows && rows.length > 0 && (
+            <div className="glass overflow-hidden rounded-xl">
+              {rows.map((n) => (
+                <ClaimRow key={n.id} claim={n} isAdmin={isAdmin} />
+              ))}
+            </div>
+          )}
+          {q.hasNextPage && (
+            <div className="flex items-center gap-2 text-[11px] text-text-3">
+              <span>Showing {rows?.length} claims; more exist.</span>
+              <button
+                onClick={() => q.fetchNextPage()}
+                disabled={q.isFetchingNextPage}
+                className="rounded border border-border-subtle px-2 py-1 text-text-2 hover:border-teal/50 hover:text-teal disabled:opacity-50"
+              >
+                {q.isFetchingNextPage ? "Loading…" : "Load more"}
+              </button>
+            </div>
+          )}
+          {isAdmin && <KnowledgeTransfer />}
+          {isAdmin && <DeclareClaim key={prefill.seq} prefill={prefill.form} />}
         </div>
       )}
-      {q.hasNextPage && (
-        <div className="flex items-center gap-2 text-[11px] text-text-3">
-          <span>Showing {rows?.length} claims; more exist.</span>
-          <button
-            onClick={() => q.fetchNextPage()}
-            disabled={q.isFetchingNextPage}
-            className="rounded border border-border-subtle px-2 py-1 text-text-2 hover:border-teal/50 hover:text-teal disabled:opacity-50"
-          >
-            {q.isFetchingNextPage ? "Loading…" : "Load more"}
-          </button>
+
+      {activeTab === "proposals" && (
+        <div className="space-y-4">
+          <p className="text-xs text-text-3">
+            Leads and suggested claims discovered by agents or extracted from repository context.
+            Admins can inspect evidence, resolve conflicts, and accept them as verified ground rules.
+          </p>
+          {isAdmin && (
+            <>
+              <AgentProposals />
+              <FileLeads />
+              <ContextRepos />
+              <KnowledgeGaps onDeclare={declareFor} />
+              <ClaimSuggestions />
+            </>
+          )}
+          {!meLoading && !isAdmin && (
+            <Empty message="Admin access required to view agent proposals and leads." />
+          )}
         </div>
       )}
-      {isAdmin && <KnowledgeTransfer />}
-      {isAdmin && <AgentProposals />}
-      {isAdmin && <FileLeads />}
-      {isAdmin && <ContextRepos />}
-      {isAdmin && <KnowledgeGaps onDeclare={declareFor} />}
-      {isAdmin && <ClaimSuggestions />}
-      {isAdmin && <DeclareClaim key={prefill.seq} prefill={prefill.form} />}
+
+      {activeTab === "skills" && (
+        <div className="space-y-4">
+          <SkillsSection />
+        </div>
+      )}
     </div>
   );
 }

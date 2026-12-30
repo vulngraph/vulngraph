@@ -241,7 +241,7 @@ export function Compliance() {
         </div>
       )}
       {noConnectors && <ConnectSourceNotice variant="banner" />}
-      <UncoveredClusters />
+      <UncoveredClusters defaultCollapsed={true} />
       {isLoading && <Loading />}
       {isError && <ErrorNote message={(error as Error).message} />}
       {clusters.isError && (

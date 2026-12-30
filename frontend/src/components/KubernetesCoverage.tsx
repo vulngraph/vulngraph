@@ -4,6 +4,7 @@
 // cluster nothing reads inside must never look covered. The server derives
 // coverage (GET /api/assets/kubernetes-coverage); MCP get_asset_context and
 // list_connectors return the same rows.
+import { useState } from "react";
 import { Link } from "@tanstack/react-router";
 import type { KubernetesCoverageRow } from "../lib/api";
 import { useKubernetesCoverage } from "../lib/queries";
@@ -75,7 +76,8 @@ export function groupByGuidance(rows: KubernetesCoverageRow[]): { reason: string
   return [...groups.values()];
 }
 
-export function UncoveredClusters() {
+export function UncoveredClusters({ defaultCollapsed = false }: { defaultCollapsed?: boolean } = {}) {
+  const [collapsed, setCollapsed] = useState(defaultCollapsed);
   const q = useKubernetesCoverage({ uncovered: true });
   if (q.isPending) return null;
   if (q.isError) {
@@ -88,13 +90,45 @@ export function UncoveredClusters() {
   }
   const rows: KubernetesCoverageRow[] = q.data?.clusters ?? [];
   if (rows.length === 0) return null;
+
+  if (collapsed) {
+    return (
+      <section aria-label="Clusters whose workloads are not read" className={noteClass}>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="font-medium">
+            {q.data.uncovered} of {q.data.total} managed Kubernetes {q.data.total === 1 ? "cluster has" : "clusters have"} no
+            workload inventory —{" "}
+            <button
+              type="button"
+              onClick={() => setCollapsed(false)}
+              className="font-medium underline hover:text-amber/80"
+              aria-expanded={false}
+            >
+              Show clusters ▸
+            </button>
+          </p>
+        </div>
+      </section>
+    );
+  }
+
   return (
     <section aria-label="Clusters whose workloads are not read" className={noteClass}>
-      <p className="font-medium">
-        {q.data.uncovered} of {q.data.total} managed Kubernetes {q.data.total === 1 ? "cluster has" : "clusters have"} no
-        workload inventory: no Kubernetes connector reads inside {q.data.uncovered === 1 ? "it" : "them"}, so their
-        workloads, pods, RBAC and images are unknown, not absent.
-      </p>
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <p className="font-medium">
+          {q.data.uncovered} of {q.data.total} managed Kubernetes {q.data.total === 1 ? "cluster has" : "clusters have"} no
+          workload inventory: no Kubernetes connector reads inside {q.data.uncovered === 1 ? "it" : "them"}, so their
+          workloads, pods, RBAC and images are unknown, not absent.
+        </p>
+        <button
+          type="button"
+          onClick={() => setCollapsed(true)}
+          className="shrink-0 text-[11px] font-medium underline hover:text-amber/80"
+          aria-expanded={true}
+        >
+          Hide clusters ▾
+        </button>
+      </div>
       {/* Clusters sharing a reason and guidance are one group: the guidance is
           a paragraph, and the same one under each of sixteen EKS clusters
           buried the controls below it. */}

@@ -103,7 +103,7 @@ describe("desktop sidebar", () => {
 
   test("a group folds away and stays folded, but the current page's group can't be folded", async () => {
     server.use(meHandler("viewer"));
-    const first = renderApp(QUIET_PAGE);
+    const first = renderApp("/settings?sub=ownership");
     const nav = await mainNav();
     const inventory = within(nav).getByRole("button", { name: "Inventory" });
     expect(inventory).toHaveAttribute("aria-expanded", "true");
@@ -112,12 +112,12 @@ describe("desktop sidebar", () => {
     expect(within(nav).queryByRole("link", { name: "Assets" })).not.toBeInTheDocument();
     first.unmount();
 
-    renderApp(QUIET_PAGE);
+    renderApp("/settings?sub=ownership");
     const again = await mainNav();
     expect(within(again).queryByRole("link", { name: "Assets" })).not.toBeInTheDocument();
-    // Appearance lives in System, the group of the page we are on.
+    // Ownership lives in System, the group of the page we are on.
     expect(within(again).getByRole("button", { name: "System" })).toBeDisabled();
-    expect(within(again).getByRole("link", { name: "Appearance" })).toHaveAttribute("aria-current", "page");
+    expect(within(again).getByRole("link", { name: "Ownership" })).toHaveAttribute("aria-current", "page");
   });
 });
 

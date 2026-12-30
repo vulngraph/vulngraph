@@ -23,6 +23,9 @@ defaults are not hardened and are yours to change:
   their sessions in direct Google or Okta mode ([Offboarding](#offboarding)).
 - An admin cannot list or revoke another user's API key, only disable or
   delete the user who owns it ([A leaked API key](#a-leaked-api-key)).
+- Admin API keys can create connectors, including ones using cloud roles that
+  trust the deployment's AWS identity. Treat those keys as able to extend the
+  accounts Vulngraph can access.
 
 This page covers the switches and those choices. For a Helm install,
 [`deploy/helm-values/hardened.yaml`](../deploy/helm-values/hardened.yaml) turns

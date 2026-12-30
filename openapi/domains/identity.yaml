@@ -213,17 +213,18 @@ components:
         roles_known:
           type: boolean
           description: >
-            False when some AWS account swept in the last 30 days had its IAM
-            role listing not read in full by its recent sweeps (listed in
-            `accounts_unread`): its roles are missing or from an older listing,
-            so `total`, `by_class` and the workload counts built on them are a
-            lower bound, never "no roles" in that account.
+            False when an enabled AWS connector's account ID is unknown, or an
+            enabled or recently swept AWS account's IAM role listing was not
+            read in full (known account IDs are listed in `accounts_unread`).
+            `total`, `by_class` and the workload counts built on them are a
+            lower bound, never "no roles" in an unread account.
         accounts_unread:
           type: array
           items: { type: string }
           description: >
-            The swept AWS accounts whose newest complete role listing is
-            missing or trails their newest sweep by more than 8 hours, sorted.
+            Known enabled or recently swept AWS accounts whose newest complete
+            role listing is missing or trails their newest sweep by more than
+            8 hours, sorted. Unknown account IDs cannot be listed here.
         roles_unknown_reason:
           type: string
           description: Why the role counts are a lower bound. Present only when `roles_known` is false.

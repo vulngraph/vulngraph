@@ -64,6 +64,7 @@ func (s *Service) Census(ctx context.Context) (Census, error) {
 	if err != nil {
 		return Census{}, fmt.Errorf("Census: %w", err)
 	}
+	unknownAccounts := 0
 	if s.accounts != nil {
 		accounts, err := s.accounts.AccountsByConnector(ctx)
 		if err != nil {
@@ -73,15 +74,24 @@ func (s *Service) Census(ctx context.Context) (Census, error) {
 			in.AccountSweeps = map[string]time.Time{}
 		}
 		for _, account := range accounts {
-			if account != "" {
-				if prev, ok := in.AccountSweeps[account]; !ok || IsStale(prev, now) {
-					in.AccountSweeps[account] = now
-				}
+			if account == "" {
+				unknownAccounts++
+				continue
+			}
+			if prev, ok := in.AccountSweeps[account]; !ok || IsStale(prev, now) {
+				in.AccountSweeps[account] = now
 			}
 		}
 	}
 	in.SAMLDirectories = s.samlDirectories
 	c := buildCensus(in, now)
+	if unknownAccounts > 0 {
+		c.Roles.RolesKnown = false
+		if c.Roles.RolesUnknownReason != "" {
+			c.Roles.RolesUnknownReason += "; "
+		}
+		c.Roles.RolesUnknownReason += fmt.Sprintf("%d enabled AWS connector(s) have an unknown account ID, so their role coverage is unknown and counts are a lower bound", unknownAccounts)
+	}
 
 	s.mu.Lock()
 	s.cached, s.at = &c, now

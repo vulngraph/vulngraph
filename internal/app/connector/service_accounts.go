@@ -7,7 +7,7 @@ import (
 
 // AccountsByConnector maps each enabled AWS connector's id to the account it
 // reads. Keyed by connector, so two connectors reading one account both
-// appear; a connector whose config names no account is absent.
+// appear; a connector whose config names no account has an empty value.
 func (s *Service) AccountsByConnector(ctx context.Context) (map[string]string, error) {
 	conns, err := s.List(ctx, true)
 	if err != nil {
@@ -22,9 +22,7 @@ func (s *Service) AccountsByConnector(ctx context.Context) (map[string]string, e
 		if err != nil {
 			return nil, fmt.Errorf("AccountsByConnector: get %q: %w", c.ID, err)
 		}
-		if acct := awsAccountID(full.Config); acct != "" {
-			out[c.ID] = acct
-		}
+		out[c.ID] = awsAccountID(full.Config)
 	}
 	return out, nil
 }

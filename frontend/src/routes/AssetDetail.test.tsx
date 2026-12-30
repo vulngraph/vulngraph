@@ -1,5 +1,5 @@
 import { http, HttpResponse } from "msw";
-import { fireEvent, screen, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { expect, test } from "vitest";
 import { server } from "../test/setup";
 import { meHandler } from "../test/handlers";
@@ -892,9 +892,9 @@ test("an s3_bucket defaults to Reached by and never requests direction=attack on
   expect(canReach).toBeDisabled();
   expect(canReach).toHaveAttribute("title", expect.stringContaining("what a bucket's contents unlock is not recorded"));
 
-  // Verify direction=attack was never requested on load, avoiding HTTP 422
+  // Wait for the blast request to land, then verify direction=attack was never requested
+  await waitFor(() => expect(seenDirections).toContain("reached_by"));
   expect(seenDirections).not.toContain("attack");
-  expect(seenDirections).toContain("reached_by");
   expect(screen.queryByText(/Reachability not measured/)).not.toBeInTheDocument();
 });
 
@@ -944,9 +944,9 @@ test("a dynamodb_table defaults to Reached by and never requests direction=attac
   expect(canReach).toBeDisabled();
   expect(canReach).toHaveAttribute("title", expect.stringContaining("what a table's contents unlock is not recorded"));
 
-  // Verify direction=attack was never requested on load, avoiding HTTP 422
+  // Wait for the blast request to land, then verify direction=attack was never requested
+  await waitFor(() => expect(seenDirections).toContain("reached_by"));
   expect(seenDirections).not.toContain("attack");
-  expect(seenDirections).toContain("reached_by");
   expect(screen.queryByText(/Reachability not measured/)).not.toBeInTheDocument();
 });
 

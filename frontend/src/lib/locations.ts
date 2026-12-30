@@ -192,7 +192,10 @@ const CVE_GAP_WORDS: Record<string, string> = {
 const CVE_GAP_UNNAMED = "its packages cannot all be matched against an advisory feed";
 
 function boundReasonWord(b: string, cveGap?: string): string {
-  return b === "cve_not_matchable" ? CVE_GAP_WORDS[cveGap ?? ""] ?? CVE_GAP_UNNAMED : BOUND_WORDS[b] ?? b;
+  if (b === "cve_not_matchable") {
+    return cveGap && Object.hasOwn(CVE_GAP_WORDS, cveGap) ? CVE_GAP_WORDS[cveGap] : CVE_GAP_UNNAMED;
+  }
+  return Object.hasOwn(BOUND_WORDS, b) ? BOUND_WORDS[b] : b;
 }
 
 // boundReasons says in words why a package-findings count is a lower bound.
@@ -202,7 +205,16 @@ export function boundReasons(r: PackageFindingsRollup): string[] {
 
 // formatBoundReasons turns risk_lower_bound_reasons codes into human-readable text.
 export function formatBoundReasons(reasons: string[], cveGap?: string): string {
-  return reasons.map((b) => boundReasonWord(b, cveGap)).join(", ");
+  const seen = new Set<string>();
+  const parts: string[] = [];
+  for (const b of reasons) {
+    const text = boundReasonWord(b, cveGap);
+    if (text && !seen.has(text)) {
+      seen.add(text);
+      parts.push(text);
+    }
+  }
+  return parts.join(", ");
 }
 
 // packageFindingsSummary says what a package-findings rollup found. A lower

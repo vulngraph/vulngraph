@@ -247,9 +247,8 @@ The enrichment logic version moved to v15, so findings whose class moves re-enri
 
 ## Amendment (2026-12-24) — blast radius needs a current correlation sweep
 
-Staged correlation failed every run for about a day in production. A failed sweep publishes
-nothing and writes no marker, and the edges it last wrote age out of every reader 48 hours after
-their last stamp. Reach already degraded on the stale exposure marker; blast radius did not. Once
+When staged correlation fails repeatedly, no sweep publishes and no marker is written, and the
+edges it last wrote age out of every reader 48 hours after their last stamp. Reach already degraded on the stale exposure marker; blast radius did not. Once
 the IAM edges aged out a role "touched nothing", which reads as safe, and before that an asset
 added after the last good sweep had no role and no assume paths, a measured 0.
 

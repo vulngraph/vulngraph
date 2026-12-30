@@ -47,24 +47,13 @@ All references are to `main` at #442.
   computes them in one pass: the sources and `Aggregate`, then concurrently `routingOf` (which
   reads the score), `assessSafety` and `assessMustFix`, then `reconcileConsistency` over all three.
 
-### What a re-score costs
+### Why whole-corpus re-scores are expensive
 
-Measured on production (read-only), comparing the v38 wave hour (2026-12-27 10:00 UTC, 24,262
-findings re-scored) with a quiet hour (03:00 UTC, about 30 enrichments), user `graph`:
-
-| | quiet hour | wave hour | per re-scored finding |
-|---|---|---|---|
-| ClickHouse queries | 31,912 | 138,082 | about 4.4 |
-| bytes read | 164 GiB | 872 GiB | about 31 MB |
-| CPU | 816 s | 3,732 s | about 0.12 s |
-
-The 26 Dec wave (v37, 15:00 to 17:00) rewrote 98,000 rows in two hours (63,642 and 34,042 an
-hour) at the pass ceiling, with 6,584 and 4,198 CPU seconds those hours. A re-score never calls an
-LLM itself: it enqueues a decide only when the band moved and the score is at least pipeline,
-and respond reuses its reasoning cache unless the band or evidence moved. 3,160 of 111,768 open
-findings are at pipeline or above; the decision trail shows about 530 decisions an hour in the
-26 Dec wave against 150 to 350 otherwise, so on the order of one decide per 200 to 300 re-scores.
-The cost of a wave is ClickHouse and the pool that runs it (the `reenrich_bulk` pool since #445), not the LLM.
+Every global logic-version bump re-scores every open finding in ClickHouse, even when a fix only
+affects a single source or check family. A re-score never calls an LLM itself (it enqueues a decide
+only when the band moved and the score is at least `pipeline`, and `respond` reuses its reasoning
+cache unless the band or evidence moved), so the cost of a wave is ClickHouse read/CPU load and the
+`reenrich_bulk` worker pool.
 
 A bump also stamped every row it re-scored with the same `enriched_at`, so the 24h freshness
 backstop brought the whole wave back a day later, every day. Each finding's backstop is now
@@ -133,7 +122,8 @@ The global `LogicVersion` is frozen at `v38`. The encoded logic of a finding is 
 the round's `Version`. The pass keeps its order and its #424 budget: KEV, the hot scope (now
 derived from the newest scoped bump of each re-scored field), the page and high bands. Its corpus
 walk now lists the findings `enrich_cache` records a re-score is due for, instead of every open
-finding behind the cutoff: a bump that reaches 11 findings enqueues 11, not 111,768 cheap skips.
+finding behind the cutoff: a bump that affects a handful of findings enqueues only those, not a
+whole-corpus walk of skips.
 The KEV and hot-scope walks still read ClickHouse; a KEV finding outside the bump's scope costs a
 change-gate skip.
 
@@ -165,8 +155,8 @@ it walks them again, at most three times, and the 6-hour trigger counts them as 
 `dependents` is the first user. Its backfill reads the seeds and the dependent edges of a page in
 two queries (`asset.MeasureDependents` through `dependentsOf`, the rule `assessSafety` stores),
 writes `dependents_read`, and checks `dependents`, which the safety class reads. Under this design
-#442's column would have been a backfill of 111,768 rows at about two small reads per 128 rows,
-and its must-fix change a must-fix bump scoped to the threat sources.
+#442's column is a lightweight backfill at two small reads per 128 rows,
+and its must-fix change is a must-fix bump scoped to the threat sources.
 
 To add a stored field: add the column with its unknown DEFAULT, declare the field with `Baseline`
 false (rows written before hold none of it) and a `Backfill`, implement its case in
@@ -238,22 +228,14 @@ and neither re-scores more than its scope; v31's "holds both" re-enrichment has 
   pass skips them. Bump the field again on the roll-forward (or clear those rows' fingerprints) to
   reach them; until then the freshness backstop re-scores them.
 
-## Estimated effect, on production's open findings (2026-12-27)
+## Effect by change shape
 
-| change | before | now |
+| Change shape | Before (global version) | Now (per-field version) |
 |---|---|---|
-| v38: threat coverage must-fix + `dependents_read` | 111,768 re-scored | 11 re-scored (`aws_guardduty`) + 111,768 backfilled, about 870 pages |
-| v35: takeover probe | 111,768 | the takeover check's findings (0 open) |
-| v30: secrets, IaC, code scanning | 111,768 | 3,415 |
-| v33/v36: package advisories | 111,768 | 80,631 (`supply_chain`, `vm_vuln`, `base_image`) |
-| v26: privesc and root | 111,768 | 2,778 privesc plus the root checks |
-| v14, v37: every source | 111,768 | 111,768 |
-
-At 4.4 queries, 31 MB and 0.12 CPU s per re-score, a v38-shaped fix drops from about 3.4 TB read
-and 3.7 CPU hours to about 0.3 GB for the 11 re-scores plus the backfill. The backfill reads each
-page's findings with the enrich hydrate (`ByIDs`, about 51 MB per 128-finding page on production
-today, ADR 115), so about 45 GB over 870 pages, four queries a page: some 75 times less than the
-re-scores it replaces, and a narrower read would cut it further.
+| Single-source rule fix + new column (e.g. threat-coverage must-fix + `dependents_read`) | Every open finding re-scored | Only that source's findings re-scored; the rest backfilled in place (two reads per 128-finding page) |
+| Single-check fix (e.g. DNS takeover probe) | Every open finding re-scored | Only findings of that `check_id` |
+| Category fix (e.g. secrets/IaC, package advisories, privesc) | Every open finding re-scored | Only findings in the affected sources or check families |
+| Cross-cutting scoring change | Every open finding re-scored | Every open finding re-scored |
 
 ## Not in this ADR, next
 

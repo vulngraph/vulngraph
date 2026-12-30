@@ -326,6 +326,7 @@ var soakQueues = []string{queueSync, queueAdvisories, queueEnrich, queueReenrich
 var soakUnproducedKinds = map[string]bool{
 	DiscoverAWSOrgsArgs{}.Kind():         true, // the periodic enqueuer, which the soak does not run
 	EnqueueSyncsArgs{}.Kind():            true, // periodic
+	SyncScopeArgs{}.Kind():               true, // split-sync unit job; soakCollector is monolithic and SyncWorker has scopeRuns=nil
 	VerifyCIRoleArgs{}.Kind():            true, // correlate's CI-access rule, not in the soak's rule set
 	RefreshBaseImagesArgs{}.Kind():       true, // enqueued by refresh_osv and refresh_image_vuln runs that find something; the soak's are offline no-ops
 	RefreshDistroAdvisoriesArgs{}.Kind(): true, // periodic

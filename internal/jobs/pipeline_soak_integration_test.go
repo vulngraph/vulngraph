@@ -130,19 +130,7 @@ func TestPipelineSoak(t *testing.T) {
 	observed := &soakEnricher{service: enrichment, values: map[string]soakEnrichmentValue{}}
 	syncGraph := EngineSyncFn(func(ctx context.Context) error { return graph.SyncFromSources(ctx, 0, inv, inv, signals) })
 	newClient := func() *river.Client[pgx.Tx] {
-		workers := river.NewWorkers()
-		river.AddWorker(workers, &SyncWorker{connectors: conns, registry: registry, assets: inv, findings: findings, checks: checks.Default(), pending: newCorrelatePendingRepo(pool)})
-		// Enrichment is registered and admitted as production does
-		// (jobs.NewClient): findings coalesce into enrichwork pages scored
-		// by the enrich_batch worker, not one finding a job.
-		registerEnrichmentWorkers(workers, pool, &EnrichWorker{enrich: observed, findings: newEnrichFindingFetcher(findings), cache: cache}, findings)
-		river.AddWorker(workers, &CorrelateWorker{correlate: correlation, refresh: syncRequester{syncGraph}})
-		river.AddWorker(workers, &EngineRebuildWorker{refresh: trackedRefreshFn(syncGraph)})
-		// A sync that writes new packages schedules a prompt refresh_osv on the
-		// advisories queue. The feed is off, as under OFFLINE_MODE: a nil querier
-		// completes the job as a no-op instead of calling OSV.
-		river.AddWorker(workers, &OSVWorker{assets: inv, findings: findings, pool: pool})
-		requireSoakWorksItsQueues(t, addRescueOnlyWorkers(workers))
+		workers := registerSoakWorkers(t, pool, conns, registry, inv, findings, cache, observed, correlation, syncGraph)
 		queues := map[string]river.QueueConfig{}
 		for _, name := range soakQueues {
 			queues[name] = queueConfig(name)
@@ -427,4 +415,40 @@ func verifySoakEnrichment(t *testing.T, ctx context.Context, pool *pgxpool.Pool,
 		}, fmt.Sprintf(`SELECT id,argMax(factors,synced_at) FROM signals WHERE id IN (%s) GROUP BY id`, keys), args...))
 	}
 	require.Equal(t, len(observed.values), report.VerifiedScores, "every observed enrichment must be stored with its factors")
+}
+
+func registerSoakWorkers(
+	t *testing.T,
+	pool *pgxpool.Pool,
+	conns *connector.Service,
+	registry *collect.Registry,
+	inv *asset.Service,
+	findings *finding.Service,
+	cache *enrichcache.Service,
+	observed *soakEnricher,
+	correlation *correlate.Service,
+	syncGraph EngineSyncFn,
+) *river.Workers {
+	t.Helper()
+	workers := river.NewWorkers()
+	river.AddWorker(workers, &SyncWorker{connectors: conns, registry: registry, assets: inv, findings: findings, checks: checks.Default(), pending: newCorrelatePendingRepo(pool)})
+	// Enrichment is registered and admitted as production does
+	// (jobs.NewClient): findings coalesce into enrichwork pages scored
+	// by the enrich_batch worker, not one finding a job.
+	registerEnrichmentWorkers(workers, pool, &EnrichWorker{enrich: observed, findings: newEnrichFindingFetcher(findings), cache: cache}, findings)
+	river.AddWorker(workers, &CorrelateWorker{correlate: correlation, refresh: syncRequester{syncGraph}})
+	river.AddWorker(workers, &EngineRebuildWorker{refresh: trackedRefreshFn(syncGraph)})
+	// A sync that writes new packages schedules a prompt refresh_osv on the
+	// advisories queue. The feed is off, as under OFFLINE_MODE: a nil querier
+	// completes the job as a no-op instead of calling OSV.
+	river.AddWorker(workers, &OSVWorker{assets: inv, findings: findings, pool: pool})
+	requireSoakWorksItsQueues(t, addRescueOnlyWorkers(workers))
+	return workers
+}
+
+// TestPipelineSoak_WorksItsQueues verifies the soak worker-to-queue contract
+// without needing the isolated throughput harness, so any new job kind added
+// to a soak queue fails in regular integration CI before reaching main.
+func TestPipelineSoak_WorksItsQueues(t *testing.T) {
+	registerSoakWorkers(t, nil, nil, nil, nil, nil, nil, nil, nil, nil)
 }

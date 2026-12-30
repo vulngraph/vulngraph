@@ -114,6 +114,9 @@ var producerEdges = []producerEdge{
 	{"contains_data", "secretsmanager_secret", "data_class", "correlate/dspm.go"},
 	{"contains_data", "s3_bucket", "data_class", "correlate/dspm.go"},
 	{"contains_data", "gcs_bucket", "data_class", "correlate/dspm.go"},
+	{"contains_data", "dynamodb_table", "data_class", "correlate/data_classification.go"},
+	{"contains_data", "azure_blob_container", "data_class", "correlate/data_classification.go"},
+	{"contains_data", "firestore_collection", "data_class", "correlate/data_classification.go"},
 	{"defined_in", "gcp_service_account", "github_repo", "correlate/iac.go"},
 	{"defined_in", "iam_user", "github_repo", "correlate/iac.go"},
 	// container_image → repo, from the image-reference harvest (correlate/

@@ -97,6 +97,8 @@ var routineFinding = finding.Finding{
 
 type fakeCompliance struct{}
 
+func (fakeCompliance) FrameworkIDs() []string { return []string{"cis-aws"} }
+
 func (fakeCompliance) Compute(context.Context) (compliance.Coverage, error) {
 	return compliance.Coverage{Total: 3, Passing: 2}, nil
 }

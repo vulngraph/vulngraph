@@ -5,12 +5,16 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/vulngraph/vulngraph/internal/app/compliance"
+	"github.com/vulngraph/vulngraph/internal/app/connector"
+	"github.com/vulngraph/vulngraph/internal/app/finding"
+	"github.com/vulngraph/vulngraph/internal/checks/frameworks"
 )
 
 func testFramework() compliance.FrameworkStatus {
@@ -28,6 +32,8 @@ func testFramework() compliance.FrameworkStatus {
 
 // failingCompliance fails every read.
 type failingCompliance struct{}
+
+func (failingCompliance) FrameworkIDs() []string { return nil }
 
 func (failingCompliance) Compute(context.Context) (compliance.Coverage, error) {
 	return compliance.Coverage{}, errors.New("clickhouse down")
@@ -104,6 +110,60 @@ func TestGetCompliance_RollupTagIsNotAFrameworkID(t *testing.T) {
 	desc := h.tools["get_compliance"].Description
 	require.Contains(t, desc, "they group controls and have no requirement view, so they are not framework ids")
 	require.NotContains(t, desc, "frameworks are CIS and SOC2")
+}
+
+type countedCompliance struct {
+	fakeCompliance
+	reads int
+}
+
+func (c *countedCompliance) Frameworks(ctx context.Context) ([]compliance.FrameworkSummary, error) {
+	c.reads++
+	return c.fakeCompliance.Frameworks(ctx)
+}
+
+func (c *countedCompliance) FrameworkIDs() []string { return []string{"cis-aws"} }
+
+func TestGetCompliance_UnknownFrameworkDoesNotReadEvidence(t *testing.T) {
+	c := &countedCompliance{}
+	resp := callTool(t, viewerCtx(), complianceHandler(c), "get_compliance", map[string]any{"framework": "CIS"})
+	requireRPCError(t, resp, codeInvalidParams)
+	require.Contains(t, resp.Error.Message, "framework ids (list_frameworks): cis-aws")
+	require.Zero(t, c.reads)
+}
+
+type complianceReadSpy struct {
+	compliance.CheckIDs
+	reads atomic.Int32
+}
+
+func (s *complianceReadSpy) OpenCheckIDs(context.Context, string) (finding.OpenChecks, error) {
+	s.reads.Add(1)
+	return finding.OpenChecks{}, errors.New("unexpected findings read")
+}
+
+type connectorReadSpy struct{ reads atomic.Int32 }
+
+func (s *connectorReadSpy) List(context.Context, bool) ([]connector.Connector, error) {
+	s.reads.Add(1)
+	return nil, errors.New("unexpected connector read")
+}
+
+type openResourcesSpy struct{}
+
+func (openResourcesSpy) OpenResourcesByCheck(context.Context, []string) (map[string][]string, error) {
+	return nil, errors.New("unexpected resource read")
+}
+
+func TestGetCompliance_UnknownFrameworkDoesNotReadServiceEvidence(t *testing.T) {
+	findings, conns := &complianceReadSpy{}, &connectorReadSpy{}
+	catalog := compliance.NewCatalog([]frameworks.Framework{{ID: "cis-aws"}}, nil)
+	svc := compliance.NewService(findings, nil, nil, conns).WithRequirements(catalog, openResourcesSpy{})
+	resp := callTool(t, viewerCtx(), complianceHandler(svc), "get_compliance", map[string]any{"framework": "CIS"})
+	requireRPCError(t, resp, codeInvalidParams)
+	require.Contains(t, resp.Error.Message, "framework ids (list_frameworks): cis-aws")
+	require.Zero(t, findings.reads.Load())
+	require.Zero(t, conns.reads.Load())
 }
 
 func complianceHandler(c ComplianceComputer) *Handler {

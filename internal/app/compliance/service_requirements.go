@@ -103,6 +103,12 @@ func (s *Service) Frameworks(ctx context.Context) ([]FrameworkSummary, error) {
 
 // Framework returns one framework's requirement-level status.
 func (s *Service) Framework(ctx context.Context, id string) (FrameworkStatus, error) {
+	if s.open == nil || s.conns == nil {
+		return FrameworkStatus{}, errors.New("Framework: frameworkStatuses: requirement rollup not wired")
+	}
+	if !slices.ContainsFunc(s.catalog.frameworks, func(fw frameworks.Framework) bool { return fw.ID == id }) {
+		return FrameworkStatus{}, fmt.Errorf("Framework %q: %w", id, ErrFrameworkNotFound)
+	}
 	all, err := s.frameworkStatuses(ctx)
 	if err != nil {
 		return FrameworkStatus{}, fmt.Errorf("Framework: %w", err)
@@ -113,6 +119,15 @@ func (s *Service) Framework(ctx context.Context, id string) (FrameworkStatus, er
 		}
 	}
 	return FrameworkStatus{}, fmt.Errorf("Framework %q: %w", id, ErrFrameworkNotFound)
+}
+
+// FrameworkIDs returns the catalog's requirement-level framework IDs without reading evidence.
+func (s *Service) FrameworkIDs() []string {
+	ids := make([]string, 0, len(s.catalog.frameworks))
+	for _, fw := range s.catalog.frameworks {
+		ids = append(ids, fw.ID)
+	}
+	return ids
 }
 
 // ExportFramework is Framework plus, per requirement, the distinct resources

@@ -143,7 +143,7 @@ func (h *Handler) registerCompliance(comp ComplianceComputer) {
 			case id != "":
 				fs, err := comp.Framework(ctx, id)
 				if errors.Is(err, compliance.ErrFrameworkNotFound) {
-					return nil, unknownFramework(ctx, comp, id)
+					return nil, unknownFramework(comp, id)
 				}
 				if err != nil {
 					return nil, fmt.Errorf("get_compliance: %w", err)
@@ -179,7 +179,7 @@ var rollupFrameworks = []string{compliance.FrameworkCIS, compliance.FrameworkSOC
 // unknownFramework is the framework form's refusal of an id: it names the
 // ids framework= takes, and says so when the id is one of the rollup's
 // control tags, which share the word "framework" but not the namespace.
-func unknownFramework(ctx context.Context, comp ComplianceComputer, id string) error {
+func unknownFramework(comp ComplianceComputer, id string) error {
 	msg := fmt.Sprintf("no requirement-level compliance framework %q", id)
 	for _, tag := range rollupFrameworks {
 		if strings.EqualFold(tag, id) {
@@ -187,15 +187,7 @@ func unknownFramework(ctx context.Context, comp ComplianceComputer, id string) e
 			break
 		}
 	}
-	if fws, err := comp.Frameworks(ctx); err == nil {
-		ids := make([]string, len(fws))
-		for i, f := range fws {
-			ids[i] = f.ID
-		}
-		msg += "; framework ids (list_frameworks): " + strings.Join(ids, ", ")
-	} else {
-		msg += "; list_frameworks=true names the framework ids"
-	}
+	msg += "; framework ids (list_frameworks): " + strings.Join(comp.FrameworkIDs(), ", ")
 	return fmt.Errorf("%w: %s", errInvalidParams, msg)
 }
 

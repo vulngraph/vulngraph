@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from "react";
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import { useAsset, useAssetLocations, useBlastRadius, useFinding, useFindings, useAssetChanges } from "../lib/queries";
-import type { Finding } from "../lib/api";
+import { APIError, type Finding } from "../lib/api";
 import { BackLink, Card, DetailSkeleton, Empty, ErrorNote, KevBadge, Loading, ScoreBadge, SeverityBadge } from "../components/ui";
 import { GraphView } from "../components/GraphView";
 import { assetNodeRisk } from "../components/graph/nodeRisk";
@@ -24,7 +24,7 @@ import { AdvisoryCheckNote } from "../components/AdvisoryCheckNote";
 import { AlertCoverageNote } from "../components/AlertCoverageNote";
 import { ClusterCoverageBanner } from "../components/KubernetesCoverage";
 import { identityRiskNote } from "../lib/findingSignals";
-import { blastHeading, blastUnwalkedReason, blastWalkDirection, canAttackWalk, emptyBlastNotice, hasPackageList, installProbe, installedSummary, isPackageId, reachers, type BlastDir, type Probe } from "../lib/locations";
+import { blastHeading, blastUnwalkedReason, blastWalkDirection, canAttackWalk, emptyBlastNotice, formatBoundReasons, hasPackageList, installProbe, installedSummary, isPackageId, reachers, type BlastDir, type Probe } from "../lib/locations";
 import { GraphRetrying } from "../components/GraphRetrying";
 import { blastHeadingCount } from "../lib/blastFloor";
 
@@ -96,7 +96,7 @@ export function AssetDetail() {
   const packageRisk = asset.data?.risk_known && asset.data.risk_includes_packages ? asset.data : undefined;
   const riskFloor = packageRisk?.risk_lower_bound ? "at least " : "";
   const riskFloorWhy = packageRisk?.risk_lower_bound
-    ? `a lower bound: ${(packageRisk.risk_lower_bound_reasons ?? []).join(", ") || "some packages were not judged"}`
+    ? `a lower bound: ${formatBoundReasons(packageRisk.risk_lower_bound_reasons ?? [], packageRisk.metadata?.package_cve_gap || (packageRisk as { cve_gap?: string }).cve_gap) || "some packages were not judged"}`
     : "";
   const classification = useAssetClassification(id);
   const classes = (classification.data?.classes ?? []).filter(Boolean);
@@ -337,7 +337,13 @@ export function AssetDetail() {
             )}
           </div>
           {blast.isLoading && <Loading />}
-          {blast.isError && <ErrorNote message={`Reachability not measured: ${(blast.error as Error).message}`} />}
+          {blast.isError && (
+            blast.error instanceof APIError && blast.error.status === 422 ? (
+              <p className="mb-2 text-[11px] text-amber">{blast.error.message}</p>
+            ) : (
+              <ErrorNote message={`Reachability not measured: ${(blast.error as Error).message}`} />
+            )
+          )}
           {blast.data?.lower_bound && (
             <p className="mb-2 text-[11px] text-amber">A lower bound: {blast.data.lower_bound_reason}</p>
           )}

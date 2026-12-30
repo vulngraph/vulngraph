@@ -5,12 +5,12 @@
   <img alt="Vulngraph" src="docs/images/logo-light.svg" width="420">
 </picture>
 
-**The security context layer for your team and your agents: one graph of your cloud, code and identities.**
+**Self-hosted security graph of your cloud, code and identities, for people and agents.**
 
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/vulngraph/vulngraph/badge)](https://scorecard.dev/viewer/?uri=github.com/vulngraph/vulngraph)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
-[Website](https://vulngraph.ai/) · [How it works](https://vulngraph.ai/how-it-works.html) · [Documentation](https://docs.vulngraph.ai/) · [Getting started](https://docs.vulngraph.ai/getting-started/) · [Examples](https://docs.vulngraph.ai/examples/) · [Evaluating it](https://docs.vulngraph.ai/evaluating/) · [FAQ](https://docs.vulngraph.ai/faq/) · [Security policy](SECURITY.md)
+[Website](https://vulngraph.ai/) · [Architecture](https://docs.vulngraph.ai/architecture/) · [Documentation](https://docs.vulngraph.ai/) · [Getting started](https://docs.vulngraph.ai/getting-started/) · [Examples](https://docs.vulngraph.ai/examples/) · [Evaluating it](https://docs.vulngraph.ai/evaluating/) · [FAQ](https://docs.vulngraph.ai/faq/) · [Security policy](SECURITY.md)
 
 </div>
 
@@ -113,14 +113,14 @@ CNAPP? Each area, with its limits, is in [capabilities](https://docs.vulngraph.a
 | **Disk scans** | Opt-in scans of images and VM disks also look for credentials, known malware and your own file rules. [Disk scanning](https://docs.vulngraph.ai/capabilities/#vm-disk-scanning) |
 | **Runtime** | Events from the Falco, Tetragon, Sysdig Secure or GuardDuty sensors you already run, attached to the workload they happened on, with container drift and the image findings and exposure of what they hit, on the asset page and given to the assistant and MCP. [Runtime events](https://docs.vulngraph.ai/runtime-events/) |
 | **Detections** | GuardDuty, GCP SCC and Defender for Cloud detections are imported as findings. A person can mark a rule as expected; critical events can raise alert-only findings if you opt in. [Runtime](https://docs.vulngraph.ai/capabilities/#runtime) |
-| **Prioritisation** | A 0-100 score from blast radius, exploitability and graph context, a "safe to fix" class and an evidence-backed class (`must_fix`, `elevated`, `contained`, `controlled`, `routine`). An asset's risk is the worst score of its open findings. [Prioritisation](https://docs.vulngraph.ai/capabilities/#prioritisation) |
+| **Prioritisation** | A 0-100 score from blast radius, exploitability and graph context, a "safe to fix" class and an evidence-backed class (`must_fix`, `elevated`, `unproven`, `contained`, `controlled`, `routine`). An asset's risk is the worst score of its open findings. [Prioritisation](https://docs.vulngraph.ai/capabilities/#prioritisation) |
 | **Class evidence** | `must_fix` needs an internet-reachable, exploitable path with a real blast radius, an observed active compromise, or a credential leaked in a public repository that is not known to be revoked. `contained` needs positive evidence of no internet reach (for a vulnerable package, also proof of every place it runs). [Classes](https://docs.vulngraph.ai/capabilities/#prioritisation) |
 | **Findings** | Opens on three tabs: **Urgent** (`must_fix`), **Quick wins** (low-risk fixes with evidence they are not internet-facing or production) and **All**. [Findings](https://docs.vulngraph.ai/capabilities/#prioritisation) |
-| **Cost** | Billed AWS spend from Cost Explorer (actual) by day, service and account, and orphaned or forgotten resources (unattached EBS volumes, unassociated Elastic IPs, snapshots of deleted volumes, unused AMIs, load balancers with no targets, long-stopped instances) priced at list prices where the collected facts allow (estimated), each flagged when DNS still points at it, grouped by category, account, region or type, sortable, filterable and exportable at any size, each with the action and a link to the asset, and a count of billed resources carrying a finding scored 61 or more. An account with no billing data reads "not priced", never $0. Spend that suggests compromise (new or spiking Amazon Bedrock use, new GPU or large EC2 instance families, spend in unused regions) becomes a finding, with related GuardDuty findings attached. [Cost page](https://docs.vulngraph.ai/capabilities/#the-cost-page), [security spend anomalies](https://docs.vulngraph.ai/capabilities/#security-spend-anomalies) |
+| **Cost** | Billed AWS spend from Cost Explorer, estimated orphaned-resource savings (unattached volumes, unused EIPs, orphaned snapshots/AMIs, empty load balancers, long-stopped instances) with dangling-DNS flags and CSV export, count of billed resources with findings >= 61, and security spend anomalies (Bedrock/GPU/new-region spikes). Accounts with no billing data read "not priced", never $0. [Cost page](https://docs.vulngraph.ai/capabilities/#the-cost-page), [spend anomalies](https://docs.vulngraph.ai/capabilities/#security-spend-anomalies) |
 | **Operations** | Scheduled Cypher detections, Slack and webhook alerts, and an audit trail. [Detections](https://docs.vulngraph.ai/capabilities/#detections-alerting-mcp) |
 | **Freshness** | Re-sync every 2 hours by default (quiet connectors back off, up to 12 hours). AWS accounts with CloudTrail writes since their last read, GitHub webhooks, [signed change notifications](https://docs.vulngraph.ai/connector-change-events/) from your cloud providers and API calls enqueue earlier syncs; EC2 security-group rule changes can refresh one group from a queue. [Freshness](https://docs.vulngraph.ai/getting-started/#5-keep-the-data-fresh) |
-| **Large estates** | An AWS account or GitHub installation that does not fit one sync's time budget is read least recently read first, so successive syncs cover it in full; a GitHub repository whose default branch has not moved is served from its last read at no rate-limit cost. [Sync coverage](https://docs.vulngraph.ai/capabilities/#sync-coverage-and-connector-health) |
-| **Health** | `ok`, `in_progress`, `partial`, `stale`, `pending` or `error` says which syncs left scopes unread: `in_progress` (amber) when only a budget or an unreachable region cut a sync short and every skipped part was read in full within 24 hours, `partial` (red) for anything else. [Health](https://docs.vulngraph.ai/capabilities/#sync-coverage-and-connector-health) |
+| **Large estates** | AWS syncs split into per-region/global scope jobs (up to 6 in flight) and large GitHub installations into 50-repo batches ([ADR 117](docs/adr/117-per-scope-sync.md)); unread scopes lead the next sync, and unchanged GitHub default branches reuse their last read. [Sync coverage](https://docs.vulngraph.ai/capabilities/#sync-coverage-and-connector-health) |
+| **Health** | `ok`, `in_progress`, `partial`, `stale`, `pending`, `error`, `interrupted` or `disabled`: `in_progress` (amber) when only a budget or unreachable region cut a sync short and skipped scopes were read within 24 hours; `partial` (red) otherwise. [Health](https://docs.vulngraph.ai/capabilities/#sync-coverage-and-connector-health) |
 
 </details>
 
@@ -134,13 +134,10 @@ Not an agent on your hosts, a SIEM, an auto-remediator or a replacement for your
 - **Not an agent on your hosts.** It reads cloud APIs. It does not watch syscalls or protect a running workload, and it reads VM disks only where you opt in. If you already run Falco, Tetragon, Sysdig Secure or GuardDuty Runtime Monitoring, it can [show their events](https://docs.vulngraph.ai/runtime-events/) on the workloads in the graph.
 - **Not a SIEM or an event pipeline.** It tracks inventory, configuration and exposure.
 - **Not an auto-remediator.** It proposes fixes and never remediates on its own: only read-only `observe` actions run without a person, and every state-changing action waits for a person's approval ([ADR 087](docs/adr/087-no-autonomous-remediation.md)). A few writes need no per-action approval: opt-in disk scanning creates and deletes tagged snapshots (and on Azure grants and revokes a short read SAS on each snapshot), and the security-group queue reader deletes the messages it has read ([threat model](https://docs.vulngraph.ai/threat-model/)).
-- **Not a replacement for your other controls.** It complements them.
 
 </details>
 
 ## Security
-
-Vulngraph holds read access to your cloud, so it is built to be a safe thing to run.
 
 - **Read-only by default:** collectors use the read-only grants in [`docs/iam/`](docs/iam); live cloud reads and state-changing actions are admin-gated, and only a person's approval runs a fix.
 - **Credential isolation:** connector secrets are encrypted at rest, and the Helm chart isolates opt-in disk reads in a pod with no application encryption key, LLM key or ambient cloud identity ([details](https://docs.vulngraph.ai/security-hardening/#credential-isolation)).
@@ -167,7 +164,7 @@ Vulngraph builds on ideas from projects whose maintainers did the hard work firs
 [ScoutSuite](https://github.com/nccgroup/ScoutSuite) for open source cloud posture checks (Prowler's
 compliance mappings are one of the sources behind ours, see [NOTICE](NOTICE)), and
 [Steampipe](https://github.com/turbot/steampipe) and [CloudQuery](https://github.com/cloudquery/cloudquery)
-for querying cloud APIs as SQL. Vulngraph's code is its own; the inspiration is theirs.
+for querying cloud APIs as SQL.
 
 </details>
 

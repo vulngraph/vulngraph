@@ -37,7 +37,7 @@ with the published release you intend to install:
 docker buildx imagetools inspect "ghcr.io/vulngraph/vulngraph:<version>"
 ```
 
-Both native Linux architectures run the real pipeline checks in PR CI.
+Both native Linux architectures run the real pipeline checks on `main` (and amd64 runs in the merge queue when throughput paths change; pull requests skip them).
 
 ## Quickstart
 
@@ -502,7 +502,7 @@ CREATE USER graph_scanner IDENTIFIED WITH sha256_password BY '<pw>' DEFAULT DATA
 GRANT SELECT ON graph.goose_db_version TO graph_scanner;
 ```
 
-These are the grants of `files/clickhouse-users.xml`. `cmd/graph/chart_chgrants_test.go`
+These match `files/clickhouse-users.xml`, plus `GRANT SELECT ON system.parts TO graph_migrate` (needed on ClickHouse Cloud's `Shared` database engine, see `deploy/clickhouse-cloud/grants.sql`). `cmd/graph/chart_chgrants_test.go`
 derives `graph`'s from the statements in the code and fails on a statement kind
 it recognises and has no grant for; it reads SQL written as string literals,
 `+` concatenations of them and `Sprintf` templates, with the verb and table in
@@ -545,9 +545,9 @@ docs and that run do not settle, so confirm them on your service before relying 
   The grants that were applied are in [`clickhouse-cloud/grants.sql`](clickhouse-cloud/grants.sql):
   `SHOW, SELECT, INSERT, ALTER, CREATE, DROP, TRUNCATE, OPTIMIZE ON graph.*` for `graph_migrate`
   instead of `GRANT ALL`, plus `SELECT` on `system.detached_tables`, `system.mutations` and
-  `system.parts` (the fresh-install path of migration 3 reads all three). Migrations 4 to 11 use
-  `ALTER` (column and TTL changes, `ALTER ... DELETE`), `CREATE TABLE`, `CREATE VIEW` and `INSERT`; no
-  migration needs `SYSTEM` privileges on Cloud. The real `graph migrate` ran as `graph_migrate`
+  `system.parts` (the fresh-install path of migration 3 reads all three). Subsequent migrations
+  (`00004` through `00016`) use `ALTER` (column and TTL changes, `ALTER ... DELETE`), `CREATE TABLE`,
+  `CREATE VIEW` and `INSERT`; no migration needs `SYSTEM` privileges on Cloud. The real `graph migrate` ran as `graph_migrate`
   over the native TLS port 9440 on a live service and exited 0. Not verified: that `ALTER DELETE` and
   `OPTIMIZE` work as `graph` at runtime; check that first.
 - **Migration 3 and the `Shared` database engine.** Cloud creates `CREATE DATABASE graph` with the
@@ -821,9 +821,11 @@ because the collectors call cloud APIs.
 
 | pod | accepts |
 |---|---|
-| Postgres | 5432 from serve (with its migrate init container), the worker and the scanner |
-| ClickHouse | 9000 (and 9440 with `clickhouse.tlsSecret`) from the same three; not 8123, its HTTP SQL interface |
-| worker | the graph RPC (8090) from serve only |
+| Postgres | 5432 from serve (with its migrate init container), worker, engine, worker-pool pods and scanner |
+| ClickHouse | 9000 (and 9440 with `clickhouse.tlsSecret`) from the same pods; not 8123, its HTTP SQL interface |
+| worker | the graph RPC (8090) from serve and enabled `worker-<pool>` pods |
+| engine | the graph RPC (8090) from serve, worker and enabled `worker-<pool>` pods |
+| `worker-<pool>` | nothing (except metrics when enabled) |
 | scanner | nothing |
 | serve | its API port (`service.port`) from every source, until you set `networkPolicy.ingressNamespace` |
 

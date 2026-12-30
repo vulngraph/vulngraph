@@ -302,7 +302,7 @@ The API is plain REST over JSON — no proto/gRPC/ConnectRPC.
 - No commented-out code, no placeholder stubs, no `// removed`, no dead config, no
   speculative abstractions, no files/dirs created "for later". Review enforces this, not a
   linter.
-- ≤800 lines per Go file (`*_test.go`, generated code exempt) — a ceiling, not a target. Three
+- ≤800 lines per Go file (`*_test.go`, generated code exempt) — a ceiling, not a target. Two
   legacy files are grandfathered in `.golangci.yml`; do not add to that list. revive enforces
   it for Go only; frontend files have no length limit.
 - Match the style of surrounding code; read before you write.

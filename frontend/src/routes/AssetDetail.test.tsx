@@ -74,7 +74,7 @@ test("a host's package findings say they overlap its own and name the CVE gap", 
     meHandler("viewer"),
     http.get("/api/assets/i-1", () => HttpResponse.json(asset)),
     http.get("/api/assets/i-1/blast-radius", () =>
-      HttpResponse.json({ seed_id: "i-1", max_depth: 2, reachable: 0, truncated: false, sentinels: [], assets: [asset], edges: [] }),
+      HttpResponse.json({ seed_id: "i-1", max_depth: 2, reachable: 1, truncated: false, sentinels: [], assets: [asset], edges: [] }),
     ),
     http.get("/api/findings", () => HttpResponse.json({ items: [], next_cursor: "" })),
     http.get("/api/assets/i-1/package-findings", () =>
@@ -86,12 +86,13 @@ test("a host's package findings say they overlap its own and name the CVE gap", 
     ),
   );
 
-  renderApp("/investigate/assets/i-1");
+  const { unmount } = renderApp("/investigate/assets/i-1");
 
   const card = await screen.findByTestId("package-findings");
   expect(within(card).getByTestId("package-findings-overlap")).toHaveTextContent("overlap the host's own findings");
   expect(within(card).getByText(/binary package names only/)).toBeInTheDocument();
   expect(within(card).queryByText(/no advisory feed/)).not.toBeInTheDocument();
+  unmount();
 });
 
 // The page states the server's blast radius, the attack walk MCP and the
@@ -835,3 +836,65 @@ test("the details card shows the resolved owner, its source, and unknown when un
     unmount();
   }
 });
+
+// Opening an s3_bucket (or other blast sink / unwalkable type) must not fire
+// a doomed direction=attack request (which returns HTTP 422). It defaults to
+// Reached by (direction=reached_by), disables Can reach with the unwalked
+// reason, and avoids triggering any 422 error.
+test("an s3_bucket defaults to Reached by and never requests direction=attack on load", async () => {
+  const bucket = {
+    ...asset,
+    id: "arn:aws:s3:::example-bucket",
+    name: "example-bucket",
+    type: "s3_bucket",
+    provider: "aws",
+    region: "eu-west-1",
+    account_id: "111111111111",
+    exposure_tier: "none",
+  };
+  const seenDirections: string[] = [];
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/assets/:id", () => HttpResponse.json(bucket)),
+    http.get("/api/assets/:id/blast-radius", ({ request }) => {
+      const dir = new URL(request.url).searchParams.get("direction") ?? "";
+      seenDirections.push(dir);
+      if (dir === "attack") {
+        return HttpResponse.json(
+          { detail: "blast radius is unmeasured: what a bucket's contents unlock is not recorded, so its reach cannot be measured" },
+          { status: 422 },
+        );
+      }
+      return HttpResponse.json({
+        seed_id: bucket.id,
+        max_depth: 2,
+        reachable: 1,
+        truncated: false,
+        lower_bound: true,
+        lower_bound_reason: "data-plane access granted by AWS identity policies is not modelled in full",
+        sentinels: [],
+        assets: [bucket, { ...asset, id: "arn:aws:iam::111111111111:role/example-role", name: "example-role", type: "iam_role" }],
+        edges: [{ src_id: "arn:aws:iam::111111111111:role/example-role", dst_id: bucket.id, edge_type: "accesses" }],
+      });
+    }),
+    http.get("/api/findings", () => HttpResponse.json({ items: [], next_cursor: "" })),
+  );
+
+  renderApp(`/investigate/assets/${encodeURIComponent(bucket.id)}`);
+
+  expect(await screen.findByRole("heading", { name: "example-bucket" })).toBeInTheDocument();
+  // Defaults to "Reached by" because an S3 bucket has no outgoing attack walk of its own
+  expect(await screen.findByRole("heading", { name: /^Reached by/ })).toBeInTheDocument();
+  expect(screen.getByText(/at least 1 asset reaches it/)).toBeInTheDocument();
+
+  // "Can reach" button is disabled and explains why
+  const canReach = screen.getByRole("button", { name: "Can reach" });
+  expect(canReach).toBeDisabled();
+  expect(canReach).toHaveAttribute("title", expect.stringContaining("what a bucket's contents unlock is not recorded"));
+
+  // Verify direction=attack was never requested on load, avoiding HTTP 422
+  expect(seenDirections).not.toContain("attack");
+  expect(seenDirections).toContain("reached_by");
+  expect(screen.queryByText(/Reachability not measured/)).not.toBeInTheDocument();
+});
+

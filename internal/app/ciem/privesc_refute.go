@@ -249,7 +249,16 @@ func covers(h, t EffectivePermission) bool {
 		// unrestricted holder grant covers it.
 		return len(h.NotActions) == 0 && h.Action == "*" && (h.Resource == "*" || h.Resource == "")
 	}
-	return h.MatchesAction(t.Action) && h.CoversResource(t.Resource)
+	// A pattern is a set, not a literal action. Only suppress a path when
+	// containment is proven; uncertain wildcard combinations retain it.
+	if len(h.NotActions) > 0 {
+		if strings.ContainsAny(t.Action, "*?") || !h.MatchesAction(t.Action) {
+			return false
+		}
+	} else if !patternCoversPattern(strings.ToLower(h.Action), strings.ToLower(t.Action)) {
+		return false
+	}
+	return h.CoversResource(t.Resource)
 }
 
 func sameEntry(a, b EffectivePermission) bool {

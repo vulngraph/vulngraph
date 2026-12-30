@@ -52,6 +52,100 @@ function runningSummary(loc: AssetLocations): string {
 // Mirrors packageHostTypes in internal/app/asset/packages_of.go (TestFrontendVMTypesMatch pins them).
 const VM_TYPES = new Set(["ec2_instance", "gce_instance", "azure_vm", "oci_instance"]);
 
+// BLAST_UNWALKABLE_TYPES mirrors blastSinkTypes and non-exit types in
+// internal/graphschema/blast.go: asset types where an outgoing attack walk
+// (direction=attack) has no modelled attack steps and returns HTTP 422.
+export const BLAST_UNWALKABLE_TYPES = new Set([
+  "package",
+  "elastic_ip",
+  "iam_policy",
+  "dns_zone",
+  "vpc",
+  "subnet",
+  "k8s_role",
+  "k8s_cluster_role",
+  "container_image",
+  "container",
+  "github_workflow_reference",
+  "exposed_secret",
+  "secretsmanager_secret",
+  "ssm_parameter",
+  "gcp_secret",
+  "s3_bucket",
+  "gcs_bucket",
+  "cloudsql_instance",
+  "azure_sql_server",
+  "azure_sql_database",
+  "azure_public_ip",
+  "azure_managed_identity",
+  "azure_service_principal",
+  "api_gateway",
+  "eks_cluster",
+  "ecs_cluster",
+  "rds_cluster",
+  "docdb_cluster",
+  "cloudfront_distribution",
+  "cloud_account",
+  "data_class",
+  "internet",
+]);
+
+export function isAWSAccountRoot(id?: string): boolean {
+  if (!id || !id.startsWith("arn:")) return false;
+  const parts = id.split(":");
+  return parts.length === 6 && parts[2] === "iam" && parts[3] === "" && parts[4] !== "" && parts[5] === "root";
+}
+
+// canAttackWalk reports whether an asset can perform an outgoing attack walk
+// (direction=attack). If false, the server returns 422 for direction=attack,
+// so the UI must default to incoming ("in") and avoid firing direction=attack.
+export function canAttackWalk(type?: string, id?: string): boolean {
+  if (id && (isPackageId(id) || isAWSAccountRoot(id))) return false;
+  if (!type) return false;
+  return !BLAST_UNWALKABLE_TYPES.has(type);
+}
+
+export const BLAST_UNWALKED_REASONS: Record<string, string> = {
+  package: "a package has no blast radius of its own; its reach is that of the workloads running it",
+  elastic_ip: "an Elastic IP has no blast radius of its own",
+  iam_policy: "a policy has no blast radius of its own; its reach is that of the users and roles holding it",
+  dns_zone: "a DNS zone has no blast radius of its own; it only groups its records",
+  vpc: "a network has no blast radius of its own",
+  subnet: "none of its relationships is a step an attacker can take",
+  k8s_role: "a Kubernetes role has no blast radius of its own; its reach is that of the accounts bound to it",
+  k8s_cluster_role: "a Kubernetes cluster role has no blast radius of its own; its reach is that of the accounts bound to it",
+  container_image: "an image has no identity of its own; its reach is that of the workloads running it",
+  container: "a container has no identity of its own; its reach is that of the workload running it",
+  github_workflow_reference: "a workflow reference has no blast radius of its own; its reach is that of the workflows calling it",
+  exposed_secret: "what a leaked secret unlocks is not recorded, so its reach cannot be measured",
+  secretsmanager_secret: "what a secret unlocks is not recorded, so its reach cannot be measured",
+  ssm_parameter: "what a parameter unlocks is not recorded, so its reach cannot be measured",
+  gcp_secret: "what a secret unlocks is not recorded, so its reach cannot be measured",
+  s3_bucket: "what a bucket's contents unlock is not recorded, so its reach cannot be measured",
+  gcs_bucket: "what a bucket's contents unlock is not recorded, so its reach cannot be measured",
+  cloudsql_instance: "what a database's contents unlock is not recorded, so its reach cannot be measured",
+  azure_sql_server: "what a database server's contents unlock is not recorded, so its reach cannot be measured",
+  azure_sql_database: "what a database's contents unlock is not recorded, so its reach cannot be measured",
+  azure_public_ip: "what a public IP address fronts is not recorded, so its reach cannot be measured",
+  azure_managed_identity: "an Azure identity's role assignments are not recorded, so what it can reach cannot be measured",
+  azure_service_principal: "an Azure identity's role assignments are not recorded, so what it can reach cannot be measured",
+  api_gateway: "the functions and services an API gateway integrates with are not recorded, so its reach cannot be measured",
+  eks_cluster: "a cluster's node groups, nodes, workloads and cluster role are not recorded as its edges, so its reach cannot be measured",
+  ecs_cluster: "a cluster's services and tasks are not recorded as its edges, so its reach cannot be measured",
+  rds_cluster: "a database cluster's security groups and what its contents unlock are not recorded, so its reach cannot be measured",
+  docdb_cluster: "a database cluster's security groups and what its contents unlock are not recorded, so its reach cannot be measured",
+  cloudfront_distribution: "the origins a distribution serves are not recorded, so its reach cannot be measured",
+  cloud_account: "an account's reach is every resource in it, held by ownership, which the blast radius does not count",
+};
+
+export function blastUnwalkedReason(type?: string, id?: string): string {
+  if (id && isAWSAccountRoot(id)) {
+    return "the root user holds every permission in its account, so its reach is the whole account, which the blast radius does not count";
+  }
+  if (!type) return "";
+  return BLAST_UNWALKED_REASONS[type] ?? (BLAST_UNWALKABLE_TYPES.has(type) ? "this asset type has no blast radius of its own" : "");
+}
+
 // hasPackageList is true for the assets whose packages carry findings of their
 // own: container images and virtual machines.
 export function hasPackageList(type: string | undefined): boolean {

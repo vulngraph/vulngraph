@@ -42,7 +42,7 @@ func (h *Handler) WithIdentitySummary(c IdentityCensus) *Handler {
 			"admins.unknown counts principals with no admin grant seen whose status is still unknown (admins.unknown_by_reason: policies_unread, unevaluable, not_evaluated). " +
 			"Zero confirmed admins with nonzero unconfirmed or unknown means admin is NOT KNOWN, never 'no admins'. " +
 			"roles.by_class: workload (an executes_as, has_role or federated_access edge proves it), workload_trust_only (trusts an EKS cluster's OIDC provider, no edge names the service account: the cluster is not connected; counted in workloads.trust_only_roles with workloads.trust_only_unknown_reason, not in workloads.total), human_federation, platform, unattributed. " +
-			"roles.roles_known false means some swept AWS account's IAM role listing was not read in full (roles.accounts_unread names them, roles.roles_unknown_reason says why): " +
+			"roles.roles_known false means either some swept AWS account's IAM role listing was not read in full (roles.accounts_unread names them) or an enabled AWS connector has an unknown account ID (roles.roles_unknown_reason says why): " +
 			"roles.total, roles.by_class and the workload counts are then a lower bound, never 'no roles' in those accounts. " +
 			"staleness.stale_accounts lists the 20 largest stale accounts; staleness.stale_accounts_total counts them all and stale_accounts_truncated says the list is cut. " +
 			"Use it for headline identity numbers instead of counting asset rows.",

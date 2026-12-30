@@ -37,6 +37,14 @@ var (
 	ouIDPattern       = regexp.MustCompile(`^(ou-[0-9a-z]{4,32}-[0-9a-z]{8,32}|r-[0-9a-z]{4,32})$`)
 )
 
+// validateOptionalExternalID checks the AWS STS format when an ID is provided.
+func validateOptionalExternalID(ext string) error {
+	if ext != "" && (len(ext) < 2 || len(ext) > 1224 || !externalIDPattern.MatchString(ext)) {
+		return fmt.Errorf("%w: external_id must be 2-1224 characters of [A-Za-z0-9+=,.@:/_-]", ErrInvalidConfig)
+	}
+	return nil
+}
+
 // validateOrgConfig checks an aws_org config beyond key presence: a value
 // AWS would reject fails here, at create, instead of on every discovery.
 func validateOrgConfig(cfg map[string]string) error {

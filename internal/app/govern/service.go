@@ -190,10 +190,11 @@ func (s *Service) QueueFrom(ctx context.Context, actionClass, scanCursor string)
 	if err != nil {
 		return Queue{}, fmt.Errorf("Queue: %w", err)
 	}
-	// The scan and the policy are independent reads, so they run at once.
+	// The scan, count and policy are independent reads, so they run at once.
 	var (
-		scan pendingScan
-		pol  *PolicySnapshot
+		scan   pendingScan
+		pol    *PolicySnapshot
+		counts map[string]int
 	)
 	err = concurrent.Reads(ctx,
 		func(ctx context.Context) (err error) {
@@ -203,11 +204,11 @@ func (s *Service) QueueFrom(ctx context.Context, actionClass, scanCursor string)
 		func(ctx context.Context) error {
 			pol = s.readPolicy(ctx)
 			return nil
+		},
+		func(ctx context.Context) (err error) {
+			counts, err = s.pending.CountPending(ctx)
+			return err
 		})
-	if err != nil {
-		return Queue{}, fmt.Errorf("Queue: %w", err)
-	}
-	counts, err := s.pending.CountPending(ctx)
 	if err != nil {
 		return Queue{}, fmt.Errorf("Queue: %w", err)
 	}

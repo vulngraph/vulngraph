@@ -4432,9 +4432,9 @@ export interface components {
         };
         /** @description The AWS IAM role population split by what each role is FOR. Classes are mutually exclusive and exhaustive, so by_class sums to total. `human_federation` is AWSReservedSSO_*; `workload` is proven by an executes_as, has_role (EC2 instance profile) or federated_access edge (a person's federation excluded); `workload_trust_only` trusts an EKS cluster's OIDC provider with no edge naming the service account (the cluster is not connected); `platform` is AWS/IaC plumbing (service-linked, service-role/, CDK, CloudFormation, Control Tower); `unattributed` is the honest "we do not know who assumes this". */
         IdentityRoles: {
-            /** @description False when some AWS account swept in the last 30 days had its IAM role listing not read in full by its recent sweeps (listed in `accounts_unread`): its roles are missing or from an older listing, so `total`, `by_class` and the workload counts built on them are a lower bound, never "no roles" in that account. */
+            /** @description False when an enabled AWS connector's account ID is unknown, or an enabled or recently swept AWS account's IAM role listing was not read in full (known account IDs are listed in `accounts_unread`). `total`, `by_class` and the workload counts built on them are a lower bound, never "no roles" in an unread account. */
             roles_known: boolean;
-            /** @description The swept AWS accounts whose newest complete role listing is missing or trails their newest sweep by more than 8 hours, sorted. */
+            /** @description Known enabled or recently swept AWS accounts whose newest complete role listing is missing or trails their newest sweep by more than 8 hours, sorted. Unknown account IDs cannot be listed here. */
             accounts_unread: string[];
             /** @description Why the role counts are a lower bound. Present only when `roles_known` is false. */
             roles_unknown_reason?: string;

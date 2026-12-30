@@ -540,10 +540,30 @@ function CensusTiles({ census }: { census: IdentityCensus }) {
         <div className="flex items-start gap-2 rounded-lg border border-amber/30 bg-amber/5 px-3 py-2 text-[11px] text-amber">
           <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
           <span>
-            Role and workload counts are a lower bound: the IAM role listing of {roles.accounts_unread.length} account
-            {roles.accounts_unread.length === 1 ? "" : "s"} was not read in full
-            (<span className="font-mono">{roles.accounts_unread.slice(0, 5).join(", ")}</span>
-            {roles.accounts_unread.length > 5 ? ` and ${roles.accounts_unread.length - 5} more` : ""}).
+            {roles.roles_unknown_reason ? (
+              <>
+                Role and workload counts are a lower bound: {roles.roles_unknown_reason}
+                {roles.accounts_unread.length > 0 && (
+                  <>
+                    {" "}(<span className="font-mono">{roles.accounts_unread.slice(0, 5).join(", ")}</span>
+                    {roles.accounts_unread.length > 5 ? ` and ${roles.accounts_unread.length - 5} more` : ""})
+                  </>
+                )}
+                .
+              </>
+            ) : (
+              <>
+                Role and workload counts are a lower bound: the IAM role listing of {roles.accounts_unread.length} account
+                {roles.accounts_unread.length === 1 ? "" : "s"} was not read in full
+                {roles.accounts_unread.length > 0 && (
+                  <>
+                    {" "}(<span className="font-mono">{roles.accounts_unread.slice(0, 5).join(", ")}</span>
+                    {roles.accounts_unread.length > 5 ? ` and ${roles.accounts_unread.length - 5} more` : ""})
+                  </>
+                )}
+                .
+              </>
+            )}
           </span>
         </div>
       )}

@@ -197,6 +197,11 @@ func (s *Service) Create(ctx context.Context, typ Type, name string, config map[
 			return Connector{}, fmt.Errorf("Create: %w", err)
 		}
 	}
+	if typ == TypeAWS {
+		if err := validateOptionalExternalID(config["external_id"]); err != nil {
+			return Connector{}, fmt.Errorf("Create: %w", err)
+		}
+	}
 	if err := validateExcludedRegions(typ, config); err != nil {
 		return Connector{}, fmt.Errorf("Create: %w", err)
 	}

@@ -93,8 +93,8 @@ func validateKubernetesConfig(cfg map[string]string) error {
 	if role := cfg["role_arn"]; role != "" && !roleARNPattern.MatchString(role) {
 		return fmt.Errorf("%w: role_arn must be an IAM role ARN", ErrInvalidConfig)
 	}
-	if ext := cfg["external_id"]; ext != "" && (len(ext) < 2 || len(ext) > 1224 || !externalIDPattern.MatchString(ext)) {
-		return fmt.Errorf("%w: external_id must be 2-1224 characters of [A-Za-z0-9+=,.@:/_-]", ErrInvalidConfig)
+	if err := validateOptionalExternalID(cfg["external_id"]); err != nil {
+		return err
 	}
 	if _, err := safenet.ParseAllowPrefixes(cfg["endpoint_allow_cidrs"]); err != nil {
 		return fmt.Errorf("%w: endpoint_allow_cidrs: %w", ErrInvalidConfig, err)

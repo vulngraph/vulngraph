@@ -24,7 +24,7 @@ import { AdvisoryCheckNote } from "../components/AdvisoryCheckNote";
 import { AlertCoverageNote } from "../components/AlertCoverageNote";
 import { ClusterCoverageBanner } from "../components/KubernetesCoverage";
 import { identityRiskNote } from "../lib/findingSignals";
-import { blastHeading, blastWalkDirection, emptyBlastNotice, hasPackageList, installProbe, installedSummary, isPackageId, reachers, type BlastDir, type Probe } from "../lib/locations";
+import { blastHeading, blastUnwalkedReason, blastWalkDirection, canAttackWalk, emptyBlastNotice, hasPackageList, installProbe, installedSummary, isPackageId, reachers, type BlastDir, type Probe } from "../lib/locations";
 import { GraphRetrying } from "../components/GraphRetrying";
 import { blastHeadingCount } from "../lib/blastFloor";
 
@@ -40,11 +40,16 @@ export function AssetDetail() {
   const { id } = useParams({ from: "/investigate/assets/$id" });
   const navigate = useNavigate();
   const asset = useAsset(id);
-  // A package is shared by every image that ships it, so what matters is what
-  // reaches it: its default walk is incoming. A chosen direction wins.
+  // A package or sink asset (like an S3 bucket or secret) has no blast radius
+  // of its own: what matters is what reaches it, so its default walk is incoming.
   const [blastChoice, setBlastChoice] = useState<BlastDir | null>(null);
+  useEffect(() => {
+    setBlastChoice(null);
+  }, [id]);
   const isPackage = asset.data?.type === "package" || isPackageId(id);
-  const blastDir: BlastDir = blastChoice ?? (isPackage ? "in" : "attack");
+  const canAttack = canAttackWalk(asset.data?.type, id);
+  const defaultDir: BlastDir = canAttack ? "attack" : "in";
+  const blastDir: BlastDir = blastChoice && (blastChoice !== "attack" || canAttack) ? blastChoice : defaultDir;
   const blastRef = useRef<HTMLDivElement>(null);
 
   // Scroll to blast-radius section when linked from a finding's "N reachable" link
@@ -54,7 +59,8 @@ export function AssetDetail() {
       return () => clearTimeout(timer);
     }
   }, [id]);
-  const blast = useBlastRadius(id, blastWalkDirection(blastDir, isPackage));
+  const blastEnabled = (!!asset.data || isPackageId(id)) && (blastDir !== "attack" || canAttack);
+  const blast = useBlastRadius(id, blastWalkDirection(blastDir, isPackage), blastEnabled);
   const locations = useAssetLocations(id, isPackage);
   // An empty outgoing walk says nothing about what reaches the asset, so
   // "Isolated" waits for the incoming walk.
@@ -307,12 +313,26 @@ export function AssetDetail() {
             </h2>
             {!isIdentityAsset(asset.data?.type) && (
               <div className="ml-auto flex items-center gap-1">
-                {BLAST_DIRS.map((d) => (
-                  <button key={d.value} onClick={() => setBlastChoice(d.value)}
-                    className={`rounded px-1.5 py-0.5 text-[11px] ${blastDir === d.value ? "bg-surface-3 text-text" : "text-text-3 hover:text-text-2"}`}>
-                    {d.label}
-                  </button>
-                ))}
+                {BLAST_DIRS.map((d) => {
+                  const disabled = d.value === "attack" && !canAttack;
+                  return (
+                    <button
+                      key={d.value}
+                      onClick={() => !disabled && setBlastChoice(d.value)}
+                      disabled={disabled}
+                      title={disabled ? (blastUnwalkedReason(asset.data?.type, id) || "This asset type has no blast radius of its own") : undefined}
+                      className={`rounded px-1.5 py-0.5 text-[11px] ${
+                        disabled
+                          ? "cursor-not-allowed opacity-40 text-text-3"
+                          : blastDir === d.value
+                            ? "bg-surface-3 text-text"
+                            : "text-text-3 hover:text-text-2"
+                      }`}
+                    >
+                      {d.label}
+                    </button>
+                  );
+                })}
               </div>
             )}
           </div>
@@ -328,13 +348,26 @@ export function AssetDetail() {
                 : `Through its ${blast.data.via_pods} pod${blast.data.via_pods !== 1 ? "s" : ""}: a workload's own row has no outgoing edges, its pods do.`}
             </p>
           )}
+          {isIdentityAsset(asset.data?.type) && !canAttack && (
+            <p className="mb-2 text-[11px] text-amber">
+              Outgoing reach is unmeasured: {blastUnwalkedReason(asset.data?.type, id)}.
+            </p>
+          )}
           {blast.data && blast.data.reachable === 0 && !reachedByInternet && (
             isIdentityAsset(asset.data?.type) ? (
               <div className="rounded-lg border border-border-subtle bg-surface p-4 text-[11px] text-text-2">
                 <span className="mb-1 block font-medium text-text">Identity asset</span>
-                Blast radius follows every edge type in the graph, identity edges (role assumption,
-                role bindings, secret access) included, and found nothing reachable from this
-                identity{blast.data.lower_bound ? " among the edges it models; the grants named above are not modelled, so its reach is unmeasured, not zero" : ""}. {identityRiskNote(findings.isError ? undefined : findingItems, findingTotal)}
+                {!canAttack ? (
+                  <>
+                    Nothing modelled reaches this identity. {identityRiskNote(findings.isError ? undefined : findingItems, findingTotal)}
+                  </>
+                ) : (
+                  <>
+                    Blast radius follows every edge type in the graph, identity edges (role assumption,
+                    role bindings, secret access) included, and found nothing reachable from this
+                    identity{blast.data.lower_bound ? " among the edges it models; the grants named above are not modelled, so its reach is unmeasured, not zero" : ""}. {identityRiskNote(findings.isError ? undefined : findingItems, findingTotal)}
+                  </>
+                )}
               </div>
             ) : (
               <Empty message={emptyBlastNotice(

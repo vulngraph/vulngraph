@@ -18,7 +18,7 @@ Vulngraph is a self-hosted security graph for your cloud: a map of how your serv
 permissions, code repositories and software connect, with their findings and change history. It shows
 which problems an attacker could actually reach, so you fix those first.
 
-![Demo estate: a plain-English question becomes a Cypher query, summary and graph; Attack paths traces the internet to a web server to its role; the assistant explains the path to an admin role. Sped up; the model's thinking time is cut](docs/images/hero-dark.gif)
+![Demo estate: asked in plain English which repositories ship code to internet-exposed workloads, Vulngraph shows a summary, the generated Cypher and a graph of the acme-corp/ai-gateway repository deploying the ai-gateway service, which is exposed to the internet, then opens the service's card; a second question and Attack paths trace the internet to a web server, its role and the admin role that role can escalate to; the assistant explains the path. Sped up; the model's thinking time is cut](docs/images/hero-dark.gif)
 
 Apache-2.0 and self-hosted, with an embedded web UI, on ClickHouse with in-memory graph traversal.
 

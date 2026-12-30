@@ -82,15 +82,16 @@ export async function glide(page, locator, { steps = 18 } = {}) {
 }
 
 // True when an edge label on the canvas is covered by a node card or by
-// another label. Labels and node names are plain unclassed divs on the canvas.
+// another label. Edge labels carry .vg-edge-label; node names are plain
+// unclassed divs on the canvas.
 export function labelHidden(page, labels, nodes) {
   return page.evaluate(([labels, nodes]) => {
     const own = el => [...el.childNodes].filter(n => n.nodeType === 3).map(n => n.textContent.trim()).join('');
-    const divs = [...document.querySelectorAll('div')].filter(d => !d.className);
+    const divs = [...document.querySelectorAll('div')];
     // A node card extends left of its name (icon) and below it (type line).
     const rect = (el, card) => { const r = el.getBoundingClientRect(); return card ? { x: r.x - 34, y: r.y - 8, r: r.right + 8, b: r.bottom + 22 } : { x: r.x, y: r.y, r: r.right, b: r.bottom }; };
-    const L = divs.filter(d => labels.includes(own(d))).map(d => rect(d));
-    const N = divs.filter(d => nodes.includes(own(d))).map(d => rect(d, true));
+    const L = divs.filter(d => (!d.className || d.classList.contains('vg-edge-label')) && labels.includes(own(d))).map(d => rect(d));
+    const N = divs.filter(d => !d.className && nodes.includes(own(d))).map(d => rect(d, true));
     const hit = (a, b) => a.x < b.r && b.x < a.r && a.y < b.b && b.y < a.b;
     return L.length !== labels.length || L.some((l, i) => N.some(n => hit(l, n)) || L.slice(i + 1).some(m => hit(l, m)));
   }, [labels, nodes]);

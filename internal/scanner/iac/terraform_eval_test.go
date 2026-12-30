@@ -405,16 +405,20 @@ func TestParse_ReviewProbesAreBounded(t *testing.T) {
 		fmt.Fprintf(&many, "resource \"aws_s3_bucket\" \"b%d\" {\n  a = local.t == local.u\n}\n", i)
 	}
 	one := func(expr string) string { return "resource \"aws_s3_bucket\" \"b\" {\n  a = " + expr + "\n}\n" }
-	for name, src := range map[string]string{
-		"try depth 8":         one(nestedTry(8)),
-		"try depth 16":        one(nestedTry(16)),
-		"conditional 30k":     one("(true ? " + probeTuple(30000, true) + " : tolist([])) == null"),
-		"tolist 15k":          one("length(tolist(" + big + "))"),
-		"toset 15k":           one("length(toset(" + big + "))"),
-		"tomap 15k":           one("length(tomap(" + obj + "))"),
-		"repeated attributes": many.String(),
-	} {
-		t.Run(name, func(t *testing.T) {
+	probes := []struct {
+		name string
+		src  string
+	}{
+		{"try depth 8", one(nestedTry(8))},
+		{"try depth 16", one(nestedTry(16))},
+		{"conditional 30k", one("(true ? " + probeTuple(30000, true) + " : tolist([])) == null")},
+		{"tolist 15k", one("length(tolist(" + big + "))")},
+		{"toset 15k", one("length(toset(" + big + "))")},
+		{"tomap 15k", one("length(tomap(" + obj + "))")},
+		{"repeated attributes", many.String()},
+	}
+	for _, probe := range probes {
+		t.Run(probe.name, func(t *testing.T) {
 			runtime.GC()
 			var base runtime.MemStats
 			runtime.ReadMemStats(&base)
@@ -426,8 +430,11 @@ func TestParse_ReviewProbesAreBounded(t *testing.T) {
 				var ms runtime.MemStats
 				for {
 					runtime.ReadMemStats(&ms)
-					if ms.HeapInuse > peak.Load() {
-						peak.Store(ms.HeapInuse)
+					// Sample HeapAlloc (live allocated bytes) rather than
+					// HeapInuse, which includes unswept spans waiting for
+					// background GC sweep during HCL's own lexer growth.
+					if ms.HeapAlloc > peak.Load() {
+						peak.Store(ms.HeapAlloc)
 					}
 					select {
 					case <-stop:
@@ -437,12 +444,12 @@ func TestParse_ReviewProbesAreBounded(t *testing.T) {
 				}
 			}()
 			start := time.Now()
-			p := Parse(context.Background(), map[string]string{"main.tf": src})
+			p := Parse(context.Background(), map[string]string{"main.tf": probe.src})
 			elapsed := time.Since(start)
 			close(stop)
 			<-sampled
 			require.Less(t, elapsed, time.Second)
-			require.Less(t, peak.Load()-min(peak.Load(), base.HeapInuse), uint64(50<<20), "heap grown during the parse")
+			require.Less(t, peak.Load()-min(peak.Load(), base.HeapAlloc), uint64(50<<20), "heap grown during the parse")
 			for _, r := range p.Resources {
 				require.True(t, r.Unknown["a"] || p.Truncated, "%s: %v", r.Address, r.Attrs["a"])
 			}

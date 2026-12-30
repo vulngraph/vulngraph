@@ -70,8 +70,8 @@ The children's memory comes out of the worker's container. The worker sets aside
 cgroup limit (or `IAC_SANDBOX_MEMORY_MIB`, chart value `worker.iacSandboxMemoryMiB`), never more
 than leaves its own Go budget at the 512 MiB floor: two children when each gets a budget of at
 least 512 MiB (a hard ceiling of at most 1.5 GiB each), one when only one does, none below that.
-It holds the children's hard ceilings back as a reserve of their own, beside the Ladybug buffer
-pool, and derives its Go budget after both, so every child at its ceiling and the parent at its
+It holds the children's hard ceilings back as a reserve of their own, beside `MEM_RESERVE_MIB`,
+and derives its Go budget after both, so every child at its ceiling and the parent at its
 budget still fit the limit a container OOM kill would enforce, and `GOMEMLIMIT` is always applied.
 At the default 4Gi that is one child with a 563 MiB budget and an 819 MiB ceiling. Inside the
 child the evaluator keeps its own bounds — the per-scan budget, element and size caps, depth caps,

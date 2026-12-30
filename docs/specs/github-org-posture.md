@@ -290,7 +290,7 @@ cannot read is left out, so a check neither fires nor closes a finding on it.
   no derived key. Classic tokens are not listed by GitHub and stay out of scope.
 - Edges: a `subset` token gets a `github_grant_repository` edge to each listed repository the installation
   also lists, with `coverage` `complete` or `observed_intersection` when its repository list hit the page
-  cap. That edge type is reused, so no Ladybug DDL or loading set changes. `repositories_coverage` is
+  cap. That edge type is reused, so no graph schema or loading-set changes. `repositories_coverage` is
   omitted for a token whose scope was not read.
 - Checks and proposed severities (the spec had none): `github-org-2fa-not-required` High,
   `github-org-default-permission-write` Medium, `github-org-actions-allow-all` Low,

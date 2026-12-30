@@ -1,6 +1,6 @@
 # ADR 041 — Ladybug serve/worker split and the internal RPC seam
 
-**Status:** accepted (documents the implemented topology; amended 2026-07-21, 2026-08-21)
+**Status:** superseded in part by [ADR 101](101-native-graph-engine.md) (documents the former LadybugDB topology; amended 2026-07-21, 2026-08-21; `SERVE_LADYBUG_ENABLED` serve replica removed, `LADYBUG_*` renamed to `GRAPH_RPC_*`, replaced by replicated native Go engine pods)
 
 ## Context
 

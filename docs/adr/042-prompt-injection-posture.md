@@ -1,6 +1,6 @@
 # ADR 042 — Prompt-injection posture
 
-**Status:** accepted (documents the current posture and its limits) · amended by ADR 095
+**Status:** accepted (documents the current posture and its limits) · amended by ADR 095, [ADR 101](101-native-graph-engine.md)
 
 ## Context
 

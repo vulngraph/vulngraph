@@ -22,22 +22,23 @@ settings needed to enforce it.
 
 ## What CI runs, and when
 
-A pull request gets the fast lane, aimed at about 15 minutes; the merge queue and
-every push to `main` run everything. `CI required` passes in both: on a pull
-request it requires the fast jobs, and in the merge queue it requires all of them.
+Pull requests run the fast jobs plus integration and invariants when Go, SQL or
+OpenAPI files change; the merge queue scopes the heavy release/soak/mutation
+checks to changed paths, and every push to `main` runs the full matrix.
+`CI required` gates both pull requests and the merge queue.
 
-| Job | Pull request | Merge queue and `main` |
-|---|---|---|
-| classify changed files, golangci-lint, `go test`, generated files, secret scan, frontend, Helm, documentation | yes | yes |
-| race detector | the listed packages the change touches | every listed package |
-| structural guards bite | the rows the change can affect (none when it selects every row) | every row, 16 shards |
-| migration numbering, dependency review | yes | no (they compare against a pull request's base) |
-| govulncheck, integration + spec contract, invariant suite, release stack, Docker smoke test (amd64, arm64), pipeline throughput soak (amd64, arm64) | no | yes |
+| Job | Pull request | Merge queue | `main` |
+|---|---|---|---|
+| classify changed files, golangci-lint, `go test`, generated files, secret scan, frontend, Helm, documentation | yes (change-scoped) | yes (change-scoped) | yes |
+| race detector | listed packages touched | every listed package (when Go changes) | every listed package |
+| integration + spec contract, invariant suite | when Go, SQL or OpenAPI changes | when Go, SQL or OpenAPI changes | yes |
+| structural guards bite | affected rows | affected rows (change-scoped) | every row, 16 shards |
+| migration numbering, dependency review | yes | no (compares against PR base) | no |
+| govulncheck, release stack, Docker smoke test, pipeline throughput soak | no | change-scoped (throughput: amd64 only) | yes (amd64 + arm64) |
 
-So a pull request going green is not the whole gate: integration, govulncheck, the
-Docker build and the soak first run in the merge queue, and a failure there drops the
-pull request from the queue. Run the integration tests locally (the PR template's
-Testing section) when you touch storage, graph or jobs.
+A failure in the merge queue (for example govulncheck, release stack, Docker smoke
+or pipeline throughput) drops the pull request from the queue. Run integration tests
+locally when changing storage, graph or jobs.
 
 ## Before you start
 
@@ -180,7 +181,8 @@ If you touch what a file is derived from, regenerate it and commit the result:
 |---|---|---|
 | `frontend/src/generated/graph-schema.json` | `internal/graphschema` registry | `go run ./cmd/graphschema-gen` |
 | `frontend/src/generated/score-bands.json` | enrich score-band thresholds | `go run ./cmd/scoreband-gen` |
-| `docs/cspm-coverage.md` | benchmark matrices and framework mappings in `internal/checks` | `go run ./cmd/cspm-coverage` |
+| `docs/cspm-coverage.md`, `docs/benchmarks.json` | benchmark matrices and framework mappings in `internal/checks` | `go run ./cmd/cspm-coverage` |
+| `docs/attack-coverage.md` | MITRE ATT&CK technique tags in `internal/checks` | `go run ./cmd/attack-gen` |
 | `internal/checks/required_keys_gen.go` | the checks' `Violates` predicates | `go run ./cmd/checkkeys-gen` |
 | `frontend/src/lib/api.gen.ts` | `openapi/` | `cd frontend && bun run gen:api` |
 
@@ -190,8 +192,7 @@ frontend build yourself.
 
 ### The website
 
-`website/` is the source of [vulngraph.ai](https://vulngraph.ai/): static HTML and CSS, no build step and no scripts. Each page
-(`index.html`, `how-it-works.html`) declares a Content-Security-Policy that limits scripts, styles, fonts and fetches to the site
+`website/` is the source of [vulngraph.ai](https://vulngraph.ai/): static HTML and CSS, no build step and no scripts. `index.html` declares a Content-Security-Policy that limits scripts, styles, fonts and fetches to the site
 itself (and images to it and the star badge); `check-site.py` checks every top-level `.html` file, requires that exact policy and
 rejects inline code, handlers and external hosts as well. The site uses the app's design tokens, copied from
 `frontend/src/index.css` into `website/site.css`, and the app's fonts, self-hosted in `website/assets/` with their OFL licences;

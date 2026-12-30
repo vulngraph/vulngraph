@@ -135,12 +135,7 @@ The parser recognizes `actions/create-github-app-token`, not arbitrary scripts
 that mint tokens. [Connector permissions](iam/identity-and-code-connectors.md#github-app)
 and the [visibility spec](specs/github-app-workflow-visibility.md) explain coverage.
 
-**Vulnerable Actions are a separate gap.** There is currently no general
-third-party Action version/advisory matcher or unpinned-Action detector. Imported
-GitHub code-scanning alerts can include workflow issues if another tool reports
-them, but Vulngraph's own CI use of zizmor does not scan customer workflows.
-A mutable tag, unsafe trigger, and advisory-confirmed vulnerable Action are
-different findings; these examples do not relabel one as another.
+**Vulnerable Actions are a separate gap.** Vulngraph flags unpinned Actions (`github-workflow-unpinned-action`), but has no general third-party Action version/advisory matcher. Imported GitHub code-scanning alerts can include workflow issues if another tool reports them, and Vulngraph's own CI use of zizmor does not scan customer workflows. A mutable tag, unsafe trigger, and advisory-confirmed vulnerable Action are different findings; these examples do not relabel one as another.
 
 `LIMIT` bounds returned paths, not the amount of graph traversal. Add a specific
 repository ID to the first `MATCH` for a large installation.

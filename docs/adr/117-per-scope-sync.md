@@ -1,26 +1,21 @@
 # ADR 117 — Per-scope sync jobs and shared API rate budgets
 
-**Status:** proposed (2026-12-27) · alongside ADR 002 (job lanes) and ADR 087 (no autonomous
+**Status:** accepted (2026-12-27) · alongside ADR 002 (job lanes) and ADR 087 (no autonomous
 remediation; nothing here writes to a cloud)
 
 ## Context
 
-One connector sync is one River job: it collects every scope of the connector (an AWS account's
-regions and its global services, every repository of a GitHub installation) inside one 30-minute
-job, of which collection gets 20 minutes, and then writes the result. Measured on a production
-instance (CloudWatch `connector sync phases` and `github: sweep phases`, 2026-12-26 and 27):
+Previously, one connector sync was one River job: it collected every scope of the connector (an AWS
+account's regions and global services, or every repository of a GitHub installation) inside a single
+30-minute job (20-minute collection budget) before writing the result:
 
-- **GitHub.** The largest installation has 1,044 repositories. Each periodic sync runs 21 to 25
-  minutes and ends "collection exceeded its time budget (20m0s); 805 scopes not read", in every one
-  of the runs looked at. It is latency-bound, not rate-bound: a sync makes about 1,700 REST and 700
-  GraphQL calls and ends with 13,700 of 15,000 core calls left. The source scan alone took 869 to
-  1,188 seconds.
-- **AWS.** The largest account (34 scopes: 33 regions and global services) collects in 363 to 457
-  seconds, and that is the sum of its per-region times: the region loop is sequential. Regions take
-  from 1.4 seconds (ca-central-1) to 61 seconds (eu-west-1, us-east-2); global services take 49 to
-  54 seconds; an unreachable me-south-1 costs 21 seconds of probes on every sync. Analysis
-  (CIEM) adds 50 to 86 seconds and the write 4 to 11.
-- With two sync tasks, one connector is still one job on one task.
+- **GitHub.** Large installations (hundreds to thousands of repositories) are latency-bound rather
+  than rate-bound: sequential source/SBOM/workflow reads hit the 20-minute collection budget with
+  most repositories unread even while primary GitHub API rate-limit headroom remains high.
+- **AWS.** Multi-region accounts run their region loop sequentially, so total collection time is
+  the sum of every region plus global services rather than the slowest scope.
+- **Worker pools.** Even with multiple sync workers running, one connector could execute only as
+  one job on one worker.
 
 ## Decision
 
@@ -107,7 +102,7 @@ instance (CloudWatch `connector sync phases` and `github: sweep phases`, 2026-12
 A connector's partial streak makes its whole cloud stale for compliance, so one region's gap
 withholds every control. Two cases differ:
 
-- **Unreachable for environmental reasons** (an egress rule blocks me-south-1). This is already a
+- **Unreachable for environmental reasons** (e.g. an egress rule blocks an opt-in region). This is already a
   stated exception: a region unreachable for more than 24 hours is `ExcludedUnreachable`, a sync
   whose only gap it is is not partial (`gapOnly`), and every assessment names it. Nothing changes.
 - **A gap confined to some scopes** (one service denied in one region, a timeout in another). This
@@ -119,9 +114,9 @@ withholds every control. Two cases differ:
 
 ## Consequences
 
-- AWS collection becomes the slowest unit rather than the sum of all of them. A 1,044-repository
-  GitHub installation is 21 batches of about four minutes each, six at a time: one run of about
-  15 to 20 minutes reads it in full, where one job read about 240 repositories before its budget.
+- AWS collection time approaches the slowest unit rather than the sum of all regions. Large GitHub
+  installations split into 50-repository batches (up to six in flight) so a single run finishes in
+  full within the 45-minute budget instead of rotating across multiple periodic syncs.
 - A connector's state now spans jobs, in Postgres. A spool row lives only while its run is open.
 - The `SyncConnectorArgs` unique slot is held by a snoozed coordinator for the whole run, so a
   CloudTrail probe during a run is found again by the next tick after it.

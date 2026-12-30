@@ -136,7 +136,6 @@ jobs:
             [ -e "$f" ] || continue
             case "$(basename "$f")" in
               assets-internet-facing-dark.png) cp "$f" "$out/docs/images/"; cp "$f" "$out/website/assets/assets.png" ;;
-              supply-chain-dark.png) cp "$f" "$out/docs/images/"; cp "$f" "$out/website/assets/supply-chain.png" ;;
               *) cp "$f" "$out/docs/images/" ;;
             esac
           done

@@ -1,6 +1,6 @@
 # ADR 008 — No monitoring/error-tracking stack
 
-**Status:** superseded by [ADR 037](037-observability.md) (2026-07-06) — a
+**Status:** superseded in part by [ADR 037](037-observability.md) (2026-07-06) — a
 vendor-neutral, env-gated `/metrics` endpoint and OTLP tracing were added. The
 error-tracking-stack rejection (no Sentry/GlitchTip) still stands; only the
 "no metrics endpoint, no tracing libraries" clause is reversed.

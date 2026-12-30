@@ -1,5 +1,7 @@
 # Project graph asset fields before aggregation and transport
 
+> **Historical engine note:** Measured before [ADR 101](../adr/101-native-graph-engine.md) under the former cgo graph engine's memory governor (`GOMEMLIMIT` deducted a 1,280 MiB native buffer pool). The ClickHouse source query and projection still apply, while the worker memory-governor math now follows ADR 101 (`internal/memlimit`).
+
 `ListAllForSync` now projects the graph's requested metadata keys and omitted
 Tags before latest-row aggregation and native-protocol encoding. Previously the
 Go decoder discarded these fields after ClickHouse and the driver had already

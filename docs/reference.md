@@ -22,12 +22,10 @@ To understand the code, start here, in this order:
 3. [`specs/README.md`](specs/README.md) — how a larger change can be proposed
    as a short spec before implementation; a durable decision earns an entry
    in `adr/`.
-4. [`connector-sdk.md`](connector-sdk.md) — how to add a collector, check or
-   scanner in-tree (a source change plus its registration, which the guide
-   locates for each: a scanner registers in two pods). To feed
-   findings from an external tool without code changes, use
-   `POST /api/scans/import`; to feed a VM's installed packages from your
-   own scanner, see [`iam/byoa-inventory.md`](iam/byoa-inventory.md).
+4. [`connector-sdk.md`](connector-sdk.md) — how to add a collector or check
+   in-tree (a source change plus its registration, which the guide locates for
+   each). To feed a VM's installed packages from your own scanner, see
+   [`iam/byoa-inventory.md`](iam/byoa-inventory.md).
 
 ## Reference
 
@@ -40,8 +38,9 @@ To understand the code, start here, in this order:
 - [`connector-change-events.md`](connector-change-events.md) — refresh a connector from signed provider
   change notifications.
 - [`iac-plan.md`](iac-plan.md) — send a Terraform plan from CI and fail the build on posture findings
-- [`runtime-events.md`](runtime-events.md) — send Falco or Tetragon events to Vulngraph and see them
-  on the workload they happened on.
+- [`runtime-events.md`](runtime-events.md) — send Falco, Tetragon, Sysdig Secure
+  or GuardDuty EKS runtime events to Vulngraph and see them on the workload they
+  happened on.
 - [`../ROADMAP.md`](../ROADMAP.md) — where the project is heading, and what it will not do.
 - [`faq.md`](faq.md) — short answers on write access, LLMs, egress, freshness and what it is not.
 - [`known-limitations.md`](known-limitations.md) — gaps that affect what

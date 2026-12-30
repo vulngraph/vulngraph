@@ -1,6 +1,6 @@
 # ADR 071 — The worker memory budget: GOMEMLIMIT bounds Go, the cgroup kills the process
 
-**Status:** accepted (2026-08-04) · amended 2026-08-09 (`malloc_trim`), 2026-08-19 (file-backed Ladybug; engine footprint), 2026-08-21 (arithmetic re-derived; budget against the peak)
+**Status:** superseded in part by [ADR 101](101-native-graph-engine.md) (accepted 2026-08-04; amended 2026-08-09, 2026-08-19, 2026-08-21 — LadybugDB's cgo buffer pool, `MALLOC_ARENA_MAX` and `malloc_trim` are gone; the native Go graph sits inside `GOMEMLIMIT`, and `internal/memlimit` now subtracts `MEM_RESERVE_MIB` plus the IaC sandbox child-process reserve `IAC_SANDBOX_MEMORY_MIB`)
 
 ## Context
 

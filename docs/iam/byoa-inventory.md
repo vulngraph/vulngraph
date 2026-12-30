@@ -8,12 +8,7 @@ that path.
 
 An inventory is facts about one existing VM. It is never a finding, and Vulngraph never takes your
 word that the machine is clean: it matches the packages against its own advisory sources, and it
-decides for itself whether the list is believed.
-
-| If your tool emits | Use |
-| --- | --- |
-| CVE findings (OpenVAS, Qualys, Burp, your own) | `POST /api/scans/import` ([capabilities](../capabilities.md#scanning)). Admin session only. |
-| Installed packages of a VM | This page: `PUT /api/assets/{id}/package-inventory`. |
+decides for itself whether the list is believed. Submit packages via `PUT /api/assets/{id}/package-inventory` or the `submit_package_inventory` MCP tool.
 
 ## Create the key
 

@@ -183,7 +183,8 @@ AWS managed policies can too; see the last item):
   | `ecs:DescribeTaskDefinition` (`ecs.go`, `ecs_taskdef.go`, `ecs_secrets.go`) | Container environment variables | Names of secret-looking plaintext variables, to flag them; the ARNs of the secrets a container is handed (`secrets[].valueFrom`), which are references, not values |
   | `codebuild:BatchGetProjects` (`codebuild.go`) | Project environment variables | Names of plaintext AWS-credential variables, to flag them |
   | `elasticbeanstalk:DescribeConfigurationSettings` (`elasticbeanstalk.go`) | Every option setting, including environment properties, read into memory | Three platform options (health reporting, managed actions, log streaming) |
-  | `lambda:ListFunctions` (`lambda.go`) | Function environment variables | None |
+  | `lambda:ListFunctions` (`lambda.go`) | Function environment variables | Names of secret-bearing plaintext variables (`plaintext_secret_env`), never values |
+  | `ec2:DescribeInstanceAttribute` (`instances_userdata.go`) | EC2 instance user data | Rule name and SHA-256 fingerprint pairs (`userdata_secrets`), never values |
   | `cloudformation:DescribeStacks` (`cloudformation.go`) | Stack parameters other than `NoEcho` ones | None |
   | `sagemaker:DescribeModel` (`sagemaker.go`) | Container environment variables | None |
   | `apigateway:GET` on stages (`apigateway_stages.go`) | Stage variables | None |
@@ -197,8 +198,7 @@ AWS managed policies can too; see the last item):
   The role also allows `states:DescribeStateMachine` to return state machine
   definitions, but `stepfunctions.go` requests metadata only, so the
   collectors never receive them. Calls no collector makes but the role is
-  allowed include EC2 instance user data (`ec2:DescribeInstanceAttribute`) and
-  CloudFormation templates (`cloudformation:GetTemplate`). Vulngraph stores
+  allowed include CloudFormation templates (`cloudformation:GetTemplate`). Vulngraph stores
   none of these values, but anyone holding the hub role or the worker's
   credentials can read them across every member account. Check the current
   policy versions in IAM for the exact action list.

@@ -3,12 +3,10 @@
 The critical-edge source query uses existing storage order to release aggregation
 state incrementally, with a 4 MiB aggregation block target and 4,096-row input
 blocks. The input-block comparison below extends the original measurements.
-A query-local 4 MiB aggregation block bound was necessary:
-enabling ordered aggregation with its default 50 MB block target increased the
-100,000-edge fixture peak from 93.8 MB to 162.8 MB (unverified: not in the
-compact results). That failed candidate is retained outside the repository. The bulk-edge query, all five grouping columns, latest property
-selection, freshness predicate, security-group membership filter and uncapped
-critical result remain unchanged.
+The query-local 4 MiB aggregation block bound prevents ClickHouse's default 50 MB
+ordered-aggregation block target from inflating peak query memory. The bulk-edge
+query, all five grouping columns, latest property selection, freshness predicate,
+security-group membership filter and uncapped critical result remain unchanged.
 
 ## Reproducible query guard
 
@@ -39,27 +37,6 @@ unchanged within each size. The small fixture incurs extra memory and latency;
 the 100,000-edge case also has a latency cost and narrow memory headroom. The
 fixed critical-query ceilings are 64 MiB at 5,000/100,000 edges and 512 MiB at
 one million. Timing on shared CI is informational, not a wall-clock gate.
-
-## Concurrent source replay
-
-**Unverified:** the figures in this section have no compact results file in the
-repository; they come from retained local artifacts that were not re-checked.
-
-Three additional production-reader replays on a retained million-asset fixture
-return byte-identical sorted asset and edge fields to the historical control.
-With an additional historical edge copy, the new critical-query peaks are
-91.6–94.5 MB; all three source operations complete. The historical control's
-maximum was 816.2 MB. Combined source median is 7.832 s versus 7.481 s, so this
-is not a whole-loader latency improvement. The historical and current clones
-scan 2,091,828 and 2,087,732 critical-input rows respectively: startup merges
-changed physical work despite identical logical output. These separate replays
-validate concurrent correctness and budget compliance, not a perfectly matched
-causal comparison. The alternating isolated guard above has equal read counts.
-
-Source windows exclude oracle encoding, but its file cache and earlier Go
-allocations can survive into later windows. No total-worker footprint reduction
-is inferred. There is no concurrent ingestion or native graph construction in
-this replay.
 
 ## Reproduction and regression protection
 

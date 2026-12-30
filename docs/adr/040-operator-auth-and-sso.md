@@ -21,12 +21,7 @@ mechanisms exist in code. The pieces:
   (`executor.ErrBypassAuth`, 403) and audit rows written under it name `admin@internal`.
 - **Roles** — `admin` / `analyst` / `viewer`, enforced on write handlers via `auth.RequireRole`
   and re-checked in the MCP write tools by session role (ADR 015).
-- **A2A / agents** — external agents authenticate with `Authorization: Bearer gph_<key>` (scopes
-  `read`/`write`/`admin`), the same REST + MCP surface a human uses (ADR 011/015). Executor
-  actions, respond decisions, suppressions and MCP/chat live cloud reads (`mcp.live_read` /
-  `chat.live_read`) are written to `audit_events`. Other writes (connectors, API keys, users and
-  roles, saved queries, notify channels) and ordinary read calls leave no `audit_events` row; they
-  get only OpenTelemetry request spans, when OTLP export is configured.
+- **A2A / agents** — external agents authenticate with OAuth (`MCP_OAUTH_ISSUER`, ADR 106), federated tokens (ADR 100), or `Authorization: Bearer gph_<key>` (scopes `read`/`write`/`admin`), the same REST + MCP surface a human uses (ADR 011/015). Security-sensitive writes (executor actions, respond decisions, suppressions, connector/key/user/channel changes, live cloud reads) are written to `audit_events`; ordinary read calls leave no `audit_events` row and get only OpenTelemetry request spans when OTLP export is configured.
 
 What was missing: a single enterprise SSO story. Google-only sign-in blocks organizations
 standardized on Okta/Entra, and there is no per-action-beyond-role or per-team data scoping.

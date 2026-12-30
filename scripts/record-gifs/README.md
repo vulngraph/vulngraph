@@ -68,8 +68,7 @@ gh workflow run record-screenshots.yaml -R vulngraph/vulngraph --ref main -f cli
 `stills.mjs` saves the docs and website screenshots of single screens (`STILLS` names each one: the
 page, the steps of a `clips.mjs` scene, and the layout height or `full`) at a 1280 px layout and 2x pixels,
 without the pointer. It changes no state and needs no LLM. The workflow also copies
-`assets-internet-facing-dark` and `supply-chain-dark` to the website's `assets/assets.png` and
-`assets/supply-chain.png`.
+`assets-internet-facing-dark` to the website's `assets/assets.png`.
 
 ```sh
 COOKIE=/tmp/vulngraph-cookie OUT_DIR=stills node stills.mjs                 # all of them

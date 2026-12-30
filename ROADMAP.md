@@ -9,15 +9,13 @@ and what it gets wrong is in [`docs/known-limitations.md`](docs/known-limitation
 
 The goal is a self-hosted security graph alternative for teams evaluating infrastructure
 graphs and commercial CNAPPs: inventory, identity, vulnerabilities, exposure, code and change history
-connected in one living map. Fast updates after a change and low operating cost are priorities.
-People and agents should be able to investigate through read-only access, with evidence for each
-answer and an explicit account of what is stale, missing or only modeled. Human-approved remediation
-is an optional layer.
+in one graph. Fast updates after a change and low operating cost are priorities.
+People and agents investigate through read-only access, with evidence for each
+answer and explicit reporting of what is stale, missing or only modeled. Human-approved remediation
+is optional.
 
-Efficiency means low work per observed change and per useful investigation, measured together with
-correctness and time to a usable graph. It does not mean making an LLM inspect every asset. The current
-Go, ClickHouse, Postgres and native graph stack remains the implementation; a language rewrite is not
-an established performance improvement. See
+Efficiency means low work per observed change and per investigation, measured alongside
+correctness and time to a usable graph, without making an LLM inspect every asset. See
 [inference cost controls](docs/llm-providers.md#controlling-inference-cost).
 
 | Area | Today | Gap to close |
@@ -30,8 +28,8 @@ an established performance improvement. See
 | Data (DSPM) | Sensitive-store ranking by exposure | Deeper classification |
 | Code to cloud | Repository to service to image to package | More deployment sources |
 | Freshness | Scheduled sync, GitHub webhooks, [signed change notifications](docs/connector-change-events.md) from GCP Pub/Sub, Azure Event Grid or your own sender, an AWS queue that refreshes one EC2 security group after a rule change, refreshes an assistant can request, and drift analysis of what changed | Refreshing one resource for more than security groups, and a measured time from a cloud change to a visible graph |
-| Runtime context | Falco and Tetragon events from your own forwarder, attached to Kubernetes workloads, pods and clusters, shown on asset pages and to assistants as sampled context ([docs](docs/runtime-events.md)) | Tracee, and using runtime evidence in scoring (below) |
-| Agents | MCP endpoint with an estate overview, one-call resource investigations, suppression state, notes and refresh requests; MCP clients connect with OAuth (Vulngraph as the authorization server, [ADR 106](docs/adr/106-mcp-oauth.md)) or application-role API keys, optional workload-identity sign-in for agents, live verification, advisory drift analysis. Agents propose fixes for a person to decide, revise them, ask other agents for second opinions, work a queue people hand them, and carry out approved fixes (on AWS in a session limited to that action and resource) ([ADR 104](docs/adr/104-agent-proposals-and-queue.md)). Keys and agent identities can be limited to some MCP tools and some cloud accounts, enforced in the graph engine and every tool open to them ([ADR 105](docs/adr/105-agent-tool-and-account-limits.md)). What an agent writes is stored as proposed until a person confirms it | Delegation to an organisation's own IdP as the MCP authorization server, account limits on the remaining tools and durable investigation runs; general runtime remains [proposed](docs/adr/085-agent-runtime.md) |
+| Runtime context | Falco, Tetragon, Sysdig Secure and GuardDuty EKS runtime events attached to Kubernetes workloads, pods and clusters as sampled context, with opt-in `RUNTIME_EVENT_FINDINGS=critical` alert-only findings ([docs](docs/runtime-events.md)) | Tracee, and using runtime evidence in scoring (below) |
+| Agents | MCP endpoint with OAuth ([ADR 106](docs/adr/106-mcp-oauth.md)), workload-identity sign-in or scoped API keys (`allowed_tools`, `allowed_accounts`, `allowed_skills`; [ADR 105](docs/adr/105-agent-tool-and-account-limits.md)), live verification, proposals and human approval queue ([ADR 104](docs/adr/104-agent-proposals-and-queue.md)), and proposed-until-confirmed team knowledge | Delegation to an organisation's own IdP as the MCP authorization server, account limits on the remaining tools and durable investigation runs; general runtime remains [proposed](docs/adr/085-agent-runtime.md) |
 | AI | Optional providers, plain-English queries, chat, fix proposals, reasoning cache and usage budgets | Validate cheaper models by task, measure quality beyond small golden sets, and keep agent memory separate from current observations |
 | Performance | Measured query/source improvements and a bounded production correlator, with scoped million-asset evidence | Lower unchanged-sync write cost, bound retained collector/graph inputs and validate sustained mixed workloads |
 
@@ -43,7 +41,7 @@ an established performance improvement. See
   for missed events, permission changes and deletions.
   Measure source event → admitted job → persisted observation → usable graph, including p95/p99,
   duplicate/out-of-order delivery, bursts, throttling and recovery.
-- **Reliable answers from the living map.** Distinguish stale relationships from absent ones when
+- **Reliable answers across tables.** Distinguish stale relationships from absent ones when
   collection fails; expose coverage and source-generation information. Independent source queries and
   an atomic graph swap do not alone establish a coherent cross-table observation generation.
 - **Cost proportional to change.** Evaluate separate liveness observations and content updates before
@@ -63,17 +61,16 @@ an established performance improvement. See
 - **EKS Pod Identity.** Collect associations so attack paths continue from a pod to its role.
 - **Disk scanning, second pass.** GCP existing snapshots, an image-baseline scan shared by instances from one
   image, LVM, and data volumes. The first pass is documented in [`docs/capabilities.md`](docs/capabilities.md).
-- **Split the worker's roles.** Available on `main`: `GRAPH_LANES` (which lanes a worker process takes),
-  the remote graph (enrich and respond workers read the graph engine over RPC), graph engine replicas
-  (Helm `engine.enabled`, ECS `engine_service_enabled`), worker pools per lane (Helm and ECS `pools`) and
-  graph snapshots in S3. Next: snapshots in GCS, and sync, enrich and respond pools that autoscale, with sync
-  work split per account. Unset settings keep today's single worker. The layouts are in
-  [`docs/architecture-scaling.md`](docs/architecture-scaling.md).
+- **Split the worker's roles.** Available on `main`: `GRAPH_LANES`, remote graph RPC, graph engine
+  replicas (Helm `engine.enabled`, ECS `engine_service_enabled`), worker pools per lane (Helm and ECS
+  `pools`), per-scope AWS/GitHub sync jobs ([ADR 117](docs/adr/117-per-scope-sync.md)) and graph
+  snapshots in S3. Next: snapshots in GCS, and autoscaling sync, enrich and respond pools. Unset
+  settings keep today's single worker. Layouts: [`docs/architecture-scaling.md`](docs/architecture-scaling.md).
 
 ## Later
 
-- **Runtime evidence in scoring.** Use "this package is actually loaded" from the Falco and Tetragon
-  events Vulngraph already receives as a reachability signal. Events are context only.
+- **Runtime evidence in scoring.** Use "this package is actually loaded" from runtime events
+  (Falco, Tetragon, Sysdig Secure, GuardDuty) as a reachability signal. Events remain context only today.
 - **More identity sources** beyond Okta and Google Workspace.
 - **Quality measurement** for the model's proposals: larger evaluation sets, run in CI.
 

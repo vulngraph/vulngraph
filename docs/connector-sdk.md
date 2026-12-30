@@ -73,8 +73,8 @@ finding) holds them anyway and gains nothing from streaming.
 `internal/collect/demo` is the reference implementation. No provider collector streams
 yet.
 
-Existing collectors under `internal/collect/` (`aws`, `gcp`, `azure`, `github`,
-`kubernetes`, `okta`, `google`) are the reference implementations. Keep the provider SDK
+Existing collectors under `internal/collect/` (`aws`, `gcp`, `azure`, `oci`, `github`,
+`kubernetes`, `okta`, `google`, `cloudflare`, `demo`) are the reference implementations. Keep the provider SDK
 behind an unexported interface so the mapping logic is unit-tested without network calls.
 
 Nothing is deleted on that evidence today. The forget service

@@ -12,9 +12,6 @@ it still fails the 1.5-s p95 comparison guard. That is one measured
 configuration for that workload, not a recommendation for an estate. Workers,
 Postgres, scanners and storage need separate budgets.
 
-**One live measurement.** On one deployment, during a logic-version re-score (peaking at 2,585 a minute), enrichment ran at about 3,120 findings a minute with ClickHouse using about 2.3 of its 4 cores ([Logic re-scores are budgeted](../architecture-scaling.md#logic-re-scores-are-budgeted)).
-That is one estate on one day, not a requirement.
-
 ## Describe the estate
 
 Record these values before choosing a size. Connector count alone is insufficient:

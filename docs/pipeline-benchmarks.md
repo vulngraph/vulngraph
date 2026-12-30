@@ -175,8 +175,8 @@ PERF_CONNECTOR_MAX=1000 PERF_SOAK_SECONDS=300 \
 
 The optional soak adds actual River consumers at the production queue concurrency
 for sync, enrichment, correlation and graph rebuilds. It replays the collected
-fixtures through the production workers, four local enrichment sources and 24
-correlation rules (the 25 production rules less CI access). Every wave changes 1% of asset and edge properties. It waits
+fixtures through the production workers, five local enrichment sources and 24
+correlation rules (the 26 production rules less `ciAccessRule` and `LoadBalancerRouting`). Every wave changes 1% of asset and edge properties. It waits
 for those queues to drain, then requires the database backlog of findings still
 awaiting enrichment to be empty.
 The production admission path creates one durable backfill job when work is

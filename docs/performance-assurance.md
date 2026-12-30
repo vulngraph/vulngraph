@@ -16,16 +16,12 @@ The target is evidence-backed coverage of every critical workload and at least
 an engineering coverage target, not a statistical claim that there is a 90%
 probability of having no remaining performance problems.
 
-Current accepted coverage under inventory (`workloads.json`) revision `2026-11-28.1`: **0 / 1,090 (0%)**
-for each small/target/stress native Linux AMD64/ARM64 combination; **0 / 113**
-critical families accepted. This is full-profile acceptance accounting, not a claim
-that no workloads have been tested or no improvements have shipped. The [versioned inventory and budgets](performance/README.md)
-now establish the initial denominator and reconciliation guard. No prior result
-yet satisfies every required scenario under those profiles. Existing synthetic coverage
-includes representative connector collection, sync, storage, enrichment,
-correlation, graph refresh and worker recovery. Those results apply to their
-recorded scenarios, datasets and machines; they do not certify every endpoint,
-connector service family or production workload.
+Current accepted full-profile coverage under `docs/performance/workloads.json`: **0 / 1,135 (0%)**
+across all six small/target/stress native Linux AMD64/ARM64 combinations; **0 / 119**
+critical families accepted (303 families total: 296 unmeasured, 7 partial, 0 covered).
+Component measurements linked in [performance/README.md](performance/README.md) pass their
+own scoped checks, but no family has yet completed every required scenario under the full
+deployment profiles.
 
 To count a workload as covered, it must pass its correctness and performance
 budgets across its required scenarios, with retained evidence. A unit test, code
@@ -117,7 +113,7 @@ their applicability. Passing CI does not establish a project-wide denominator.
 | PERF-03/04 | Narrow finding-page reads and selected service reads have measured results. | General asset inventory and dashboard summary/cluster/facet/identity/posture/drift costs remain open. Establish baseline query plans, exact outputs and concurrent-ingest costs next. |
 | PERF-05 | Repeated graph builds include a fixture with 20 million stored package memberships, 810,000 graph nodes and 1.95 million core edges; unchanged and topology-change cases were measured. | Complete dense/hub, fallback, snapshot and concurrent-read scenarios with phase and whole-process budgets. Stored package memberships are not resident graph edges. |
 | PERF-06 | Eight representative connector fixtures exercise 40 sync scenarios. | Reconcile all service families and extend latency, pagination, quota, partial-access and overlap scenarios. Mock SDK results do not measure live-provider capacity. |
-| PERF-07 | Four local enrichment sources, 24 of the 25 registered correlation rules (the soak omits CI access) and automatic backfill have persisted-output checks. | Cover remaining rule/source families, shared inputs, high fan-out and complete deferred work under load. |
+| PERF-07 | Five local enrichment sources, 24 of the 26 registered correlation rules (the soak omits `ciAccessRule` and `LoadBalancerRouting`) and automatic backfill have persisted-output checks. | Cover remaining rule/source families, shared inputs, high fan-out and complete deferred work under load. |
 | PERF-08/09 | Existing sustained tests exercise selected service calls. External feeds, scans and LLM work are not consumed by those tests. | Measure external processing separately and add actual HTTP/MCP/browser traffic; service-call latency does not close these items. |
 | PERF-10/11 | Fresh synthetic datasets and repeated runs with at least five minutes of sustained work exist. | Add aged datastore profiles, maintenance interference, saturation/recovery and the 24-hour mixed target-load soak. Seeded history and short runs do not establish elapsed-soak evidence. |
 | PERF-12 | Worker restart, retry and graph rebuild checks pass for existing fixtures. | Complete datastore-outage, cold-start, large backlog drain and aged upgrade/migration scenarios with independent final-state readback. |
@@ -305,20 +301,13 @@ newer observation restores a deleted identity. Proof-read failures are errors,
 not empty results. This check does not replace ephemeral-expiry policy or make
 raw retained relationship rows disappear.
 
-The three-node, three-repeat replay measures the cost of that correctness check:
-explore median 8.47 → 19.99 ms and blast median 14.99 → 26.74 ms, each adding
-three bounded Postgres proof lookups and two ClickHouse observation reads.
-These are small-fixture costs, not tail-latency or scaling guarantees; they are
-unverified here because no results file for this replay is in the repository. The
-mixed-provider synthetic harness now includes cross-scope relationships,
+The mixed-provider synthetic harness now includes cross-scope relationships,
 round-robin provider admission, and complete/partial/deletion/reappearance waves.
 Its 5,000-asset replay passed all six waves. The million-asset diagnostic at that
 source revision failed the then-current 600,000-relevant-asset breaker before
 completing a wave. Two graph-source reads also failed ClickHouse memory limits.
-Those failed runs are retained. Later source-reader and bounded-correlation
-changes below complete a million-asset mixed/native cohort; the old breaker is
-not the current production path. Neither the failed diagnostic nor the later
-synthetic Collect results establish live-provider capacity.
+Later source-reader and bounded-correlation changes below complete a million-asset
+mixed cohort; the old breaker is no longer the production path.
 
 
 **Historical source-reader stage, before bounded correlation:** the
@@ -371,14 +360,13 @@ At 100,200 assets, three exact-output pairs reduce sampled correlation RSS from
 Three explicitly sized million-asset passes produce exactly 2,002,600 relationships;
 the old reader refuses that input. The earlier smaller-index refusal is retained.
 
-One current-source integrated million-asset cohort completes six lifecycle waves,
-8,995 reads, native COPY/BFS and ordinary enrichment scheduling with no application
+One integrated million-asset cohort (recorded before ADR 101 on the former cgo graph engine)
+completes six lifecycle waves, 8,995 reads and ordinary enrichment scheduling with no application
 SQL exceptions or failed job attempts. All 10,392 expected static severity factors
 are current by 745.78 seconds. The aligned whole-stack resident-plus-swap peak is
-8.635 GB; the worker reaches its 4 GiB RAM cap and uses swap. This supersedes the
-earlier incomplete diagnostic for this specific cohort, not its retained evidence.
+8.635 GB; the worker reaches its 4 GiB RAM cap and uses swap.
 
 Logical index/context/spool limits are not hard process-memory guarantees. All
 populated rule families, RAM-only capacity, temporary-volume enforcement, aged
-recovery, multiple replicas, the 24-hour soak and the combined 5m-finding/100m-
-membership workload remain unaccepted. Full-profile coverage credit stays zero.
+recovery, multiple replicas, the 24-hour soak, native Go graph engine replays and
+the combined 5m-finding/100m-membership workload remain unaccepted.

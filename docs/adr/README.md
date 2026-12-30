@@ -84,8 +84,8 @@ unused). A trailing "(NNN proposed: …)" is the change proposed ADR NNN would m
 | [038](038-reasoning-eval-harness.md) | Reasoning evaluation harness (golden-set gate; manual, coarse, single-sample) | amended |
 | [039](039-attack-path-narratives.md) | Deterministic attack-path narratives | accepted |
 | [040](040-operator-auth-and-sso.md) | Operator authn/authz + SSO (Okta) | partially implemented |
-| [041](041-ladybug-serve-worker-rpc.md) | Ladybug serve/worker split + internal RPC seam | amended |
-| [042](042-prompt-injection-posture.md) | Prompt-injection posture | amended by 095 |
+| [041](041-ladybug-serve-worker-rpc.md) | Ladybug serve/worker split + internal RPC seam | superseded in part by 101 |
+| [042](042-prompt-injection-posture.md) | Prompt-injection posture | amended by 095, 101 |
 | [043](043-safe-to-fix-signal.md) | "Safe to fix" signal computed at enrich time | superseded in part by 075 |
 | [044](044-must-fix-prioritization.md) | Evidence-backed "must fix" prioritization (reachability + controls + age) | amended; superseded in part by 075 |
 | [045](045-live-verification-read-only.md) | Live finding verification is read-only | accepted |
@@ -114,7 +114,7 @@ unused). A trailing "(NNN proposed: …)" is the change proposed ADR NNN would m
 | [068](068-policy-scope-and-liveness-semantics.md) | Policy scope/deny semantics, and liveness vs row-presence | amended |
 | [069](069-enrichment-version-full-pass.md) | Version-triggered full re-enrichment | superseded in part by 116 |
 | [070](070-identifier-harvest-ownership.md) | Map IAM-as-code by harvesting identifiers, not by per-tool parsers | accepted |
-| [071](071-worker-memory-budget.md) | The worker memory budget: GOMEMLIMIT bounds Go, the cgroup kills the process | amended |
+| [071](071-worker-memory-budget.md) | The worker memory budget: GOMEMLIMIT bounds Go, the cgroup kills the process | superseded in part by 101 |
 | [072](072-cluster-identity-is-discovered-not-configured.md) | A cluster's identity is discovered, not configured | accepted |
 | [073](073-connector-force-resync.md) | Force a connector to resync from scratch | proposed |
 | [074](074-ladybug-rebuild-gate-is-a-content-digest.md) | The Ladybug rebuild gate is a content digest, not a version counter | amended |
@@ -139,7 +139,7 @@ unused). A trailing "(NNN proposed: …)" is the change proposed ADR NNN would m
 | [093](093-requirement-level-compliance-frameworks.md) | Compliance frameworks are rolled up per requirement | amended by 111 (110 proposed: superseded in part) |
 | [094](094-node-posture-reader.md) | Kubernetes control-plane and node posture without new privileges | accepted |
 | [095](095-upstream-ladybugdb.md) | Run upstream LadybugDB, unmodified | superseded by [101](101-native-graph-engine.md) |
-| [096](096-opt-in-vm-disk-scanning.md) | Opt-in VM disk scanning, and the one cloud write it needs | accepted |
+| [096](096-opt-in-vm-disk-scanning.md) | Opt-in VM disk scanning, and the one cloud write it needs | amended |
 | [097](097-retire-external-scanning.md) | Retire active external scanning; preserve opt-in disk inventory | accepted |
 | [098](098-precise-storage-versions.md) | Precise storage versions and verified resumable upgrades | accepted |
 | [099](099-runtime-events-from-existing-sensors.md) | Runtime events from sensors customers already run, kept as context | superseded in part by 103 |
@@ -160,5 +160,5 @@ unused). A trailing "(NNN proposed: …)" is the change proposed ADR NNN would m
 | [114](114-correctness-reports-and-truth-cases.md) | Correctness reports and truth cases: "this answer is wrong", pinned and re-checked | accepted |
 | [115](115-enrich-state-in-memory.md) | Enrich state in memory: ClickHouse names the version, the projection supplies its content | partially implemented |
 | [116](116-per-field-logic-versions.md) | Per-field logic versions: a fix re-scores only what it can change | accepted |
-| [117](117-per-scope-sync.md) | Per-scope sync jobs and shared API rate budgets | proposed |
+| [117](117-per-scope-sync.md) | Per-scope sync jobs and shared API rate budgets | accepted |
 | [118](118-invariant-suite.md) | The invariant suite: every read surface says what it measured | accepted |

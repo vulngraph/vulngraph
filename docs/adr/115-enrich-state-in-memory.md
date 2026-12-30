@@ -1,26 +1,23 @@
 # ADR 115 — Enrich state in memory: ClickHouse names the version, the projection supplies its content
 
-**Status:** partially implemented (proposed 2026-12-26, revised the same day after review; the per-page reads and the `synced_at` index are built, the store is not) · alongside ADR 095 (the graph
-engine) and ADR 071 (engine memory)
+**Status:** partially implemented (proposed 2026-12-26, revised the same day after review; the per-page reads and the `synced_at` index are built, the store is not) · alongside [ADR 101](101-native-graph-engine.md) (the graph
+engine) and ADR 071 (worker memory budget)
 
 ## Context
 
 An enrich page (up to 128 findings) hydrates its findings from ClickHouse with read-own-writes, so
 it scores the row the sync just wrote. The hydrate reads every column, and `findings` keeps
-8,192-row granules ordered by `(source, id)`. A page's ids are hashes, so they land in most
-granules of their source, and the page decodes those granules whole: a production `vm_vuln` page
-of 52 findings read 80.6 MB. A page's bytes therefore grow with its source, not with the page. At
-10 times today's estate (about 1.2 million findings) a page would read roughly 600 MB.
+8,192-row granules ordered by `(source, id)`. A page's ids are hashes, so they land across most
+granules of their source and the page decodes those granules whole — read bytes scale with the
+source's total size rather than with the page size.
 
-Measured after #417 (production, 13:23 to 13:37 UTC on 2026-12-26, 13,284 findings scored), the
-enrich path read 16.1 MB and 65 CPU ms of ClickHouse per scored finding. The largest part, 7.0 MB,
-was the drift check counting a resource's privesc findings once per finding; that and the
-per-finding exposure read are now read once per page or slice. The hydrates were most of the rest:
-3.9 MB (`BySourceIDs`), 3.1 MB (`ByIDs`, mostly outside the page) and 0.2 MB (`Get`).
+On large estates, per-finding ClickHouse reads and full-row hydrates dominate enrichment database
+load. The per-finding privilege-escalation count and exposure reads have already been moved to
+once-per-page/slice reads; finding hydration (`BySourceIDs`, `ByIDs`, `Get`) remains the main
+source of read amplification.
 
-Every row of one `Upsert` carries one `synced_at`, and a sync re-records every finding it observes:
-81,496 of 118,398 findings got a new row in one 15-minute window. Versions change every sync;
-content seldom does.
+Every row of one `Upsert` carries one `synced_at`, and a sync re-records every finding it observes.
+Versions advance on every sync even when finding content is unchanged.
 
 ## Decision
 
@@ -32,12 +29,12 @@ The engine process holds a projection of the current row of every finding, keyed
    `first_detected_at` of its findings, and their `finding_enrichment` outputs.
 2. **The projection supplies the content of exactly that version.** A row is served only for an
    exact `(source, id, synced_at)` match; anything else is a miss, hydrated from ClickHouse as
-   today. `Upsert`, the only production writer, keeps one row per identity per call and never
+   today. `Upsert`, the only writer, keeps one row per identity per call and never
    repeats a `synced_at` for one repo, one per process (`TestUpsertVersionsNeverRepeat`), so a
    version names one row and a stale projection costs bytes, never a wrong score.
 3. **Build in pages, in place.** By source in `(source, id)` key order, 4,096 findings a page with
    in-order aggregation, rows stamped with the build's generation and older ones dropped at the end:
-   no single `GROUP BY` over the table (578 MB of ClickHouse memory today, about 5.8 GB at 10x) and
+   no single `GROUP BY` over the whole table and
    no second copy. A whole build runs at start, on a projection schema change, and daily.
 4. **Refresh by delta, watermarked by ClickHouse's clock.** `synced_at` is a writer's clock taken
    before an insert that may take its 5-minute write budget, so `max(synced_at)` is never the

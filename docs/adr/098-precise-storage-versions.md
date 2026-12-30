@@ -1,6 +1,6 @@
 # 098: Precise storage versions
 
-Status: Accepted
+**Status:** accepted
 
 Inventory and finding updates must remain distinguishable when two writes occur
 within a second. ReplacingMergeTree version timestamps use `DateTime64(9)`;

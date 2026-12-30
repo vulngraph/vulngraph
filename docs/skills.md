@@ -138,5 +138,5 @@ agent](agent-access.md#limit-an-agent-to-some-tools-or-accounts)). Omit it and t
 every enabled skill; set it and the key sees and loads only those, and the others read as absent.
 A name need not be installed yet. Skills hold no estate data, so an account-limited key may use
 `list_skills` and `get_skill`, and gets only the skills in its list (or all, when it has no list).
-A skill limit alone makes the key limited: it works only on `POST /api/mcp`. A skill limit alone makes the key limited: it works only on `POST /api/mcp`. The limit is set when the key is created. It applies to API keys; agent identities and MCP OAuth
+A skill limit alone makes the key limited: it works only on `POST /api/mcp`. The limit is set when the key is created. It applies to API keys; agent identities and MCP OAuth
 grants load every enabled skill.

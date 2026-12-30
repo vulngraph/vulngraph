@@ -227,10 +227,9 @@ For example, after a live describe shows a change to SSH ingress:
    A retryable job still has work to do. A discarded or cancelled stage needs
    investigation. Status is available while River retains the job records.
 3. At `worker_graph_ready`, query the findings and relevant relationships
-   again. This confirms the worker synchronized its graph after the partial
-   correlation. A separate serving replica can lag, and derived edges retain
-   their normal freshness and retirement rules. `graph_disabled` means the
-   deployment has no worker graph. `unconfirmed` means a completed job lacked
+   again. This confirms the live graph engine replicas synchronized after the partial
+   correlation; derived edges retain their normal freshness and retirement rules.
+   `graph_disabled` means the deployment has no worker graph. `unconfirmed` means a completed job lacked
    the evidence needed to confirm its successor or publication. `unavailable` means
    the corresponding job record could not be found.
 
@@ -264,8 +263,7 @@ discrepancies. A `busy` response means retry later for a tracked observation.
 If the collector reports incomplete inventory, the receipt ends at
 `partial_inventory`. Check connector health and permissions before retrying.
 A graph-disabled deployment ends at `graph_disabled`. At `worker_graph_ready`,
-query the finding and relationship again. A separate serving replica can lag.
-A graph rebuild that rejects an unexpected drop in inventory retains the previous
+query the finding and relationship again. A graph rebuild that rejects an unexpected drop in inventory retains the previous
 graph and the receipt stays at the graph stage for retry or investigation.
 
 For Azure, a complete NIC and subnet NSG observation can retract a VM's

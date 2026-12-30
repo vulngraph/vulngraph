@@ -1,6 +1,6 @@
 # ADR 001 — Single Go binary, single-tenant, self-hosted
 
-**Status:** accepted · amended 2026-10-23 (dormant tenancy scaffolding removed) · amended 2026-10-24 (the serve-to-worker RPC seam named in Consequences)
+**Status:** accepted · amended 2026-10-23 (dormant tenancy scaffolding removed) · amended 2026-10-24 (the serve-to-worker RPC seam named in Consequences) · amended by [ADR 101](101-native-graph-engine.md) (`GRAPH_RPC_*` env vars, no serve replica, `GRAPH_LANES` worker pools and replicated engine)
 
 ## Context
 

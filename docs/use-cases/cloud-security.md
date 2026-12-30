@@ -25,9 +25,11 @@ The core inventory, CSPM checks, graph traversal and deterministic scoring run w
 
 ## Freshness is part of the evidence
 
-Scheduled collection is the baseline. Supported GitHub webhooks and API calls can enqueue
-earlier syncs; those events do not instantly publish a completed graph. Broader native AWS/GCP
-event ingestion remains planned work. See [keeping data fresh](../getting-started.md#5-keep-the-data-fresh).
+Scheduled collection is the baseline. CloudTrail write polling, GitHub webhooks, signed provider
+change relays (AWS, GCP, Azure, Oracle Cloud, Kubernetes, Okta, Google Workspace and Cloudflare)
+and API calls can enqueue earlier syncs; those events still run through collection and correlation
+rather than publishing an instant graph update. See [refresh on change](../connector-change-events.md)
+and [keeping data fresh](../getting-started.md#5-keep-the-data-fresh).
 
 Missing permissions, failed source reads and expired observations can affect what the map
 contains. An absent path is not proof of isolation. See the [known limitations](../known-limitations.md)

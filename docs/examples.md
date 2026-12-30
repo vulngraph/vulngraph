@@ -128,7 +128,7 @@ The installer needs a published release.
 
 ## More queries
 
-[`queries.md`](queries.md) lists 70 Cypher queries, most of them from the Graph page's 78 examples, grouped by what they answer.
+[`queries.md`](queries.md) lists 72 Cypher queries, most of them from the Graph page's 79 examples, grouped by what they answer.
 
 ## Check the graph first, then verify live
 
@@ -164,7 +164,7 @@ Query the finding and its graph path again when the worker reports ready.
 
 ## Ask the graph
 
-Everything is a node or an edge, so a question that spans tools is one query. The Graph page ships 78
+Everything is a node or an edge, so a question that spans tools is one query. The Graph page ships 79
 ready-made queries and takes plain English when an LLM key is configured. Any MCP client can run the
 same queries through `/api/mcp` and the read-only `run_cypher` tool.
 
@@ -200,11 +200,11 @@ relationships are deduplicated across rows. Beside it:
   (internet exposure, world-open ingress such as 0.0.0.0/0, KEV, encryption, admin) appears in the
   query's `MATCH` or `WHERE`; the server's checks are always shown, whatever the model said. An
   exposure question whose query filters on `exposed` is flagged too: `exposed` is 1 only for
-  confirmed exposure, so possible-tier assets are left out. For
-  example, "which IAM roles can escalate to admin" returns every `CanEscalateTo` path and says
-  "admin" was not applied: no IAM role property or loaded edge records administrator permissions
-  (policy attachments are not loaded). Admin can be expressed for Identity Center permission sets
-  (`grants_admin`, `GrantsAdmin`).
+  confirmed exposure, so possible-tier assets are left out. For example, asking for roles
+  "created last week" returns matching roles of every age and lists "created last week" under
+  Not applied because `IamRole` carries no creation timestamp; asking for admin on GCP or Azure
+  identities likewise lists admin under Not applied (`is_admin` / `admin_known` are recorded for
+  AWS IAM roles/users and Identity Center permission sets).
 
 The question stays in the box, so it can be edited and asked again, and the generated Cypher is one
 click away. A failure always says why: no LLM provider configured (400), a generated query that is

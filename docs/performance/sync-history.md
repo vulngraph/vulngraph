@@ -1,5 +1,7 @@
 # Timestamp-history reads during sync
 
+> **Historical engine note:** Measured before [ADR 101](../adr/101-native-graph-engine.md) under the former cgo graph engine's 1.75 GiB `GOMEMLIMIT` governor. The ClickHouse external-data history lookup itself is unchanged.
+
 Before writing a new asset observation, sync carries its original discovery date
 forward. Reading full payloads is unnecessary for that lookup. The timestamp
 reader now sends larger ID batches using ClickHouse's native external-data

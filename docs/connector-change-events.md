@@ -152,9 +152,8 @@ Keep periodic reads for operations without a corresponding provider event.
 Record the provider event ID/time, relay invocation and receiver response.
 Confirm that an event-triggered sync of **that connector** finished after the
 event and that the changed resource and control have their expected values.
-For graph verification, wait for the worker publication and query both paths.
-Record any separate serving replica lag. A manual refresh exercises another
-trigger; use it for diagnosis only after recording the event-only result.
+For graph verification, wait for the engine publication and query both paths.
+A manual refresh exercises another trigger; use it for diagnosis only after recording the event-only result.
 Restore the test configuration and verify the reverse change the same way.
 
 ## Adding a provider
@@ -197,11 +196,11 @@ provider delivery and replica convergence still require a deployed check.
 
 | Connector | Observation exercised | Mapped CIS control exercised |
 |---|---|---|
-| AWS | IPv4 TCP 22 ingress on a security group | AWS Foundations 7.0.0, 6.3 |
-| GCP | Internet SSH ingress on a firewall | GCP Foundation 5.0.0, 3.6 |
+| AWS | IPv4 TCP 22 ingress on a security group | AWS Foundations 7.1.0, 6.3 |
+| GCP | Internet SSH ingress on a firewall | GCP Foundation 5.0.1, 3.6 |
 | Azure | Internet SSH ingress on a network security group | Azure Foundations 6.0.0, 7.2 |
-| Kubernetes | Privileged container on a running pod | Kubernetes 2.0.1, 5.2.2 (workload evidence) |
-| Google Workspace | Active user's two-step enrollment | GCP Foundation 5.0.0, 1.3 |
+| Kubernetes | Privileged container on a running pod | Kubernetes 2.1.0, 5.2.2 (workload evidence) |
+| Google Workspace | Active user's two-step enrollment | GCP Foundation 5.0.1, 1.3 |
 | GitHub | Public repository becomes private | Product check |
 | Okta | Observed MFA enrollment changes | Inventory only |
 | OCI | Anonymous bucket reads enabled then disabled | Product check, requires the OCI collector |

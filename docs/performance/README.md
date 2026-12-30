@@ -3,17 +3,16 @@
 Tracking: [#19](https://github.com/vulngraph/vulngraph/issues/19),
 [spec](../specs/performance-assurance.md), [15-item worklist](../performance-assurance.md).
 
-`workloads.json` revision `2026-11-28.1` fixes the initial denominator: **290
-families, weight 1,090, including 113 critical families**. Every family has exact
+`workloads.json` tracks the workload denominator: **303 families, total weight 1,135,
+including 119 critical families** (296 unmeasured, 7 partial, 0 covered). Every family has exact
 entry memberships, an accountable task owner, risk rationale, scenario classes,
 budget class, status and next action. Helpers share a family; materially different
 filters, graph fallback, snapshots and mixed-load recovery are separate families.
 GitHub App/workflow and async SBOM modules are included in the reconciled inventory.
-Their synthetic fixture results are supporting evidence, not accepted full-profile credit.
 
 ```sh
-GOTOOLCHAIN=go1.26.12 go run ./cmd/perf-inventory -check
-GOTOOLCHAIN=go1.26.12 go test ./internal/perfassurance
+go run ./cmd/perf-inventory -check
+go test ./internal/perfassurance
 # Inspect the discovered entry points without assigning them to a family:
 go run ./cmd/perf-inventory
 ```
@@ -54,13 +53,13 @@ run was recorded. Use this table for current implementation status.
 | Findings and large joins | [Latest-row query rewrite](large-join-measurements.md); [5m-finding/100m-membership catch-up](catchup-capacity.md) passes the recorded larger database configuration. | Sustained mixed-pipeline capacity at that corpus size; the short database runs are not a whole-estate guarantee. |
 | Graph source reads | [Projected asset fields](graph-projection-measurements.md) and [bounded critical-edge aggregation/input blocks](critical-edge-measurements.md) reduce measured memory and allocation costs. | Dense/high-fanout native builds, retained old/new graphs, aged recovery and complete resource budgets. |
 | Graph finding signals | [Bounded signal aggregation and join](signal-rollup.md) completes three exact reads of 20m fully enriched findings with the same 2 GiB query cap and an explicit 60-second background deadline. | Cold production scoring, concurrent graph source reads, spill IO and complete dense-estate freshness. |
-| Native graph scoring | [Final-score COPY and reusable traversal buffers](native-risk-loading.md) reduce measured fresh-build and score-refresh costs at up to one million nodes. | Source SQL, snapshot-write cost, concurrent readers/ingestion and sustained resource/freshness profiles remain separate measurements. |
+| Graph scoring (historical cgo engine) | [Final-score COPY and reusable traversal buffers](native-risk-loading.md) measured on the retired cgo engine (before ADR 101). | Equivalent measurements for the current native Go graph engine (`internal/graphmem`, `internal/graphnative`). |
 | Sync history reads | [Bounded native ID batches](sync-history.md) reduce timestamp-history queries and measured 100k unchanged-sync time. | Observation/edge write amplification, provider transport, concurrent connectors and downstream freshness remain separate costs. |
 | Correlation | [Bounded source/context/output replay](../specs/bounded-correlation.md) is the production default; the former 600k row refusal is a historical control. | All populated rule families, per-rule context exhaustion, RAM-only and multi-replica capacity. |
 | Enrichment | [Durable sweep progress and continuation](../specs/enrichment-sweep-progress.md) fix cached-prefix starvation and idle gaps. The later million-asset cohort verifies every expected static severity factor. | Every graph-dependent scoring input, sustained backlog and failure recovery. |
 | Worker admission | [Shared capacity control](../worker-capacity.md) admits collection before Result allocation, coordinates heavy phases and durably defers pressure. The 5k lifecycle replay passes; the 4-GiB million-target diagnostic stays alive but cannot complete graph replacement. | Single-operation allocation bounds, completed no-swap capacity, sustained freshness and cluster-wide admission. Survival does not establish a capacity pass. |
 | Observation and lifecycle correctness | [Derived state](../specs/asset-derived-state.md) prevents stale whole-asset rewrites; proof-aware traversal excludes confirmed-deleted endpoints. | Coherent generations across source tables and broader partial-source/recovery scenarios. |
-| Mixed execution | One [million-asset cohort](../specs/bounded-correlation.md#integrated-validation-and-limits) completes six waves with native COPY/BFS, real queues and periodic enrichment. | No-swap sizing, temporary-volume enforcement, aged/multi-replica recovery, a 24-hour soak and the combined huge-corpus workload. |
+| Mixed execution | One [million-asset cohort](../specs/bounded-correlation.md#integrated-validation-and-limits) completes six waves with real queues and periodic enrichment (graph phase measured on the former cgo engine before ADR 101). | No-swap sizing, temporary-volume enforcement, aged/multi-replica recovery, a 24-hour soak and the combined huge-corpus workload on the native Go graph engine. |
 
 See [sizing](sizing.md) for the actual measured resource configurations and
 tradeoffs. Measurements recorded before [ADR 101](../adr/101-native-graph-engine.md) ran on
@@ -140,13 +139,12 @@ improvements are recorded in the linked reports. Failed runs remain in their out
 See [initial query evidence and decisions](query-measurements.md) and
 [large current-state join measurements](large-join-measurements.md).
 
-## Evidence ledger — 2026-11-27
+## Evidence ledger
 
-**Accepted coverage: 0 / 1,090 (0%) in each of the six profile/architecture
-combinations. Critical passing families: 0 / 113.** These figures describe
-accepted evidence under the new inventory, not an assertion that existing
-functions are broken. The baseline review in the worklist remains supporting
-partial evidence. No family yet passes every required scenario on these profiles.
+**Accepted full-profile coverage: 0 / 1,135 (0%) across all six profile/architecture
+combinations; critical passing families: 0 / 119.** Component measurements linked above
+pass their own scoped checks, but no family has yet completed every required scenario
+under the full deployment profiles.
 
 Reconciliation has no performance numerator: `-check` validates scope/budget
 references and rejects a manifest-only `covered` claim. Reviewed evidence reports

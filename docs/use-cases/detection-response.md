@@ -39,9 +39,6 @@ See [what is recorded](../security-hardening.md#what-is-recorded), the
 
 ## Bring an agent to the investigation
 
-External agents can query deterministic MCP tools with an application-scoped API key.
-Standard MCP OAuth, per-agent account/project data restrictions and a general continuous
-agent runtime remain roadmap items. Use [agent access](../agent-access.md) to distinguish
-current interfaces from planned capabilities before connecting an autonomous client.
+External agents can query deterministic MCP tools using OAuth (`MCP_OAUTH_ISSUER`) or a scoped API key (`allowed_tools`, `allowed_accounts`, `allowed_skills`), and propose fixes for human review. A continuous autonomous agent runtime remains out of scope. See [agent access](../agent-access.md) for current MCP capabilities and limits.
 
 [Explore the demo](../examples.md) or [review deployment hardening](../security-hardening.md).

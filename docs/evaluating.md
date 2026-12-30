@@ -147,7 +147,7 @@ The design assumes that text is hostile:
 ```sh
 git clone https://github.com/vulngraph/vulngraph && cd vulngraph
 
-gitleaks dir .                       # secrets; CI runs this on every change, with no allowlist file
+gitleaks dir .                       # secrets; CI runs this on every change (.gitleaksignore lists test fixtures only)
 grep -n '^FROM\|^USER' Dockerfile    # every base image is pinned by digest; the runtime user is nonroot
 ls scripts                           # helper scripts
 go list -m all | wc -l               # inspect the current module count

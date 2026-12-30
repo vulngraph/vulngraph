@@ -36,15 +36,7 @@ registry weight per hop, at most 4 hops and 20 nodes per walk, adding at most 30
 
 ### Sync coverage and connector health
 
-A sync has a 20-minute collection budget. An AWS sync reads its scopes (each region, plus the global
-services) least recently read first, and the order is stored in Postgres, so an account too large for
-one budget is read in full over successive syncs. Global services hold at most half the budget, or all
-but a fifth of it when they lead the sweep, so the regions always advance. IAM roles come from the
-paginated `GetAccountAuthorizationDetails` listing rather than per-role calls. Each region is probed
-first: a region whose endpoints the collector's network cannot reach is skipped in about 25 seconds
-and reported unread with the cause, rather than holding the budget. A GitHub sync cut by its budget
-keeps what it read, reads the repositories read least recently first next time, and is partial, not
-an error. Nothing a partial sync did not read is retired or closed for its absence.
+AWS syncs split into per-region and global scope jobs (up to six in flight per connector under a 45-minute run budget; [ADR 117](adr/117-per-scope-sync.md)), reading least-recently-read scopes first so an account too large for one run advances across successive syncs. IAM roles come from the paginated `GetAccountAuthorizationDetails` listing rather than per-role calls. Each region is probed first: a region whose endpoints the collector's network cannot reach is skipped in about 25 seconds and reported unread with the cause, rather than holding the budget. Large GitHub installations similarly split into 50-repository batches; a sync cut by its budget keeps what it read, reads least-recently-read repositories first next time, and is partial, not an error. Nothing a partial sync did not read is retired or closed for its absence.
 
 A partial sync names what it did not read, where and why, in the connector's note, for example
 `lambda not fully read (eu-west-1, us-east-1): throttled by AWS (ThrottlingException)`. Every
@@ -461,31 +453,15 @@ with no SSM or OS Config inventory can get one from its disk (below).
 One package asset is shared by every image that ships it, so the package has no single location. Its
 page shows **Installed in**: each container image that carries it (repository and tag, short digest,
 account and region), whether any workload runs that image or it only sits in a registry, and the
-repository an ownership edge links to the image (`provenance` says how: a repository that names the
-image in its deploy config is `image_ref`, medium confidence; an image whose tag (a bare commit prefix,
-`sha-<prefix>`, or a commit after a version or branch name, such as `2.0.0-c0ffee1`, `v1.2.3-4-gabc1234` or
-`main-abc1234`, the tags a CI build that pushes to a registry stamps) names exactly one commit, in exactly one of the installation's repositories, committed before
-the image was pushed, is `tag_commit`, low confidence for a 7 to 9 character prefix and medium from 10, or when
-the image's own `org.opencontainers.image.source` annotation names the same repository and its
-`org.opencontainers.image.revision` the same commit (`oci_source` `agrees`)). An image with a plain
-version tag whose own manifest annotations name its source repository and revision, and whose push time is
-known, is checked by that revision: when GitHub's commit search finds that commit in exactly the annotated
-repository, committed before the push, the link is `oci_revision` (a commit found in another repository links
-nothing). The annotation is one signal and cannot corroborate itself, so the link is low confidence, medium
-only when the image's tag is the same commit or a file of the same repository names the image
-(`corroborated_by` `tag` or `image_ref`). An OCI
-source is never taken on its word: whoever built the image sets it, and a config label is inherited from the
-base image, so a label, or an annotation whose commit was not found, is shown as unverified in the owner
-reason, never used as the owner. A tag
-that only looks like a commit SHA links nothing until GitHub's commit search finds that commit; a prefix that
-names two commits, a commit outside the installation, or commits from two GitHub connectors links nothing.
-Each GitHub connector checks at most 20 such tags a sweep, none while its repository listing is partial, and
-records no miss for an image pushed in the last six hours. Rebuild the image from that repository
-and redeploy the workloads listed. A finding on a package shows the same summary. An image with no linked
-repository reads "unknown", which is not proof that nobody owns it, with the reason beside it, per GitHub
-connector: how many repositories were read for files naming the image path and how many were not, what its
-tag's commit check found, and what the image's OCI source label named, or that the image has not been scanned yet. A list cut at its limit says so, with its counts as lower bounds. One row is one image digest, so several tags of the same digest show one tag. The
-same read is `GET /api/assets/{id}/locations`, and the MCP `get_asset_context` returns it as `locations`.
+repository an ownership edge links to the image (`provenance` says how):
+
+- **`build_push` / `compose_build`** (medium confidence): a workflow or Compose build in the repository builds and pushes the image.
+- **`tag_commit`**: the image's tag (a bare commit prefix, `sha-<prefix>`, or a commit after a version or branch name such as `2.0.0-c0ffee1`, `v1.2.3-4-gabc1234` or `main-abc1234`) resolves to exactly one commit in one repository of the installation, committed before the push (low confidence for a 7–9 character prefix, medium from 10 or when `org.opencontainers.image.source` / `.revision` agrees).
+- **`oci_revision`** (low confidence, medium when corroborated by `tag` or a build file): a plain version tag whose manifest annotations name its source repository and revision, verified via GitHub commit search before the push.
+
+An OCI source annotation is never trusted unverified: whoever built the image sets it and a config label can come from the base image, so an unverified label is shown only in the owner reason. A tag prefix that matches two commits, a commit outside the installation, or commits from two GitHub connectors links nothing. Each GitHub connector checks at most 20 such tags per sweep, none while its repository listing is partial, and records no miss for an image pushed in the last six hours.
+
+An image with no linked repository reads "unknown" with the reason per GitHub connector (repositories read vs unread, tag commit check, OCI label, or unscanned image). Lists cut at their limit show counts as lower bounds. One row is one image digest. The same read is `GET /api/assets/{id}/locations`, and MCP `get_asset_context` returns it as `locations`.
 
 ### The Assets page
 
@@ -637,8 +613,7 @@ An unknown internet-hop count is kept as unknown rather than scored as 0-hop.
 Familiar role names (managed roles, deployment roles and default service accounts) never
 suppress escalation findings. An observed absence of a modeled internet path remains a
 bounded scoring heuristic, not proof of safety or absence of other entry points; unavailable
-reachability adds no negative factor. The scoring logic version advances to `v2` so the
-existing full-pass mechanism recalculates findings previously suppressed by name.
+reachability adds no negative factor.
 
 The must-fix class (`must_fix_class`, [ADR 044](adr/044-must-fix-prioritization.md)) is separate from
 the score band: a finding can score in the top band and not be `must_fix`, or be `must_fix` with a

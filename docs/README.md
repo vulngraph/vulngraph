@@ -60,7 +60,7 @@ resources and their relationships.
 - [Agent access and optional AI](agent-access.md): connect an agent with OAuth or a key, limit it to some tools and accounts, and let it propose fixes
 - [Notes on assets and findings](notes.md)
 - [Correctness reports and truth cases](correctness.md): report a wrong answer, pin it as a truth case, and re-check it after every deploy
-- [Runtime events from Falco and Tetragon](runtime-events.md)
+- [Runtime events](runtime-events.md): Falco, Tetragon, Sysdig Secure and GuardDuty EKS runtime events on workloads
 - [Check a Terraform plan in CI](iac-plan.md)
 
 </section>

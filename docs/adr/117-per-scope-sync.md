@@ -1,6 +1,6 @@
 # ADR 117 — Per-scope sync jobs and shared API rate budgets
 
-**Status:** proposed (2026-12-27) · alongside ADR 002 (job lanes) and ADR 087 (no autonomous
+**Status:** accepted (2026-12-27) · alongside ADR 002 (job lanes) and ADR 087 (no autonomous
 remediation; nothing here writes to a cloud)
 
 ## Context

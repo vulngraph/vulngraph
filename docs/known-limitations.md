@@ -205,11 +205,11 @@ limits are in [capabilities](capabilities.md).
   reads or that the organization's member list (read in full) names. Any other trusted account still
   fires, and the finding says whether it is a third party or of unknown ownership
   (`trusted_account_ownership`).
-- **A large AWS account can take several syncs to read in full.** A sync collects for 20 minutes.
-  The scopes it did not reach, and global services cut at their share of the budget, are reported
-  unread and lead the next sync, so until then their inventory is the last sync that read them.
-  A region the collector's network cannot reach is skipped and stays unread until the network
-  allows it.
+- **A large AWS account can still hit its scope or run budget.** AWS syncs split into per-region and
+  global scope jobs (up to six in flight per connector under a 45-minute run budget; [ADR 117](adr/117-per-scope-sync.md)).
+  Scopes that do not finish within the budget are reported unread and lead the next sync, so until
+  then their inventory stays at the last sync that read them. A region the collector's network cannot
+  reach is skipped and stays unread until the network allows it.
 - **An assume-chain privilege escalation can stay unknown.** `aws-privesc-15` and `-16` are proven
   only toward a principal known to be admin whose trust admits the holder without a condition.
   A path is refuted only when every role it reaches was read in the holder's own account, has no
@@ -319,8 +319,6 @@ limits are in [capabilities](capabilities.md).
 - **A note is not checked against the asset or finding it names.** The subject id is stored as
   given, so a note on an id that does not exist is accepted and shown nowhere until something
   with that id exists.
-- **Expired notes stay in the database until an admin deletes them.** Reads skip them, so they
-  are invisible and do not count toward the 20-note limit, but nothing purges them.
 - **Runtime events are samples, not counts.** At most 256 sample rows are kept per workload,
   sensor and hour (8 per rule slot, 32 slots), for 7 days, so a summary gives first and last sampled
   and the distinct hours sampled, never how often a rule fired, and an asset with no events is not
@@ -365,8 +363,6 @@ limits are in [capabilities](capabilities.md).
   ships no eBPF agent, watches no files on a node and learns no "normal" for a workload. Those are
   delegated to Falco, Tetragon, Sysdig Secure, GuardDuty Runtime Monitoring and Defender for Cloud,
   whose events and findings Vulngraph imports.
-- **Host-level events still have no node asset.** A Kubernetes node asset is planned once the graph
-  engine work merges; until then an event with no pod attaches to the cluster.
 - **Drift detection has known blind spots.** A script run by an interpreter the image ships, or a
   binary started through the image's own dynamic loader, execs a file the image holds and is not
   drift. An executable on a mounted volume is not in the image and reads as drift. A Falco or Sysdig

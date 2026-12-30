@@ -88,6 +88,10 @@ export const BLAST_UNWALKABLE_TYPES = new Set([
   "cloud_account",
   "data_class",
   "internet",
+  "dynamodb_table",
+  "efs_file_system",
+  "azure_blob_container",
+  "firestore_collection",
 ]);
 
 export function isAWSAccountRoot(id?: string): boolean {
@@ -136,6 +140,10 @@ export const BLAST_UNWALKED_REASONS: Record<string, string> = {
   docdb_cluster: "a database cluster's security groups and what its contents unlock are not recorded, so its reach cannot be measured",
   cloudfront_distribution: "the origins a distribution serves are not recorded, so its reach cannot be measured",
   cloud_account: "an account's reach is every resource in it, held by ownership, which the blast radius does not count",
+  dynamodb_table: "what a table's contents unlock is not recorded, so its reach cannot be measured",
+  efs_file_system: "what a file system's contents unlock is not recorded, so its reach cannot be measured",
+  azure_blob_container: "what a blob container's contents unlock is not recorded, so its reach cannot be measured",
+  firestore_collection: "what a collection's contents unlock is not recorded, so its reach cannot be measured",
 };
 
 export function blastUnwalkedReason(type?: string, id?: string): string {
@@ -183,11 +191,18 @@ const CVE_GAP_WORDS: Record<string, string> = {
 };
 const CVE_GAP_UNNAMED = "its packages cannot all be matched against an advisory feed";
 
+function boundReasonWord(b: string, cveGap?: string): string {
+  return b === "cve_not_matchable" ? CVE_GAP_WORDS[cveGap ?? ""] ?? CVE_GAP_UNNAMED : BOUND_WORDS[b] ?? b;
+}
+
 // boundReasons says in words why a package-findings count is a lower bound.
 export function boundReasons(r: PackageFindingsRollup): string[] {
-  return r.lower_bound_reasons.map((b) =>
-    b === "cve_not_matchable" ? CVE_GAP_WORDS[r.cve_gap ?? ""] ?? CVE_GAP_UNNAMED : BOUND_WORDS[b] ?? b,
-  );
+  return r.lower_bound_reasons.map((b) => boundReasonWord(b, r.cve_gap));
+}
+
+// formatBoundReasons turns risk_lower_bound_reasons codes into human-readable text.
+export function formatBoundReasons(reasons: string[], cveGap?: string): string {
+  return reasons.map((b) => boundReasonWord(b, cveGap)).join(", ");
 }
 
 // packageFindingsSummary says what a package-findings rollup found. A lower

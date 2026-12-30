@@ -332,10 +332,10 @@ test("an image's package risk floor reads at least, on the page and to the assis
   renderApp("/investigate/assets/img-3");
 
   expect(await screen.findByText(/at least 13 with its packages, worst score at least 52/)).toBeInTheDocument();
-  expect(screen.getByText(/a lower bound: coverage_gap/)).toBeInTheDocument();
+  expect(screen.getByText(/a lower bound: some of its packages were not matched or inventoried/)).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: /Ask AI/ }));
   window.removeEventListener("graph:chat-open", onOpen);
-  expect(messages[0]).toContain("risk score: at least 52 (a lower bound: coverage_gap)");
+  expect(messages[0]).toContain("risk score: at least 52 (a lower bound: some of its packages were not matched or inventoried)");
   expect(messages[0]).toContain("at least 13 findings with its packages");
 });
 
@@ -897,4 +897,85 @@ test("an s3_bucket defaults to Reached by and never requests direction=attack on
   expect(seenDirections).toContain("reached_by");
   expect(screen.queryByText(/Reachability not measured/)).not.toBeInTheDocument();
 });
+
+test("a dynamodb_table defaults to Reached by and never requests direction=attack on load", async () => {
+  const table = {
+    ...asset,
+    id: "table-1",
+    name: "users-table",
+    type: "dynamodb_table",
+    provider: "aws",
+    region: "eu-west-1",
+    exposure_tier: "none",
+  };
+  const seenDirections: string[] = [];
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/assets/:id", () => HttpResponse.json(table)),
+    http.get("/api/assets/:id/blast-radius", ({ request }) => {
+      const dir = new URL(request.url).searchParams.get("direction") ?? "";
+      seenDirections.push(dir);
+      if (dir === "attack") {
+        return HttpResponse.json(
+          { detail: "blast radius is unmeasured: what a table's contents unlock is not recorded, so its reach cannot be measured" },
+          { status: 422 },
+        );
+      }
+      return HttpResponse.json({
+        seed_id: table.id,
+        max_depth: 2,
+        reachable: 0,
+        truncated: false,
+        sentinels: [],
+        assets: [table],
+        edges: [],
+      });
+    }),
+    http.get("/api/findings", () => HttpResponse.json({ items: [], next_cursor: "" })),
+  );
+
+  renderApp(`/investigate/assets/${encodeURIComponent(table.id)}`);
+
+  expect(await screen.findByRole("heading", { name: "users-table" })).toBeInTheDocument();
+  expect(await screen.findByRole("heading", { name: /^Reached by/ })).toBeInTheDocument();
+
+  // "Can reach" button is disabled and explains why
+  const canReach = screen.getByRole("button", { name: "Can reach" });
+  expect(canReach).toBeDisabled();
+  expect(canReach).toHaveAttribute("title", expect.stringContaining("what a table's contents unlock is not recorded"));
+
+  // Verify direction=attack was never requested on load, avoiding HTTP 422
+  expect(seenDirections).not.toContain("attack");
+  expect(seenDirections).toContain("reached_by");
+  expect(screen.queryByText(/Reachability not measured/)).not.toBeInTheDocument();
+});
+
+test("a walkable iam_role returning 422 renders amber unmeasured note rather than a red error banner", async () => {
+  const role = {
+    ...asset,
+    id: "role-sentinel",
+    name: "worker-role",
+    type: "iam_role",
+  };
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/assets/role-sentinel", () => HttpResponse.json(role)),
+    http.get("/api/assets/role-sentinel/blast-radius", () =>
+      HttpResponse.json(
+        { detail: "its only modelled attack paths reach secret:* (BlastOnlySentinels)" },
+        { status: 422 },
+      ),
+    ),
+    http.get("/api/findings", () => HttpResponse.json({ items: [], next_cursor: "" })),
+  );
+
+  renderApp("/investigate/assets/role-sentinel");
+
+  expect(await screen.findByRole("heading", { name: "worker-role" })).toBeInTheDocument();
+  const unmeasured = await screen.findByText("its only modelled attack paths reach secret:* (BlastOnlySentinels)");
+  expect(unmeasured).toBeInTheDocument();
+  expect(unmeasured).toHaveClass("text-amber");
+  expect(screen.queryByText(/Reachability not measured/)).not.toBeInTheDocument();
+});
+
 

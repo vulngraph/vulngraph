@@ -25,17 +25,30 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  plan-arches:
+    if: github.event_name == 'merge_group' || github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    name: Select throughput architectures
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.arches.outputs.matrix }}
+    steps:
+      - id: arches
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT_NAME" = "merge_group" ]; then
+            echo 'matrix={"include":[{"arch":"amd64","runner":"ubuntu-24.04"}]}' >> "$GITHUB_OUTPUT"
+          else
+            echo 'matrix={"include":[{"arch":"amd64","runner":"ubuntu-24.04"},{"arch":"arm64","runner":"ubuntu-24.04-arm"}]}' >> "$GITHUB_OUTPUT"
+          fi
+
   pipeline:
+    needs: plan-arches
     if: github.event_name == 'merge_group' || github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     name: Real pipeline contracts and costs (${{ matrix.arch }})
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - arch: amd64
-            runner: ubuntu-24.04
-          - arch: arm64
-            runner: ubuntu-24.04-arm
+      matrix: ${{ fromJSON(needs.plan-arches.outputs.matrix) }}
     runs-on: ${{ matrix.runner }}
     env:
       PYTHONDONTWRITEBYTECODE: "1"

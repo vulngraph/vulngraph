@@ -71,15 +71,15 @@ def release_verification_errors(release):
     return errors
 
 
-QUEUE_ONLY_IF = "    if: github.event_name != 'pull_request'\n"
+QUEUE_THROUGHPUT_IF = "    if: github.event_name != 'pull_request' && needs.changes.outputs.needs_throughput == 'true'\n"
 
 
 def performance_policy_errors(ci, pipeline, trends):
-    """The soak gates the merge queue and every push to main, never a pull request."""
+    """The soak gates throughput-relevant merges (amd64) and every push to main, never a pull request."""
     errors = []
     caller = re.search(r"^  pipeline-throughput:\n(.*?)(?=^  \w)", ci, re.M | re.S)
-    if not caller or QUEUE_ONLY_IF not in caller[1]:
-        errors.append("performance caller must run in the merge queue and on main only")
+    if not caller or QUEUE_THROUGHPUT_IF not in caller[1]:
+        errors.append("performance caller must run in the merge queue (when relevant) and on main only")
     expected = "    if: github.event_name == 'merge_group' || github.event_name == 'push' || github.event_name == 'workflow_dispatch'\n"
     if expected not in pipeline:
         errors.append("performance runner must run for the merge queue, main or by hand")
@@ -138,9 +138,16 @@ class CIPolicyTest(unittest.TestCase):
 
     # The lanes, written out again so a change to the aggregate's sets is a
     # deliberate change here too.
-    every_event = {"changes", "lint", "unit", "race", "generated", "guard-mutation", "secret-scan", "frontend", "helm", "docs"}
+    every_event = {"changes", "unit", "generated", "guard-mutation", "secret-scan", "docs"}
     pr_only = {"dependency-review", "migration-order"}
-    queue_only = {"govulncheck", "integration", "invariants", "release-stack", "docker-build", "pipeline-throughput"}
+    go_heavy = {"integration", "invariants"}
+    queue_only = {"govulncheck", "release-stack", "docker-build", "pipeline-throughput"}
+    queue_flags = {
+        "govulncheck": "NEEDS_VULNCHECK",
+        "release-stack": "NEEDS_RELEASE_STACK",
+        "docker-build": "NEEDS_DOCKER",
+        "pipeline-throughput": "NEEDS_THROUGHPUT",
+    }
     docs_blind = {"lint", "race", "frontend", "helm"}
 
     def test_release_reuses_main_ci_instead_of_rerunning_it(self):
@@ -162,26 +169,48 @@ class CIPolicyTest(unittest.TestCase):
             self.assertNotEqual(self.release, changed, want)
             self.assertIn(want, release_verification_errors(changed))
 
-    def gate(self, event, change=None, program=None, guard_rows=None, guard_deferred=None, docs_only=False):
+    def gate(
+        self,
+        event,
+        change=None,
+        program=None,
+        guard_rows=None,
+        guard_deferred=None,
+        docs_only=False,
+        needs_go_heavy="true",
+        queue_env=None,
+    ):
         """Run the aggregate over a run in which every job did what the event expects."""
         pull_request = event == "pull_request"
+        merge_group = event == "merge_group"
+        scoped = pull_request or merge_group
+        queue_env = queue_env or {}
         results = {}
         for job in self.jobs:
             if job in self.pr_only:
                 state = "success" if pull_request else "skipped"
             elif job in self.queue_only:
-                state = "skipped" if pull_request else "success"
+                if pull_request:
+                    state = "skipped"
+                elif merge_group and queue_env.get(self.queue_flags[job], "true") != "true":
+                    state = "skipped"
+                else:
+                    state = "success"
+            elif job in self.go_heavy and scoped and needs_go_heavy != "true":
+                state = "skipped"
             else:
                 state = "success"
             results[job] = {"result": state}
-        if docs_only and pull_request:
+        if docs_only and scoped:
             for job in self.docs_blind:
                 results[job]["result"] = "skipped"
         if change:
             change(results)
-        env = {**os.environ, "RESULTS": json.dumps(results), "EVENT_NAME": event}
+        env = {**os.environ, "RESULTS": json.dumps(results), "EVENT_NAME": event, "NEEDS_GO_HEAVY": needs_go_heavy}
         for key in ("DOCS_ONLY", "GUARD_ROWS", "GUARD_DEFERRED"):
             env.pop(key, None)
+        for key in self.queue_flags.values():
+            env[key] = queue_env.get(key, "true")
         if docs_only:
             env["DOCS_ONLY"] = "true"
         if guard_rows is not None:
@@ -212,7 +241,7 @@ class CIPolicyTest(unittest.TestCase):
         runner_if = "    if: github.event_name == 'merge_group' || github.event_name == 'push' || github.event_name == 'workflow_dispatch'\n"
         mutations = [
             # The soak back on pull requests only, or off main.
-            (self.ci.replace("  pipeline-throughput:\n" + QUEUE_ONLY_IF, "  pipeline-throughput:\n    if: github.event_name == 'pull_request'\n"), self.pipeline, self.trends),
+            (self.ci.replace("  pipeline-throughput:\n    needs: changes\n" + QUEUE_THROUGHPUT_IF, "  pipeline-throughput:\n    needs: changes\n    if: github.event_name == 'pull_request'\n"), self.pipeline, self.trends),
             (self.ci, self.pipeline.replace(runner_if, "    if: github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch'\n"), self.trends),
             (self.ci, self.pipeline.replace("cancel-in-progress: false", "cancel-in-progress: true"), self.trends),
             (self.ci, self.pipeline, self.trends.replace("on:\n", "on:\n  schedule:\n    - cron: '0 0 * * *'\n")),
@@ -223,8 +252,11 @@ class CIPolicyTest(unittest.TestCase):
                 self.assertTrue(performance_policy_errors(*sources))
 
     def test_inventory_covers_every_aggregated_job(self):
-        self.assertEqual(set(self.jobs), self.every_event | self.pr_only | self.queue_only)
-        self.assertFalse(self.every_event & self.pr_only or self.every_event & self.queue_only or self.pr_only & self.queue_only)
+        self.assertEqual(set(self.jobs), self.every_event | self.pr_only | self.go_heavy | self.docs_blind | self.queue_only)
+        sets = [self.every_event, self.pr_only, self.go_heavy, self.docs_blind, self.queue_only]
+        for i, a in enumerate(sets):
+            for b in sets[i + 1 :]:
+                self.assertFalse(a & b)
 
     def test_applicable_jobs_pass(self):
         for event in ("pull_request", "push", "merge_group", "release", "workflow_dispatch"):
@@ -243,45 +275,69 @@ class CIPolicyTest(unittest.TestCase):
                     with self.subTest(event=event, job=job, state=state):
                         self.assertNotEqual(0, self.gate(event, lambda results: results[job].update(result=state)).returncode)
 
-    def test_merge_queue_and_main_run_every_heavy_job(self):
-        for event in ("merge_group", "push"):
-            for job in self.queue_only:
-                with self.subTest(event=event, job=job):
-                    result = self.gate(event, lambda results: results[job].update(result="skipped"))
-                    self.assertNotEqual(0, result.returncode)
-                    self.assertIn(f"{job}: skipped (expected success)", result.stderr)
+    def test_push_to_main_runs_every_heavy_and_queue_job(self):
+        for job in self.queue_only | self.go_heavy:
+            with self.subTest(job=job):
+                result = self.gate(
+                    "push",
+                    lambda results: results[job].update(result="skipped"),
+                    needs_go_heavy="false",
+                    queue_env={k: "false" for k in self.queue_flags.values()},
+                )
+                self.assertNotEqual(0, result.returncode)
+                self.assertIn(f"{job}: skipped (expected success)", result.stderr)
 
-    def test_pull_request_stays_in_the_fast_lane(self):
+    def test_pull_request_runs_integration_and_invariants_when_go_heavy(self):
+        for job in self.go_heavy:
+            with self.subTest(job=job):
+                result = self.gate("pull_request", lambda results: results[job].update(result="skipped"), needs_go_heavy="true")
+                self.assertNotEqual(0, result.returncode)
+                self.assertIn(f"{job}: skipped (expected success)", result.stderr)
+                ok = self.gate("pull_request", needs_go_heavy="false")
+                self.assertEqual(0, ok.returncode, ok.stderr)
+
+    def test_merge_group_may_skip_queue_jobs_only_when_classifier_allows(self):
+        for job, flag in self.queue_flags.items():
+            with self.subTest(job=job):
+                ok = self.gate("merge_group", queue_env={flag: "false"})
+                self.assertEqual(0, ok.returncode, ok.stderr)
+                bad = self.gate("merge_group", lambda results: results[job].update(result="skipped"), queue_env={flag: "true"})
+                self.assertNotEqual(0, bad.returncode)
+
+    def test_pull_request_stays_in_the_fast_lane_for_queue_only_jobs(self):
         for job in self.queue_only:
             with self.subTest(job=job):
                 self.assertNotEqual(0, self.gate("pull_request", lambda results: results[job].update(result="success")).returncode)
 
-    def test_heavy_jobs_run_on_every_event_but_pull_request(self):
-        for job in self.queue_only:
+    def test_queue_only_and_go_heavy_jobs_depend_on_changes(self):
+        for job in self.queue_only | self.go_heavy:
             with self.subTest(job=job):
                 block = self.job_block(job)
-                self.assertIn(QUEUE_ONLY_IF, block)
-                # Waiting on the classifier would only delay the longest jobs.
-                self.assertNotRegex(block, r"(?m)^    needs: ")
+                self.assertIn("needs: changes", block)
+                if job in self.queue_only:
+                    self.assertIn("github.event_name != 'pull_request'", block)
+                    self.assertIn(f"needs.changes.outputs.{self.queue_flags[job].lower()} == 'true'", block)
+                else:
+                    self.assertIn("needs.changes.outputs.needs_go_heavy == 'true'", block)
 
-    def test_documentation_pull_request_may_skip_documentation_blind_jobs(self):
-        self.assertEqual(0, self.gate("pull_request", docs_only=True).returncode)
-        for job in self.docs_blind:
-            with self.subTest(job=job):
-                self.assertNotEqual(0, self.gate("pull_request", lambda results: results[job].update(result="skipped")).returncode)
-                for state in ("failure", "cancelled"):
-                    result = self.gate("pull_request", lambda results: results[job].update(result=state), docs_only=True)
-                    self.assertNotEqual(0, result.returncode)
-                block = self.job_block(job)
-                self.assertIn("changes", re.search(r"^    needs: (.*)\n", block, re.M)[1])
-                self.assertIn("needs.changes.outputs.docs_only != 'true'", block)
-
-    def test_documentation_only_never_skips_anything_in_the_queue_or_on_main(self):
-        for event in ("merge_group", "push"):
+    def test_documentation_pr_and_merge_group_may_skip_documentation_blind_jobs(self):
+        for event in ("pull_request", "merge_group"):
+            self.assertEqual(0, self.gate(event, docs_only=True).returncode)
             for job in self.docs_blind:
                 with self.subTest(event=event, job=job):
-                    result = self.gate(event, lambda results: results[job].update(result="skipped"), docs_only=True)
-                    self.assertNotEqual(0, result.returncode)
+                    self.assertNotEqual(0, self.gate(event, lambda results: results[job].update(result="skipped")).returncode)
+                    for state in ("failure", "cancelled"):
+                        result = self.gate(event, lambda results: results[job].update(result=state), docs_only=True)
+                        self.assertNotEqual(0, result.returncode)
+                    block = self.job_block(job)
+                    self.assertIn("changes", re.search(r"^    needs: (.*)\n", block, re.M)[1])
+                    self.assertIn("needs.changes.outputs.docs_only != 'true'", block)
+
+    def test_documentation_only_never_skips_anything_on_main(self):
+        for job in self.docs_blind:
+            with self.subTest(job=job):
+                result = self.gate("push", lambda results: results[job].update(result="skipped"), docs_only=True)
+                self.assertNotEqual(0, result.returncode)
 
     def test_documentation_only_still_requires_every_other_job(self):
         for job in self.jobs:
@@ -292,16 +348,16 @@ class CIPolicyTest(unittest.TestCase):
                     result = self.gate("pull_request", lambda results: results[job].update(result=state), docs_only=True)
                     self.assertNotEqual(0, result.returncode)
 
-    def test_guard_audit_skip_is_accepted_only_on_a_pull_request_whose_plan_says_so(self):
+    def test_guard_audit_skip_is_accepted_only_when_plan_says_so(self):
         skipped = lambda results: results["guard-mutation"].update(result="skipped")
         self.assertEqual(0, self.gate("pull_request", skipped, guard_rows="0").returncode)
+        self.assertEqual(0, self.gate("merge_group", skipped, guard_rows="0").returncode)
         self.assertEqual(0, self.gate("pull_request", skipped, guard_rows="640", guard_deferred="true").returncode)
+        self.assertNotEqual(0, self.gate("merge_group", skipped, guard_rows="640", guard_deferred="true").returncode)
         self.assertNotEqual(0, self.gate("pull_request", skipped, guard_rows="12", guard_deferred="false").returncode)
         self.assertNotEqual(0, self.gate("pull_request", skipped).returncode)
-        for event in ("merge_group", "push"):
-            with self.subTest(event=event):
-                self.assertNotEqual(0, self.gate(event, skipped, guard_rows="0").returncode)
-                self.assertNotEqual(0, self.gate(event, skipped, guard_rows="640", guard_deferred="true").returncode)
+        self.assertNotEqual(0, self.gate("push", skipped, guard_rows="0").returncode)
+        self.assertNotEqual(0, self.gate("push", skipped, guard_rows="640", guard_deferred="true").returncode)
         for state in ("success", "failure", "cancelled"):
             with self.subTest(state=state):
                 result = self.gate("pull_request", lambda results: results["guard-mutation"].update(result=state), guard_rows="0")

@@ -1,8 +1,8 @@
 import { useState } from "react";
-import { Link } from "@tanstack/react-router";
+import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import { Bot } from "lucide-react";
 import type { Decision } from "../lib/api";
-import { useDecisionsInfinite, useDecisionsSummary, useIsAdmin, useQueue } from "../lib/queries";
+import { useAgentProposals, useDecisionsInfinite, useDecisionsSummary, useIsAdmin, useQueue } from "../lib/queries";
 import { Button, ErrorNote, Loading, PageHeader } from "../components/ui";
 import { DecisionDetailPanel, parseAuditDetail } from "../components/DecisionDetailPanel";
 import { AgentProposals, AgentQueue } from "../components/AgentWork";
@@ -60,6 +60,12 @@ function parse(details?: string): DecisionDetail {
 }
 
 export function Decisions() {
+  const navigate = useNavigate();
+  const search = useRouterState({ select: (s) => s.location.search as Record<string, unknown> });
+  const queueView = search.tab === "queue";
+  const setView = (queue: boolean) => void navigate({
+    to: "/decisions", search: { ...search, tab: queue ? "queue" : "log" } as Record<string, string>, replace: true,
+  });
   const [outcome, setOutcome] = useState("");
   const [actionClass, setActionClass] = useState("");
   const [scanCursors, setScanCursors] = useState<string[]>([""]);
@@ -68,6 +74,7 @@ export function Decisions() {
     setScanCursors([""]);
   };
   const [showLegend, setShowLegend] = useState(false);
+  const [hotspotsExpanded, setHotspotsExpanded] = useState(true);
   const [selectedDecision, setSelectedDecision] = useState<Decision | null>(null);
   const isAdmin = useIsAdmin();
   const firstQueue = useQueue(actionClass);
@@ -76,7 +83,12 @@ export function Decisions() {
   // The unfiltered queue for the banner, so it matches Home whatever action
   // class the list below is narrowed to.
   const allQueue = useQueue();
+  const agentProposals = useAgentProposals("pending");
   const queued = queueVerdicts(allQueue.data?.items ?? []);
+  const badgeCount = queued.proposals + (agentProposals.data?.items.length ?? 0);
+  const badgeReady = !allQueue.isLoading && !agentProposals.isLoading && (allQueue.isSuccess || agentProposals.isSuccess);
+  const badgeIncomplete = (allQueue.isError || agentProposals.isError)
+    || Boolean(allQueue.data?.truncated || allQueue.data?.total_lower_bound || allQueue.data?.next_cursor || agentProposals.data?.truncated);
   // outcome/actionClass are passed straight to the backend — needs_action and
   // safe_to_fix are not raw outcome values, but the backend accepts both as
   // derived groupings. They must not be computed client-side over whatever
@@ -153,11 +165,46 @@ export function Decisions() {
         subtitle="The agent's reasoning log — what it planned, why it escalated, and what happened."
       />
 
+      {/* View switcher */}
+      <div role="tablist" aria-label="Decisions views" className="-mx-1 mb-4 flex gap-1 border-b border-border-subtle">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={!queueView}
+          onClick={() => setView(false)}
+          className={`border-b-2 px-3 py-2 text-xs font-medium transition-colors ${
+            !queueView
+              ? "border-teal text-text"
+              : "border-transparent text-text-3 hover:text-text-2"
+          }`}
+        >
+          Decision Log
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={queueView}
+          onClick={() => setView(true)}
+          className={`border-b-2 px-3 py-2 text-xs font-medium transition-colors ${
+            queueView
+              ? "border-teal text-text"
+              : "border-transparent text-text-3 hover:text-text-2"
+          }`}
+        >
+          Approval Queue
+          {badgeReady && (badgeCount > 0 || (badgeIncomplete && (allQueue.isSuccess && (allQueue.data.truncated || allQueue.data.total_lower_bound || !!allQueue.data.next_cursor) || Boolean(agentProposals.data?.truncated)))) && (
+            <span title="Decision proposals and pending agent fix proposals" className="ml-1.5 rounded-full bg-red/10 px-1.5 py-0.5 text-[10px] font-semibold text-red">
+              {badgeCount}{badgeIncomplete ? "+" : ""}
+            </span>
+          )}
+        </button>
+      </div>
+
       {/* Summary banner — whole-trail aggregates, independent of loaded pages. */}
       {(summary?.total ?? 0) > 0 && (
         <div className="glass mb-4 flex flex-wrap items-center gap-x-6 gap-y-1 rounded-lg px-4 py-3 text-[11px]">
           {quickWins > 0 && (
-            <button onClick={() => setOutcome("safe_to_fix")} className="font-medium text-teal hover:underline">
+            <button onClick={() => { setOutcome("safe_to_fix"); setView(false); }} className="font-medium text-teal hover:underline">
               {quickWins} safe to fix — start here →
             </button>
           )}
@@ -167,7 +214,7 @@ export function Decisions() {
           )}
           {queued.proposals > 0 && (
             // Opens the queue it counts: unfiltered, as the count is.
-            <button onClick={() => { changeActionClass(""); setOutcome("needs_action"); }} className="font-medium text-red hover:underline">
+            <button onClick={() => { changeActionClass(""); setView(true); }} className="font-medium text-red hover:underline">
               {/* A cut scan counts a floor, as Home's verdicts card says. */}
               {allQueue.data?.truncated ? "At least " : ""}
               {queued.verdicts.toLocaleString()} {queued.verdicts === 1 ? "verdict awaits" : "verdicts await"} you, covering{" "}
@@ -178,12 +225,12 @@ export function Decisions() {
           {/* The trail: every decision ever logged, re-decisions and answered
               ones included. History, not a to-do count. */}
           {counts.escalated > 0 && (
-            <button onClick={() => setOutcome("escalated")} className="text-text-2 hover:underline">
+            <button onClick={() => { setOutcome("escalated"); setView(false); }} className="text-text-2 hover:underline">
               {counts.escalated.toLocaleString()} escalations logged, all time →
             </button>
           )}
           {counts.parked_for_approval > 0 && (
-            <button onClick={() => setOutcome("parked_for_approval")} className="text-amber hover:underline">
+            <button onClick={() => { setOutcome("parked_for_approval"); setView(false); }} className="text-amber hover:underline">
               {counts.parked_for_approval.toLocaleString()} parked for approval, all time →
             </button>
           )}
@@ -214,44 +261,56 @@ export function Decisions() {
         </div>
       )}
 
-      {/* Repeated-escalation hotspots */}
+      {/* Repeated-escalation hotspots — collapsible so it never buries actionable items */}
       {hotspots.length > 0 && (
         <div className="mb-4 rounded-lg border border-red/20 bg-red/5 p-3">
-          <div className="mb-2 text-[11px] uppercase tracking-wide text-text-3">
-            Repeated escalations — 3+ in the last 30 days, each on new evidence or a new conclusion; unchanged repeats count once
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="text-[11px] uppercase tracking-wide text-text-3">
+              Repeated escalations — Top {hotspots.length} {hotspots.length === 1 ? "entity has" : "entities have"} 3+ escalations in the last 30 days
+            </div>
+            <button
+              type="button"
+              onClick={() => setHotspotsExpanded((v) => !v)}
+              className="text-[11px] font-medium text-red hover:underline"
+              aria-expanded={hotspotsExpanded}
+            >
+              {hotspotsExpanded ? "Hide repeated escalations ▾" : `Show repeated escalations (${hotspots.length}) ▸`}
+            </button>
           </div>
-          <div className="space-y-1.5">
-            {hotspots.map(([key, v]) => (
-              <div key={key} className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]">
-                <span className="shrink-0 rounded border border-red/30 bg-red/10 px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-red">
-                  {v.count}×
-                </span>
-                <span className="min-w-0 max-w-full truncate font-medium text-text-2" title={v.title}>
-                  {v.title}
-                </span>
-                <span className="min-w-0 max-w-full truncate font-mono text-[11px] text-text-3" title={key}>{shortenArn(key)}</span>
-                <div className="ml-auto flex shrink-0 items-center gap-2">
-                  <Link
-                    to="/investigate/assets/$id"
-                    params={{ id: key }}
-                    className="text-[11px] text-text-3 hover:text-teal"
-                  >
-                    asset →
-                  </Link>
-                  <Link
-                    to="/investigate/findings"
-                    search={findingsListSearch({ ids: v.findingId })}
-                    className="text-[11px] text-teal hover:underline"
-                  >
-                    findings →
-                  </Link>
+          {hotspotsExpanded && (
+            <div className="mt-2 space-y-1.5 border-t border-red/20 pt-2">
+              {hotspots.map(([key, v]) => (
+                <div key={key} className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]">
+                  <span className="shrink-0 rounded border border-red/30 bg-red/10 px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-red">
+                    {v.count}×
+                  </span>
+                  <span className="min-w-0 max-w-full truncate font-medium text-text-2" title={v.title}>
+                    {v.title}
+                  </span>
+                  <span className="min-w-0 max-w-full truncate font-mono text-[11px] text-text-3" title={key}>{shortenArn(key)}</span>
+                  <div className="ml-auto flex shrink-0 items-center gap-2">
+                    <Link
+                      to="/investigate/assets/$id"
+                      params={{ id: key }}
+                      className="text-[11px] text-text-3 hover:text-teal"
+                    >
+                      asset →
+                    </Link>
+                    <Link
+                      to="/investigate/findings"
+                      search={findingsListSearch({ ids: v.findingId })}
+                      className="text-[11px] text-teal hover:underline"
+                    >
+                      findings →
+                    </Link>
+                  </div>
                 </div>
-              </div>
-            ))}
-          </div>
-          <p className="mt-2 text-[11px] text-text-3">
-            These entities keep triggering escalations — they likely need a direct fix rather than repeated approvals.
-          </p>
+              ))}
+              <p className="mt-2 text-[11px] text-text-3">
+                These entities keep triggering escalations — they likely need a direct fix rather than repeated approvals.
+              </p>
+            </div>
+          )}
         </div>
       )}
 
@@ -267,8 +326,11 @@ export function Decisions() {
           </label>
           <select
             id="decisions-outcome-filter"
-            value={outcome}
-            onChange={(e) => setOutcome(e.target.value)}
+            value={queueView ? "needs_action" : outcome}
+            onChange={(e) => {
+              if (e.target.value === "needs_action") setView(true);
+              else { setOutcome(e.target.value); setView(false); }
+            }}
             className="rounded border border-border-subtle bg-surface-2 px-2 py-1 text-[12px] text-text-2"
           >
             <option value="">All</option>
@@ -335,13 +397,13 @@ export function Decisions() {
       {/* Queue — needs action tab shows live queue items with approve/deny.
           Repeated patterns are grouped so one verdict can teach the ledger N
           lessons at once instead of N identical clicks. */}
-      {outcome === "needs_action" && (
+      {queueView && (
         <>
           <AgentProposals />
           <AgentQueue />
         </>
       )}
-      {outcome === "needs_action" && (
+      {queueView && (
         <div className="mb-6">
           {queue.isLoading && <Loading />}
           {queue.isError && <ErrorNote message="Could not load the decision queue — this is not evidence nothing is waiting." />}
@@ -404,7 +466,7 @@ export function Decisions() {
       )}
 
       {/* Audit trail — all other filter tabs */}
-      {outcome !== "needs_action" && (
+      {!queueView && (
         <>
           {isLoading && <Loading />}
           {isError && <ErrorNote message={(error as Error).message} />}
@@ -419,7 +481,7 @@ export function Decisions() {
               {outcome === "parked_for_approval" && (
                 <p className="text-[11px] text-text-3">
                   This counts decisions recorded as parked; escalated verdicts waiting for a person are under{" "}
-                  <button onClick={() => { changeActionClass(""); setOutcome("needs_action"); }} className="text-teal hover:underline">
+                  <button onClick={() => setView(true)} className="text-teal hover:underline">
                     Needs action
                   </button>
                   .

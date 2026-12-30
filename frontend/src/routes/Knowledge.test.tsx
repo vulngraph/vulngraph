@@ -40,10 +40,22 @@ const listClaims = http.get("/api/notes", ({ request }) => {
   return HttpResponse.json(allClaims);
 });
 
-async function openPage(role: "admin" | "viewer" = "admin") {
-  server.use(meHandler(role), listClaims);
-  renderApp("/settings?sub=knowledge");
-  await screen.findByText("acme/infra");
+async function openPage(role: "admin" | "viewer" = "admin", tab?: string) {
+  server.use(
+    meHandler(role),
+    listClaims,
+    http.get("/api/notes/context-repos", () => HttpResponse.json([])),
+    http.get("/api/notes/gaps", () => HttpResponse.json({ window_days: 7, min_credentials: 2, gaps: [], suggestions_known: true })),
+  );
+  renderApp(`/settings?sub=knowledge${tab ? `&tab=${tab}` : ""}`);
+  await screen.findByTitle(/@example\.com$/);
+  if (tab === "proposals") {
+    if (role === "admin") {
+      await screen.findByText("Suggested claims");
+    }
+  } else {
+    await screen.findByText("acme/infra");
+  }
 }
 
 test("lists each relation's value", async () => {
@@ -283,7 +295,7 @@ test("suggestions load only when asked, and show coverage and exceptions", async
       return HttpResponse.json({ suggestions: [suggestion], unread_accounts: [] });
     }),
   );
-  await openPage();
+  await openPage("admin", "proposals");
   expect(asked).toBe(0);
   fireEvent.click(screen.getByRole("button", { name: "Find suggestions" }));
   expect(await screen.findByText("· 412 of 470 resources")).toBeInTheDocument();
@@ -301,7 +313,7 @@ test("accepting a suggestion posts an ordinary account claim", async () => {
       return HttpResponse.json({ ...base, id: "new", relation: "accountable_team", value: {} }, { status: 201 });
     }),
   );
-  await openPage();
+  await openPage("admin", "proposals");
   fireEvent.click(screen.getByRole("button", { name: "Find suggestions" }));
   await screen.findByText("payments");
   fireEvent.click(screen.getByRole("button", { name: "Accept" }));
@@ -320,7 +332,7 @@ test("dismissing hides a suggestion without calling the server", async () => {
       return HttpResponse.json({}, { status: 201 });
     }),
   );
-  await openPage();
+  await openPage("admin", "proposals");
   fireEvent.click(screen.getByRole("button", { name: "Find suggestions" }));
   await screen.findByText("· 412 of 470 resources");
   fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
@@ -331,7 +343,7 @@ test("dismissing hides a suggestion without calling the server", async () => {
 
 test("unread accounts and a failed read are said, never shown as nothing to suggest", async () => {
   server.use(http.get("/api/notes/suggestions", () => HttpResponse.json({ suggestions: [], unread_accounts: ["999"] })));
-  await openPage();
+  await openPage("admin", "proposals");
   fireEvent.click(screen.getByRole("button", { name: "Find suggestions" }));
   expect(await screen.findByText(/Attribution for 999 is missing, stale or incomplete/)).toBeInTheDocument();
   expect(screen.queryByText("Nothing to suggest.")).not.toBeInTheDocument();

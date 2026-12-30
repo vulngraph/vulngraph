@@ -22,11 +22,11 @@ test("the shell draws before /api/auth/me answers, then fills in the session", a
   expect(await screen.findByRole("navigation", { name: "Main" })).toBeInTheDocument();
   expect(screen.getByRole("banner")).toBeInTheDocument();
   expect(await screen.findByRole("region", { name: "Appearance" })).toBeInTheDocument();
-  expect(screen.queryByRole("link", { name: "Users" })).not.toBeInTheDocument();
+  expect(screen.queryByTitle("admin@example.com")).not.toBeInTheDocument();
 
   answer();
   expect(await screen.findByTitle("admin@example.com")).toBeInTheDocument();
-  expect(screen.getByRole("link", { name: "Users" })).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "Access" })).toBeInTheDocument();
 });
 
 test("a 401 from /me shows the sign-in screen", async () => {

@@ -1,4 +1,4 @@
-import { screen } from "@testing-library/react";
+import { fireEvent, screen } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import { expect, test } from "vitest";
 import { server } from "../test/setup";
@@ -90,6 +90,29 @@ test("the list renders nothing when every cluster is covered", async () => {
   expect(container).toBeEmptyDOMElement();
 });
 
+test("uncovered clusters banner is collapsible when defaultCollapsed is true", async () => {
+  serve([row()], 3);
+  server.use(meHandler());
+  renderApp("/compliance");
+  const region = await screen.findByRole("region", { name: "Clusters whose workloads are not read" });
+  expect(region).toHaveTextContent("1 of 3 managed Kubernetes clusters have no workload inventory");
+  // In collapsed state, cluster links and guidance are not yet displayed
+  expect(screen.queryByRole("link", { name: "example" })).not.toBeInTheDocument();
+  const expandBtn = screen.getByRole("button", { name: /Show clusters/i });
+  expect(expandBtn).toHaveAttribute("aria-expanded", "false");
+
+  // Clicking expand shows the full list and guidance
+  fireEvent.click(expandBtn);
+  expect(await screen.findByRole("link", { name: "example" })).toBeInTheDocument();
+  expect(region).toHaveTextContent("config.mode eks");
+
+  // Clicking collapse hides the details again
+  const collapseBtn = screen.getByRole("button", { name: /Hide clusters/i });
+  expect(collapseBtn).toHaveAttribute("aria-expanded", "true");
+  fireEvent.click(collapseBtn);
+  expect(screen.queryByRole("link", { name: "example" })).not.toBeInTheDocument();
+});
+
 // Sixteen EKS clusters share one guidance paragraph: it is said once, above
 // the clusters it applies to, never once per cluster.
 test("clusters sharing a reason and guidance list it once", async () => {
@@ -103,4 +126,22 @@ test("clusters sharing a reason and guidance list it once", async () => {
   expect(list).toHaveTextContent("Fix the sync");
   for (const i of [0, 15]) expect(screen.getByRole("link", { name: `example-${i}` })).toBeInTheDocument();
   expect(screen.getByRole("link", { name: "gke-1" })).toBeInTheDocument();
+});
+
+test("collapsed coverage keeps caveats visible and preserves toggle focus", async () => {
+  server.use(meHandler(), http.get("/api/assets/kubernetes-coverage", () =>
+    HttpResponse.json({ clusters: [row()], total: 4, uncovered: 4, truncated: true }),
+  ));
+  renderApp("/compliance");
+  const region = await screen.findByRole("region", { name: "Clusters whose workloads are not read" });
+  expect(region).toHaveTextContent("unknown, not absent");
+  expect(region).toHaveTextContent("the list is incomplete");
+  const button = screen.getByRole("button", { name: /Show clusters/ });
+  button.focus();
+  fireEvent.click(button);
+  expect(screen.getByRole("button", { name: /Hide clusters/ })).toBe(button);
+  expect(button).toHaveFocus();
+  fireEvent.click(button);
+  expect(button).toHaveFocus();
+  expect(region).toHaveTextContent("the list is incomplete");
 });

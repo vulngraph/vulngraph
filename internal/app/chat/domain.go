@@ -26,6 +26,15 @@ type Message struct {
 	Content string `json:"content"`
 }
 
+// Action is a navigation target derived from a successful read-only tool call.
+type Action struct {
+	Kind   string            `json:"kind"`
+	Label  string            `json:"label"`
+	Path   string            `json:"path"`
+	Query  string            `json:"query,omitempty"`
+	Params map[string]string `json:"params,omitempty"`
+}
+
 // ChatRequest is the JSON body accepted by POST /api/chat.
 type ChatRequest struct {
 	Messages []Message `json:"messages"`

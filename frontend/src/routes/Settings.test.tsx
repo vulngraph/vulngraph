@@ -102,3 +102,80 @@ test.each(["llmusage", "llm-usage", "llm_usage", "LLM-Usage"])("?sub=%s opens LL
   expect(await screen.findByRole("heading", { name: /LLM usage/ })).toBeInTheDocument();
   expect(screen.queryByText("No connectors configured.")).not.toBeInTheDocument();
 });
+
+test("each settings view has a specific page title and concise 1-line subtitle", async () => {
+  server.use(
+    meHandler("admin"),
+    http.get("/api/connectors", () => HttpResponse.json([])),
+    http.get("/api/remediation/policy", () => HttpResponse.json({ suggest_threshold: 60, action_rules: {} })),
+    http.get("/api/keys", () => HttpResponse.json([])),
+    http.get("/api/users", () => HttpResponse.json({ items: [] })),
+  );
+
+  const { router } = renderApp("/settings?sub=policy");
+  expect(await screen.findByRole("heading", { level: 1, name: "Policy & Budgets" })).toBeInTheDocument();
+  expect(screen.getByText("Remediation autonomy policy, action class gates, and LLM budget usage.")).toBeInTheDocument();
+
+  await router.navigate({ to: "/settings", search: { sub: "access" } });
+  expect(await screen.findByRole("heading", { level: 1, name: "Access" })).toBeInTheDocument();
+  expect(screen.getByText("User accounts, session management, and API credentials.")).toBeInTheDocument();
+});
+
+test("legacy ?sub=skills opens Knowledge & Skills directly on the Skills tab", async () => {
+  server.use(
+    meHandler("admin"),
+    http.get("/api/notes", () => HttpResponse.json([])),
+    http.get("/api/skills", () => HttpResponse.json([])),
+  );
+  renderApp("/settings?sub=skills");
+  const tab = await screen.findByRole("tab", { name: "Skills" });
+  expect(tab).toHaveAttribute("aria-selected", "true");
+  expect(await screen.findByText(/Investigation procedures agents load on demand/)).toBeInTheDocument();
+});
+
+test("legacy ?sub=apikeys opens Access directly on the API Keys tab", async () => {
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/keys", () => HttpResponse.json([])),
+  );
+  renderApp("/settings?sub=apikeys");
+  const tab = await screen.findByRole("tab", { name: "API Keys" });
+  expect(tab).toHaveAttribute("aria-selected", "true");
+  expect(await screen.findByText(/No API keys/)).toBeInTheDocument();
+});
+
+test("legacy ?sub=appearance renders standalone view", async () => {
+  server.use(meHandler("viewer"));
+  renderApp("/settings?sub=appearance");
+  expect(await screen.findByRole("heading", { level: 1, name: "Appearance" })).toBeInTheDocument();
+});
+
+test("legacy ?sub=suppressions renders standalone view", async () => {
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/suppressions", () => HttpResponse.json([])),
+  );
+  renderApp("/settings?sub=suppressions");
+  expect(await screen.findByRole("heading", { level: 1, name: "Suppressions" })).toBeInTheDocument();
+  expect(await screen.findByText(/No suppressions/)).toBeInTheDocument();
+});
+
+test("console tab changes update the URL, including legacy links", async () => {
+  server.use(meHandler("admin"), http.get("/api/keys", () => HttpResponse.json([])));
+  const { router } = renderApp("/settings?sub=llmusage");
+  fireEvent.click(await screen.findByRole("tab", { name: "Remediation Policy" }));
+  await waitFor(() => expect(router.state.location.search).toMatchObject({ sub: "policy", tab: "policy" }));
+  await router.navigate({ to: "/settings", search: { sub: "knowledge", tab: "skills" } });
+  fireEvent.click(await screen.findByRole("tab", { name: "Proposals & Leads" }));
+  await waitFor(() => expect(router.state.location.search).toMatchObject({ sub: "knowledge", tab: "proposals" }));
+  await router.navigate({ to: "/settings", search: { sub: "access" } });
+  fireEvent.click(await screen.findByRole("tab", { name: "API Keys" }));
+  await waitFor(() => expect(router.state.location.search).toMatchObject({ sub: "access", tab: "apikeys" }));
+});
+
+test("the access console defaults viewers to API keys", async () => {
+  server.use(meHandler("viewer"), http.get("/api/keys", () => HttpResponse.json([])));
+  renderApp("/settings?sub=access");
+  expect(await screen.findByRole("tab", { name: "API Keys" })).toHaveAttribute("aria-selected", "true");
+  expect(await screen.findByText(/No API keys/)).toBeInTheDocument();
+});

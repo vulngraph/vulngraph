@@ -59,7 +59,7 @@ func (h *Handler) Stream(w http.ResponseWriter, r *http.Request) {
 	sse.ExtendWriteDeadline(ctx, w, streamTimeout+15*time.Second)
 
 	out := sse.NewWriter(w)
-	err := h.svc.Stream(ctx, req.Messages, req.Context, out.Text)
+	err := h.svc.StreamWithActions(ctx, req.Messages, req.Context, out.Text, func(a Action) { out.Event("action", a) })
 	switch {
 	case err == nil:
 		out.Done()

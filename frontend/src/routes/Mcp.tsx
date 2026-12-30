@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Link } from "@tanstack/react-router";
 import { Card, Empty, ErrorNote } from "../components/ui";
 import { ConfirmButton } from "../components/form";
 import { copyText } from "../lib/clipboard";
@@ -100,6 +101,7 @@ const MCP_TOOLS = [
 
 export function MCPSection() {
   const [copied, setCopied] = useState<string | null>(null);
+  const [clientTab, setClientTab] = useState<"opencode" | "claude" | "cursor" | "jsonrpc">("opencode");
   const oauthStatus = useOAuthStatus();
   const oauth = oauthStatus.data?.enabled === true;
   const origin = window.location.origin;
@@ -112,6 +114,21 @@ export function MCPSection() {
       setTimeout(() => setCopied(null), 1800);
     });
   }
+
+  const opencodeConfig = JSON.stringify({
+    $schema: "https://opencode.ai/config.json",
+    mcp: {
+      servers: {
+        vulngraph: {
+          type: "remote",
+          url: mcpUrl,
+          headers: {
+            Authorization: "Bearer <your API key>",
+          },
+        },
+      },
+    },
+  }, null, 2);
 
   const claudeCodeOAuth = `claude mcp add --transport http vulngraph ${mcpUrl}`;
   const cursorOAuthConfig = JSON.stringify({ mcpServers: { vulngraph: { url: mcpUrl, type: "http" } } }, null, 2);
@@ -138,13 +155,18 @@ export function MCPSection() {
     },
   }, null, 2);
 
+  const jsonRpcSample = `curl -X POST ${mcpUrl} \\
+  -H "Content-Type: application/json" \\
+  -H "Authorization: Bearer <your API key>" \\
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'`;
+
   return (
     <div>
       <h2 className="mb-3 font-display text-sm text-text">
         MCP — connect LLMs to your data
       </h2>
       <Card>
-        <p className="mb-4 text-[11px] leading-relaxed text-text-2">
+        <p className="mb-3 text-[11px] leading-relaxed text-text-2">
           Vulngraph exposes a{" "}
           <span className="font-mono text-teal">JSON-RPC 2.0</span> Model Context Protocol server at{" "}
           <button
@@ -154,7 +176,7 @@ export function MCPSection() {
             {mcpUrl}
           </button>
           <span className="ml-1 inline-block w-14 text-[11px] text-emerald">{copied === "url" ? "copied" : ""}</span>
-          . Connect Claude, Cursor, or any MCP-compatible client to query your security data in plain language.{" "}
+          . Connect OpenCode, Claude, Cursor, or any MCP-compatible client to query your security data in plain language.{" "}
           {oauth ? (
             <>
               A client that supports MCP OAuth only needs the URL: it sends you to a consent page, where you choose
@@ -163,7 +185,7 @@ export function MCPSection() {
           ) : (
             <>Mint an API key</>
           )}{" "}
-          under Settings → API Keys and substitute it for{" "}
+          under Settings → Access → API Keys and substitute it for{" "}
           <span className="font-mono text-teal">&lt;your API key&gt;</span> below.
           {oauthStatus.data?.enabled === false && (
             <>
@@ -172,44 +194,141 @@ export function MCPSection() {
             </>
           )}
         </p>
+
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded border border-border-subtle/80 bg-surface px-3 py-2 text-[11px]">
+          <span className="text-text-3">Need credentials? Generate an API key for your MCP client:</span>
+          <Link
+            to="/settings"
+            search={{ sub: "apikeys" }}
+            className="font-medium text-teal hover:underline"
+          >
+            Mint MCP key →
+          </Link>
+        </div>
+
         {oauthStatus.isError && (
           <ErrorNote message={`Could not read whether MCP OAuth is enabled: ${errorMessage(oauthStatus.error)}`} />
         )}
 
         {oauth && (
-          <>
-            <div className="mb-2 text-[11px] uppercase tracking-wide text-text-3">With OAuth (you approve the client in the browser)</div>
-            <div className="mb-4 grid grid-cols-1 gap-3 md:grid-cols-2">
+          <div className="mb-2 text-[11px] uppercase tracking-wide text-text-3">With OAuth (you approve the client in the browser)</div>
+        )}
+        <div className="mb-2 text-[11px] uppercase tracking-wide text-text-3">With an API key</div>
+
+        {/* Compact client configuration selector */}
+        <div className="mb-3">
+          <div role="tablist" aria-label="MCP client configurations" className="mb-3 flex border-b border-border-subtle gap-1">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={clientTab === "opencode"}
+              onClick={() => setClientTab("opencode")}
+              className={`border-b-2 px-3 py-1.5 text-xs font-medium transition-colors ${
+                clientTab === "opencode" ? "border-teal text-text" : "border-transparent text-text-3 hover:text-text-2"
+              }`}
+            >
+              OpenCode
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={clientTab === "claude"}
+              onClick={() => setClientTab("claude")}
+              className={`border-b-2 px-3 py-1.5 text-xs font-medium transition-colors ${
+                clientTab === "claude" ? "border-teal text-text" : "border-transparent text-text-3 hover:text-text-2"
+              }`}
+            >
+              Claude Desktop
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={clientTab === "cursor"}
+              onClick={() => setClientTab("cursor")}
+              className={`border-b-2 px-3 py-1.5 text-xs font-medium transition-colors ${
+                clientTab === "cursor" ? "border-teal text-text" : "border-transparent text-text-3 hover:text-text-2"
+              }`}
+            >
+              Cursor
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={clientTab === "jsonrpc"}
+              onClick={() => setClientTab("jsonrpc")}
+              className={`border-b-2 px-3 py-1.5 text-xs font-medium transition-colors ${
+                clientTab === "jsonrpc" ? "border-teal text-text" : "border-transparent text-text-3 hover:text-text-2"
+              }`}
+            >
+              JSON-RPC
+            </button>
+          </div>
+
+          {clientTab === "opencode" && (
+            <div className="space-y-3">
               <ConfigSnippet
-                label="Claude Code"
-                value={claudeCodeOAuth}
-                copied={copied === "claude-code"}
-                onCopy={() => copy(claudeCodeOAuth, "claude-code")}
-              />
-              <ConfigSnippet
-                label="Cursor (.cursor/mcp.json)"
-                value={cursorOAuthConfig}
-                copied={copied === "cursor-oauth"}
-                onCopy={() => copy(cursorOAuthConfig, "cursor-oauth")}
+                label="OpenCode config (opencode.json)"
+                value={opencodeConfig}
+                copied={copied === "opencode"}
+                onCopy={() => copy(opencodeConfig, "opencode")}
               />
             </div>
-          </>
-        )}
+          )}
 
-        <div className="mb-2 text-[11px] uppercase tracking-wide text-text-3">With an API key</div>
-        <div className="mb-4 grid grid-cols-1 gap-3 md:grid-cols-2">
-          <ConfigSnippet
-            label="Claude Desktop (macOS: ~/Library/Application Support/Claude/claude_desktop_config.json — Windows: %APPDATA%\Claude\claude_desktop_config.json)"
-            value={claudeConfig}
-            copied={copied === "claude"}
-            onCopy={() => copy(claudeConfig, "claude")}
-          />
-          <ConfigSnippet
-            label="Cursor (.cursor/mcp.json)"
-            value={cursorConfig}
-            copied={copied === "cursor"}
-            onCopy={() => copy(cursorConfig, "cursor")}
-          />
+          {clientTab === "claude" && (
+            <div className="space-y-3">
+              <ConfigSnippet
+                label="Claude Desktop (macOS: ~/Library/Application Support/Claude/claude_desktop_config.json — Windows: %APPDATA%\Claude\claude_desktop_config.json)"
+                value={claudeConfig}
+                copied={copied === "claude"}
+                onCopy={() => copy(claudeConfig, "claude")}
+              />
+              {oauth && (
+                <div>
+                  <div className="mb-1 text-[11px] uppercase tracking-wide text-text-3">Or with OAuth (Claude Code)</div>
+                  <ConfigSnippet
+                    label="Claude Code CLI"
+                    value={claudeCodeOAuth}
+                    copied={copied === "claude-code"}
+                    onCopy={() => copy(claudeCodeOAuth, "claude-code")}
+                  />
+                </div>
+              )}
+            </div>
+          )}
+
+          {clientTab === "cursor" && (
+            <div className="space-y-3">
+              <ConfigSnippet
+                label="Cursor with API key (.cursor/mcp.json)"
+                value={cursorConfig}
+                copied={copied === "cursor"}
+                onCopy={() => copy(cursorConfig, "cursor")}
+              />
+              {oauth && (
+                <div>
+                  <div className="mb-1 text-[11px] uppercase tracking-wide text-text-3">Or with OAuth</div>
+                  <ConfigSnippet
+                    label="Cursor OAuth (.cursor/mcp.json)"
+                    value={cursorOAuthConfig}
+                    copied={copied === "cursor-oauth"}
+                    onCopy={() => copy(cursorOAuthConfig, "cursor-oauth")}
+                  />
+                </div>
+              )}
+            </div>
+          )}
+
+          {clientTab === "jsonrpc" && (
+            <div className="space-y-3">
+              <ConfigSnippet
+                label="Raw JSON-RPC 2.0 curl sample (HTTP POST)"
+                value={jsonRpcSample}
+                copied={copied === "jsonrpc"}
+                onCopy={() => copy(jsonRpcSample, "jsonrpc")}
+              />
+            </div>
+          )}
         </div>
 
         {oauth && (

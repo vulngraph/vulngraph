@@ -149,22 +149,20 @@ test("a 409 on role change shows the problem detail", async () => {
   expect(await row("bob@example.com").findByRole("alert")).toHaveTextContent("cannot demote the last active admin");
 });
 
-test("the Users settings entry is shown to admins only", async () => {
+test("the Access settings entry is in the sidebar and Users is gated for admins only", async () => {
   server.use(meHandler("viewer"), http.get("/api/connectors", () => HttpResponse.json([])));
   const viewer = renderApp("/settings");
   const nav = await screen.findByRole("navigation", { name: "Main" });
   // The shell draws before /api/auth/me answers; wait for the session.
   await screen.findByTitle("viewer@example.com");
-  expect(within(nav).getByText("API Keys")).toBeInTheDocument();
+  expect(within(nav).getByText("Access")).toBeInTheDocument();
   expect(within(nav).queryByText("Users")).not.toBeInTheDocument();
-  expect(screen.queryByRole("link", { name: "Users" })).not.toBeInTheDocument();
+  expect(within(nav).queryByText("API Keys")).not.toBeInTheDocument();
   viewer.unmount();
 
-  server.use(meHandler("admin"));
+  server.use(meHandler("admin"), http.get("/api/connectors", () => HttpResponse.json([])));
   renderApp("/settings");
   const adminNav = await screen.findByRole("navigation", { name: "Main" });
-  // Admin-only entries appear once /api/auth/me answers.
-  expect(await within(adminNav).findByText("Users")).toBeInTheDocument();
-  // The sidebar is the one way in; the top bar no longer has a shortcut.
-  expect(screen.getAllByRole("link", { name: "Users" })).toHaveLength(1);
+  expect(await within(adminNav).findByText("Access")).toBeInTheDocument();
+  expect(screen.getAllByRole("link", { name: "Access" })).toHaveLength(1);
 });

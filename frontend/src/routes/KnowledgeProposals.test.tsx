@@ -53,7 +53,7 @@ function notesHandler(proposals: unknown[]) {
 
 async function openPage(proposals: unknown[] = [proposal]) {
   server.use(meHandler("admin"), notesHandler(proposals), http.get("/api/notes/context-repos", () => HttpResponse.json([])));
-  renderApp("/settings?sub=knowledge");
+  renderApp("/settings?sub=knowledge&tab=proposals");
   await screen.findByText("Proposed by agents");
 }
 
@@ -143,7 +143,7 @@ test("a failed load of proposals is an error, not an empty queue", async () => {
       new URL(request.url).searchParams.get("claims") === "proposed" ? HttpResponse.json({ detail: "boom" }, { status: 500 }) : HttpResponse.json([]),
     ),
   );
-  renderApp("/settings?sub=knowledge");
+  renderApp("/settings?sub=knowledge&tab=proposals");
   expect(await screen.findByText(/Could not load proposals: boom/)).toBeInTheDocument();
   expect(screen.queryByText("No proposals are waiting.")).not.toBeInTheDocument();
 });
@@ -229,7 +229,7 @@ test("unreadable suggestions and a failed gaps load are said", async () => {
   expect(await screen.findByText(/suggested declarations could not be read/)).toBeInTheDocument();
 
   server.use(http.get("/api/notes/gaps", () => HttpResponse.json({ detail: "pg down" }, { status: 500 })));
-  renderApp("/settings?sub=knowledge");
+  renderApp("/settings?sub=knowledge&tab=proposals");
   expect(await screen.findByText(/Could not load gaps: pg down/)).toBeInTheDocument();
 });
 

@@ -529,13 +529,12 @@ test("a filter with no matches says no decisions match, not that there are none"
   expect(screen.getByRole("button", { name: "Needs action" })).toBeInTheDocument();
   expect(screen.queryByText("No agent decisions yet.")).not.toBeInTheDocument();
 
-  // Like the banner, the link opens Needs action unfiltered: an action-class
-  // filter set here does not follow it.
+  // Switching to the queue and back preserves the selected action class.
   fireEvent.click(screen.getByRole("button", { name: /Remediate/ }));
   expect(await screen.findByText(/none of them is parked for approval and a remediate proposal/)).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Needs action" }));
   fireEvent.change(screen.getByLabelText("Show:"), { target: { value: "parked_for_approval" } });
-  expect(await screen.findByText(/none of them is parked for approval\./)).toBeInTheDocument();
+  expect(await screen.findByText(/none of them is parked for approval and a remediate proposal/)).toBeInTheDocument();
 });
 
 // The Must-fix tab is a pre-filtered worklist that may not hold the
@@ -597,4 +596,22 @@ test("only the current pending row offers a verdict, and a changed plan links to
   fireEvent.click(await screen.findByRole("button", { name: /Approve fix/ }));
   const alert = (await screen.findByText(/The plan changed since this row was logged/)).closest("p") as HTMLElement;
   expect(within(alert).getByRole("link", { name: /Review the current plan in the queue/ })).toBeInTheDocument();
+});
+
+test("queue tab is in the URL, keeps log filters and counts pending agent proposals as a floor", async () => {
+  server.use(
+    meHandler("viewer"), decisionsHandler(),
+    http.get("/api/agent/proposals", () => HttpResponse.json({ items: [{ id: "p1", status: "pending", params: {}, reviews: [] }], truncated: true })),
+  );
+  const { router } = renderApp("/decisions");
+  await screen.findByText("Escalated remediate");
+  fireEvent.change(screen.getByLabelText("Show:"), { target: { value: "escalated" } });
+  await waitFor(() => expect(screen.queryByText("Parked isolate")).not.toBeInTheDocument());
+  const tab = screen.getByRole("tab", { name: /Approval Queue/ });
+  await waitFor(() => expect(tab).toHaveTextContent("1+"));
+  fireEvent.click(tab);
+  await waitFor(() => expect(router.state.location.search).toMatchObject({ tab: "queue" }));
+  fireEvent.click(screen.getByRole("tab", { name: /Decision Log/ }));
+  await waitFor(() => expect(router.state.location.search).toMatchObject({ tab: "log" }));
+  expect(screen.getByLabelText("Show:")).toHaveValue("escalated");
 });

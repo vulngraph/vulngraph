@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo, useRef } from "react";
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
-import { ChevronRight, ChevronDown, ExternalLink } from "lucide-react";
+import { ChevronRight, ChevronDown, ExternalLink, EyeOff } from "lucide-react";
 import type { Finding, FindingCluster } from "../lib/api";
 import {
   useFindingClusters,
@@ -319,7 +319,7 @@ export function Findings() {
       />
 
       {/* View switcher */}
-      <div role="tablist" aria-label="Finding views" className="-mx-3 mb-4 flex gap-0.5 overflow-x-auto border-b border-border-subtle px-3 sm:-mx-5 sm:px-5">
+      <div role="tablist" aria-label="Finding views" className="-mx-3 mb-4 flex items-center gap-0.5 overflow-x-auto border-b border-border-subtle px-3 sm:-mx-5 sm:px-5">
         {FINDING_VIEWS.map((v) => (
           <button
             key={v.id}
@@ -335,6 +335,17 @@ export function Findings() {
             {v.label}{tabCount(counts[v.id])}
           </button>
         ))}
+        <div className="ml-auto flex items-center">
+          <Link
+            to="/settings"
+            search={{ sub: "suppressions" }}
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs text-text-3 transition-colors hover:text-text"
+            title="View suppressed findings"
+          >
+            <EyeOff className="h-3.5 w-3.5" />
+            <span>Suppressed</span>
+          </Link>
+        </div>
       </div>
 
       {/* Filters — shown on every view so they're discoverable. The band pills and

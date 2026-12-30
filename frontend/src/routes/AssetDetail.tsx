@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from "react";
-import { Link, useNavigate, useParams } from "@tanstack/react-router";
+import { Link, useNavigate, useParams, useRouterState } from "@tanstack/react-router";
 import { useAsset, useAssetLocations, useBlastRadius, useFinding, useFindings, useAssetChanges } from "../lib/queries";
 import type { Finding } from "../lib/api";
 import { BackLink, Card, DetailSkeleton, Empty, ErrorNote, KevBadge, Loading, ScoreBadge, SeverityBadge } from "../components/ui";
@@ -39,6 +39,7 @@ const BLAST_DIRS: { value: BlastDir; label: string }[] = [
 export function AssetDetail() {
   const { id } = useParams({ from: "/investigate/assets/$id" });
   const navigate = useNavigate();
+  const hash = useRouterState({ select: (s) => s.location.hash });
   const asset = useAsset(id);
   // A package or sink asset (like an S3 bucket or secret) has no blast radius
   // of its own: what matters is what reaches it, so its default walk is incoming.
@@ -54,11 +55,11 @@ export function AssetDetail() {
 
   // Scroll to blast-radius section when linked from a finding's "N reachable" link
   useEffect(() => {
-    if (window.location.hash === "#blast-radius" && blastRef.current) {
+    if (hash === "blast-radius" && blastRef.current) {
       const timer = setTimeout(() => blastRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 300);
       return () => clearTimeout(timer);
     }
-  }, [id]);
+  }, [id, hash, asset.data]);
   const blastEnabled = (!!asset.data || isPackageId(id)) && (blastDir !== "attack" || canAttack);
   const blast = useBlastRadius(id, blastWalkDirection(blastDir, isPackage), blastEnabled);
   const locations = useAssetLocations(id, isPackage);

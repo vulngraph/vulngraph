@@ -2,7 +2,7 @@ import { WorkerCapacityNotice } from "../components/WorkerCapacityNotice";
 import { GraphFreshness } from "../components/GraphFreshness";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { useNavigate } from "@tanstack/react-router";
+import { useNavigate, useRouterState } from "@tanstack/react-router";
 import { api, type CypherResult, type GraphResult, type GraphStatus, type NLResult } from "../lib/api";
 import { useAssetSummary, useConnectors } from "../lib/queries";
 import { graphNotReadyNotice, graphUnbuiltNotice, GRAPH_TRIVIAL_NODES } from "../lib/graphStatus";
@@ -150,6 +150,9 @@ const DEFAULT_QUERY =
 
 export function Explore() {
   const navigate = useNavigate();
+  const search = useRouterState({ select: (s) => s.location.search as Record<string, unknown> });
+  const linkedQuery = typeof search.q === "string" && search.q.trim() ? search.q : undefined;
+  const autorun = String(search.autorun ?? "") === "1";
   const taRef = useRef<HTMLTextAreaElement>(null);
   const workbenchRef = useRef<HTMLDivElement>(null);
   const [query, setQuery] = useState(DEFAULT_QUERY);
@@ -206,10 +209,22 @@ export function Explore() {
     },
   });
 
-  // Auto-run the default query on first load so the graph is never blank.
+  // A linked query replaces the default; changing the URL updates an already-open workbench.
+  const lastLink = useRef<string | undefined>(undefined);
   useEffect(() => {
-    if (!result) runCypher.mutate(DEFAULT_QUERY);
-  }, []);
+    if (!linkedQuery) {
+      if (lastLink.current === undefined) runCypher.mutate(DEFAULT_QUERY);
+      lastLink.current = "";
+      return;
+    }
+    const key = JSON.stringify([linkedQuery, autorun]);
+    if (lastLink.current === key) return;
+    lastLink.current = key;
+    setQuery(linkedQuery);
+    setActiveChipId(null);
+    setResult(undefined);
+    if (autorun) runCypher.mutate(linkedQuery);
+  }, [linkedQuery, autorun]);
 
   // Accept Cypher queries dispatched from ChatPanel ("Run in graph" button).
   useEffect(() => {

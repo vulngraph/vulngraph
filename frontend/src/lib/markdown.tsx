@@ -6,7 +6,7 @@ import { router } from "../router";
 // Shared by ChatPanel and DecisionDetailPanel so both AI-chat surfaces render
 // the same way instead of one showing raw Markdown syntax.
 
-export function renderMarkdown(text: string): React.ReactNode[] {
+export function renderMarkdown(text: string, options?: { allowRunCypher?: boolean }): React.ReactNode[] {
   const lines = text.split("\n");
   const out: React.ReactNode[] = [];
   let i = 0;
@@ -41,7 +41,7 @@ export function renderMarkdown(text: string): React.ReactNode[] {
               color: isCypher ? "var(--graph-teal)" : "var(--graph-text-3)",
               textTransform: "uppercase", letterSpacing: "0.08em",
             }}>{lang || "code"}</span>
-            {isCypher && (
+            {isCypher && options?.allowRunCypher !== false && (
               <button
                 onClick={() => {
                   window.dispatchEvent(new CustomEvent("graph:run-cypher", { detail: { cypher: codeText } }));

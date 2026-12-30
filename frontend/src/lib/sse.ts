@@ -16,23 +16,31 @@ type StreamEvent = { type?: string; text?: string; delta?: string; message?: str
 export async function readEventStream(
   body: ReadableStream<Uint8Array>,
   onText: (text: string) => void,
+  onEvent?: (name: string, data: unknown) => void,
 ): Promise<void> {
   const reader = body.getReader();
   const decoder = new TextDecoder();
   let buf = "";
   let data: string[] = [];
+  let eventName = "";
 
   // Returns true once a terminal success event has been seen.
   const dispatch = (): boolean => {
     if (data.length === 0) return false;
     const payload = data.join("\n").trim();
     data = [];
+    const name = eventName;
+    eventName = "";
     if (payload === "[DONE]") return true;
     let evt: StreamEvent;
     try {
       evt = JSON.parse(payload) as StreamEvent;
     } catch {
       return false; // malformed event — skip it
+    }
+    if (name === "action") {
+      onEvent?.(name, evt);
+      return false;
     }
     if (evt.type === "done") return true;
     if (evt.type === "error") throw new Error(evt.message || STREAM_ERROR_FALLBACK);
@@ -45,6 +53,9 @@ export async function readEventStream(
   const feed = (line: string): boolean => {
     if (line.endsWith("\r")) line = line.slice(0, -1);
     if (line === "") return dispatch();
+    if (line.startsWith("event:")) {
+      eventName = line.slice(6).trim();
+    }
     if (line.startsWith("data:")) {
       const value = line.slice(5);
       data.push(value.startsWith(" ") ? value.slice(1) : value);

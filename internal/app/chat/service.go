@@ -11,6 +11,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/auth"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
+	"github.com/vulngraph/vulngraph/internal/graphquery"
 	"github.com/vulngraph/vulngraph/internal/graphschema"
 	"github.com/vulngraph/vulngraph/internal/llm"
 	"github.com/vulngraph/vulngraph/internal/llm/toolloop"
@@ -372,6 +373,11 @@ var fencedToolResult = toolloop.FenceResult
 // piece of visible reply text to emit. It returns nil only for a turn that
 // completed; the caller owns the terminal done/error signal.
 func (s *Service) Stream(ctx context.Context, msgs []Message, pageContext string, emit func(string)) error {
+	return s.StreamWithActions(ctx, msgs, pageContext, emit, nil)
+}
+
+// StreamWithActions additionally emits navigation actions derived from successful tools.
+func (s *Service) StreamWithActions(ctx context.Context, msgs []Message, pageContext string, emit func(string), emitAction func(Action)) error {
 	logger := log.FromContext(ctx)
 	if len(pageContext) > s.limits.MaxContextBytes {
 		return ErrContextTooLarge
@@ -407,6 +413,7 @@ func (s *Service) Stream(ctx context.Context, msgs []Message, pageContext string
 	}
 
 	emitted := false
+	actions := newActionCollector(emitAction)
 	tr, err := toolloop.Run(ctx, s.client,
 		llm.Request{System: system, Messages: history, MaxTokens: maxTokens},
 		chatTools{s: s, tools: s.toolsFor(ctx)},
@@ -414,7 +421,7 @@ func (s *Service) Stream(ctx context.Context, msgs []Message, pageContext string
 		toolloop.Observer{Text: func(text string) {
 			emitted = true
 			emit(text)
-		}})
+		}, Tool: actions.observe})
 	if err != nil {
 		return fmt.Errorf("Stream: %w", err)
 	}
@@ -549,6 +556,9 @@ func (s *Service) toolRunCypher(ctx context.Context, inputJSON string) (string, 
 	}
 	if in.Query == "" {
 		return "query is required", true
+	}
+	if !graphquery.IsReadOnly(in.Query) {
+		return "query must be read-only", true
 	}
 	result, err := s.cypher.RunCypher(ctx, in.Query)
 	if err != nil {

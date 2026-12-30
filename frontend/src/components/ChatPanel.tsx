@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Check, Copy, Plus, Square, X } from "lucide-react";
+import { Check, Copy, Network, Plus, Square, X } from "lucide-react";
+import { useNavigate, useRouterState } from "@tanstack/react-router";
 import { MessageCircle as MsgIcon } from "./icons";
 import { renderMarkdown } from "../lib/markdown";
 import { readEventStream } from "../lib/sse";
@@ -16,6 +17,14 @@ const MAX_PER_SESSION = 100;
 
 type Role = "user" | "assistant";
 
+interface ChatAction {
+  kind: "graph_query" | "findings_filter" | "finding" | "asset" | "compliance";
+  label: string;
+  path: string;
+  query?: string;
+  params?: Record<string, string>;
+}
+
 interface Message {
   id: string;
   role: Role;
@@ -24,6 +33,7 @@ interface Message {
   // error marks a failed assistant turn (content holds any partial text).
   // Failed turns are shown but never resent as conversation history.
   error?: string;
+  actions?: ChatAction[];
 }
 
 interface Session {
@@ -52,7 +62,7 @@ function saveSessions(store: ChatStore, sessions: Session[]) {
     messages: s.messages
       .filter((m) => !m.streaming)
       .slice(-MAX_PER_SESSION)
-      .map(({ id, role, content, error }) => ({ id, role, content, error })),
+      .map(({ id, role, content, error, actions }) => ({ id, role, content, error, actions })),
   }));
   store.save("sessions", JSON.stringify(clean));
 }
@@ -85,7 +95,7 @@ function Cursor() {
 }
 
 // ── CopyButton ────────────────────────────────────────────────────────────────
-function CopyButton({ text }: { text: string }) {
+function CopyButton({ text, title = "Copy response" }: { text: string; title?: string }) {
   const [copied, setCopied] = useState(false);
   function copy() {
     void copyText(text).then((ok) => {
@@ -97,7 +107,8 @@ function CopyButton({ text }: { text: string }) {
   return (
     <button
       onClick={copy}
-      title="Copy response"
+      title={title}
+      aria-label={title}
       style={{
         display: "flex", alignItems: "center", justifyContent: "center",
         width: "22px", height: "22px", borderRadius: "4px",
@@ -114,16 +125,31 @@ function CopyButton({ text }: { text: string }) {
 }
 
 // ── Main component ────────────────────────────────────────────────────────────
-const SUGGESTED = [
-  "What are my highest-risk internet-exposed assets?",
-  "Which IAM roles have privilege escalation paths?",
-  "Show me repos deploying to exposed k8s workloads",
-  "What's my CIEM attack surface?",
-];
+function suggestions(path: string): string[] {
+  if (path.startsWith("/investigate/graph")) return ["What attack paths should I investigate?", "Show internet-exposed assets"];
+  if (/\/findings\/[^/]+/.test(path)) return ["Explain this finding", "What should I check first?"];
+  if (path.includes("/findings")) return ["Which findings need attention first?", "Show critical findings"];
+  if (/\/assets\/[^/]+/.test(path)) return ["Investigate this asset", "What can this asset reach?"];
+  if (path.includes("/compliance")) return ["Summarize compliance coverage", "Which controls are failing?"];
+  return ["What are my highest-risk internet-exposed assets?", "Which IAM roles have privilege escalation paths?", "Summarize my security posture"];
+}
+
+function isAction(value: unknown): value is ChatAction {
+  if (!value || typeof value !== "object") return false;
+  const a = value as Record<string, unknown>;
+  if (typeof a.label !== "string" || typeof a.path !== "string") return false;
+  if (a.kind === "graph_query") return a.path === "/investigate/graph" && typeof a.query === "string" && !!a.query.trim();
+  if (a.kind === "findings_filter") return a.path === "/investigate/findings" && !!a.params && typeof a.params === "object";
+  if (a.kind === "finding") return /^\/investigate\/findings\/[^/]+$/.test(a.path);
+  if (a.kind === "asset") return /^\/investigate\/assets\/[^/]+(?:#blast-radius)?$/.test(a.path);
+  return a.kind === "compliance" && a.path === "/compliance";
+}
 
 // ChatPanel holds one user's conversations. AppShell keys it by userId, so a
 // different user signing in remounts it with that user's own history.
 export function ChatPanel({ userId }: { userId: string }) {
+  const navigate = useNavigate();
+  const pathname = useRouterState({ select: (s) => s.location.pathname });
   const [open, setOpen]       = useState(false);
   const [showSessions, setShowSessions] = useState(false);
   const [store] = useState(() => openChatStore(userId));
@@ -282,7 +308,7 @@ export function ChatPanel({ userId }: { userId: string }) {
   // Build a brief page-context prefix for the first message in a new chat.
   function buildPageContext(): string {
     const path = window.location.pathname;
-    if (path.includes("/explore"))  return "[User is on the Graph Explorer tab] ";
+    if (path.includes("/explore") || path.includes("/graph")) return "[User is on the Graph Explorer tab] ";
     if (path.includes("/findings")) return "[User is on the Findings/Signals tab] ";
     if (path.includes("/assets"))   {
       const match = path.match(/\/assets\/(.+)/);
@@ -371,6 +397,10 @@ export function ChatPanel({ userId }: { userId: string }) {
       // that just stops rejects, so a failure never reads as a finished reply.
       await readEventStream(stream, (delta) => {
         updateAssistant((m) => ({ ...m, content: m.content + delta }));
+      }, (name, data) => {
+        if (name === "action" && isAction(data)) {
+          updateAssistant((m) => ({ ...m, actions: [...(m.actions ?? []), data] }));
+        }
       });
     } catch (err: unknown) {
       if ((err as { name?: string }).name === "AbortError") {
@@ -407,6 +437,25 @@ export function ChatPanel({ userId }: { userId: string }) {
 
   const hasMessages = messages.length > 0;
   const sortedSessions = [...sessions].sort((a, b) => b.updatedAt - a.updatedAt);
+
+  function openAction(action: ChatAction) {
+    if (action.kind === "graph_query") {
+      void navigate({ to: "/investigate/graph", search: { q: action.query!, autorun: "1" } });
+    } else if (action.kind === "findings_filter") {
+      void navigate({ to: "/investigate/findings", search: action.params ?? {} });
+    } else if (action.kind === "compliance") {
+      void navigate({ to: "/compliance" });
+    } else {
+      const asset = action.kind === "asset";
+      const prefix = asset ? "/investigate/assets/" : "/investigate/findings/";
+      const [encoded, hash] = action.path.slice(prefix.length).split("#");
+      try {
+        const id = decodeURIComponent(encoded);
+        if (asset) void navigate({ to: "/investigate/assets/$id", params: { id }, hash: hash || undefined });
+        else void navigate({ to: "/investigate/findings/$id", params: { id } });
+      } catch { /* Ignore malformed persisted actions. */ }
+    }
+  }
 
   return (
     <>
@@ -617,7 +666,7 @@ export function ChatPanel({ userId }: { userId: string }) {
                   </p>
                 </div>
                 <div style={{ display: "flex", flexDirection: "column", gap: "6px", width: "100%" }}>
-                  {SUGGESTED.map((q) => (
+                  {suggestions(pathname).map((q) => (
                     <button
                       key={q}
                       onClick={() => void send(q)}
@@ -668,7 +717,7 @@ export function ChatPanel({ userId }: { userId: string }) {
                       </span>
                     ) : (
                       <>
-                        {msg.content && renderMarkdown(msg.content)}
+                        {msg.content && renderMarkdown(msg.content, { allowRunCypher: false })}
                         {msg.streaming && <Cursor />}
                         {msg.error && (
                           <div role="alert" style={{ color: "var(--graph-red)", marginTop: msg.content ? "6px" : 0 }}>
@@ -678,6 +727,14 @@ export function ChatPanel({ userId }: { userId: string }) {
                       </>
                     )}
                   </div>
+                  {!isUser && msg.actions && msg.actions.filter(isAction).map((action, i) => (
+                    <div key={`${action.kind}-${action.path}-${i}`} style={{ display: "flex", alignItems: "center", gap: "4px" }}>
+                      <button onClick={() => openAction(action)} style={{ display: "flex", alignItems: "center", gap: "5px", border: "1px solid var(--graph-teal-line)", borderRadius: "6px", background: "var(--graph-teal-tint)", color: "var(--graph-teal)", padding: "4px 8px", fontSize: "11px", cursor: "pointer" }}>
+                        {action.kind === "graph_query" && <Network size={12} />}{action.label} ↗
+                      </button>
+                      {action.kind === "graph_query" && action.query && <CopyButton text={action.query} title="Copy Cypher" />}
+                    </div>
+                  ))}
                   {/* Copy button on completed assistant messages */}
                   {!isUser && !msg.streaming && !msg.error && msg.content && (
                     <CopyButton text={msg.content} />

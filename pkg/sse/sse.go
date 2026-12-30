@@ -52,7 +52,14 @@ func (s *Writer) Done() { s.send(map[string]string{"type": "done"}) }
 // must not carry internal detail — log the cause instead.
 func (s *Writer) Error(msg string) { s.send(map[string]string{"type": "error", "message": msg}) }
 
-func (s *Writer) send(event map[string]string) {
+// Event sends a named SSE event carrying a JSON value.
+func (s *Writer) Event(name string, event any) {
+	s.write(name, event)
+}
+
+func (s *Writer) send(event map[string]string) { s.write("", event) }
+
+func (s *Writer) write(name string, event any) {
 	if !s.started {
 		h := s.w.Header()
 		h.Set("Content-Type", "text/event-stream")
@@ -63,6 +70,9 @@ func (s *Writer) send(event map[string]string) {
 		s.started = true
 	}
 	payload, _ := json.Marshal(event)
+	if name != "" {
+		_, _ = fmt.Fprintf(s.w, "event: %s\n", name)
+	}
 	_, _ = fmt.Fprintf(s.w, "data: %s\n\n", payload)
 	if f, ok := s.w.(http.Flusher); ok {
 		f.Flush()

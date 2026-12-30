@@ -4133,6 +4133,7 @@
         "job:adjudicate",
         "job:decide",
         "job:stale_reason_sweep",
+        "module:internal/app/chat/actions.go",
         "module:internal/app/chat/domain.go",
         "module:internal/app/chat/handler.go",
         "module:internal/app/chat/limits.go",

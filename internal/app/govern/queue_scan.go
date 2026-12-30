@@ -103,8 +103,9 @@ func (s *Service) stillPending(ctx context.Context, batch []reasoncache.Entry, b
 		ids[i] = e.FindingID
 	}
 	var (
-		resolved map[string]string
-		findings []finding.Finding
+		resolved   map[string]string
+		findings   []finding.Finding
+		superseded map[string]bool
 	)
 	err := concurrent.Reads(ctx,
 		func(ctx context.Context) (err error) {
@@ -114,11 +115,14 @@ func (s *Service) stillPending(ctx context.Context, batch []reasoncache.Entry, b
 		func(ctx context.Context) (err error) {
 			findings, err = s.findings.ByIDs(ctx, ids)
 			return err
+		},
+		func(ctx context.Context) error {
+			superseded = s.supersededOf(ctx, ids)
+			return nil
 		})
 	if err != nil {
 		return nil, fmt.Errorf("stillPending: %w", err)
 	}
-	superseded := s.supersededOf(ctx, ids)
 	found := make(map[string]finding.Finding, len(findings))
 	for _, f := range findings {
 		found[f.ID] = f

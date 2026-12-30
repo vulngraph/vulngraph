@@ -112,7 +112,7 @@ func PrunedCoverage(ctx context.Context, inv InventoryCounter, runner CypherRunn
 		return out
 	}
 	if len(f.Opaque) > 0 {
-		out = append(out, fmt.Sprintf("the query filters the asset type in a form the coverage check cannot read (%s): "+
+		out = append(out, fmt.Sprintf("the query references the asset type in a form the coverage check cannot read (%s): "+
 			"the graph loads only some assets (%s), so a count or list here may be short of the inventory, and a 0 does not mean none in the estate",
 			strings.Join(f.Opaque, "; "), graphschema.LoadRule()))
 	}

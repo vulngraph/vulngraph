@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"sort"
+	"strings"
 
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
@@ -40,6 +41,15 @@ func (l *Lister) Facets(ctx context.Context, kind Kind) (Facets, error) {
 		scoped.ByKind = dims.ByKind
 		out.FacetDims = scoped
 	}
+	// GitHub uses owner/repo in Region as a retirement scope, not a region.
+	// Filter the presentation only; collector and retirement reads need it.
+	regions := make(map[string]int, len(out.ByRegion))
+	for region, count := range out.ByRegion {
+		if !strings.Contains(region, "/") {
+			regions[region] = count
+		}
+	}
+	out.ByRegion = regions
 	if tags, err := l.repo.TagKeyFacets(ctx); err != nil {
 		log.FromContext(ctx).Warn().Err(err).Msg("asset facets: tag keys unreadable")
 	} else {

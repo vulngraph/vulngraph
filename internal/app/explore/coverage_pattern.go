@@ -323,7 +323,9 @@ func typeTypes(text string) typeAnalysis {
 		if read && inSpans(bare, loc[0]) {
 			continue
 		}
-		addOpaque(rest[loc[0]:min(len(rest), loc[1]+30)])
+		// buf is used for locating unread references, but recognized comparisons
+		// were blanked in it. Use the unblanked text at the same offsets.
+		addOpaque(text[loc[0]:min(len(text), loc[1]+30)])
 	}
 	return out
 }

@@ -870,9 +870,11 @@ test("an s3_bucket defaults to Reached by and never requests direction=attack on
         max_depth: 2,
         reachable: 1,
         truncated: false,
+        lower_bound: true,
+        lower_bound_reason: "data-plane access granted by AWS identity policies is not modelled in full",
         sentinels: [],
         assets: [bucket, { ...asset, id: "arn:aws:iam::111111111111:role/example-role", name: "example-role", type: "iam_role" }],
-        edges: [{ src_id: "arn:aws:iam::111111111111:role/example-role", dst_id: bucket.id, edge_type: "accesses_storage" }],
+        edges: [{ src_id: "arn:aws:iam::111111111111:role/example-role", dst_id: bucket.id, edge_type: "accesses" }],
       });
     }),
     http.get("/api/findings", () => HttpResponse.json({ items: [], next_cursor: "" })),
@@ -883,7 +885,7 @@ test("an s3_bucket defaults to Reached by and never requests direction=attack on
   expect(await screen.findByRole("heading", { name: "example-bucket" })).toBeInTheDocument();
   // Defaults to "Reached by" because an S3 bucket has no outgoing attack walk of its own
   expect(await screen.findByRole("heading", { name: /^Reached by/ })).toBeInTheDocument();
-  expect(screen.getByText("1 asset reaches it")).toBeInTheDocument();
+  expect(screen.getByText(/at least 1 asset reaches it/)).toBeInTheDocument();
 
   // "Can reach" button is disabled and explains why
   const canReach = screen.getByRole("button", { name: "Can reach" });

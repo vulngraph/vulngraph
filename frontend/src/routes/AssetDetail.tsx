@@ -43,6 +43,9 @@ export function AssetDetail() {
   // A package or sink asset (like an S3 bucket or secret) has no blast radius
   // of its own: what matters is what reaches it, so its default walk is incoming.
   const [blastChoice, setBlastChoice] = useState<BlastDir | null>(null);
+  useEffect(() => {
+    setBlastChoice(null);
+  }, [id]);
   const isPackage = asset.data?.type === "package" || isPackageId(id);
   const canAttack = canAttackWalk(asset.data?.type, id);
   const defaultDir: BlastDir = canAttack ? "attack" : "in";
@@ -349,9 +352,17 @@ export function AssetDetail() {
             isIdentityAsset(asset.data?.type) ? (
               <div className="rounded-lg border border-border-subtle bg-surface p-4 text-[11px] text-text-2">
                 <span className="mb-1 block font-medium text-text">Identity asset</span>
-                Blast radius follows every edge type in the graph, identity edges (role assumption,
-                role bindings, secret access) included, and found nothing reachable from this
-                identity{blast.data.lower_bound ? " among the edges it models; the grants named above are not modelled, so its reach is unmeasured, not zero" : ""}. {identityRiskNote(findings.isError ? undefined : findingItems, findingTotal)}
+                {!canAttack ? (
+                  <>
+                    Outgoing reach is unmeasured: {blastUnwalkedReason(asset.data?.type, id)}. Nothing modelled reaches this identity. {identityRiskNote(findings.isError ? undefined : findingItems, findingTotal)}
+                  </>
+                ) : (
+                  <>
+                    Blast radius follows every edge type in the graph, identity edges (role assumption,
+                    role bindings, secret access) included, and found nothing reachable from this
+                    identity{blast.data.lower_bound ? " among the edges it models; the grants named above are not modelled, so its reach is unmeasured, not zero" : ""}. {identityRiskNote(findings.isError ? undefined : findingItems, findingTotal)}
+                  </>
+                )}
               </div>
             ) : (
               <Empty message={emptyBlastNotice(

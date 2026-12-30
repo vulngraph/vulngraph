@@ -21,4 +21,5 @@ func TestCoverageOpaqueSnippetKeepsOriginalComparison(t *testing.T) {
 	require.Len(t, f.Opaque, 1)
 	require.Contains(t, f.Opaque[0], "n.type IS NULL OR n.type = ''")
 	require.NotContains(t, f.Opaque[0], "OR OR")
+	require.Contains(t, q, f.Opaque[0], "opaque warning snippet must be a verbatim substring of the original query")
 }

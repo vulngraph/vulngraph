@@ -58,3 +58,51 @@ func TestContainedNotActionDoesNotCoverIntersectingTargetPattern(t *testing.T) {
 	h.NotActions = []string{"s3:GetObject"}
 	require.False(t, contained([]EffectivePermission{h}, []EffectivePermission{allow("s3:Get*", "*")}))
 }
+
+// Soundness property: whenever contained reports holder covers target, every
+// concrete action matched by target must also be matched by holder.
+func TestContainedActionPatternSoundnessProperty(t *testing.T) {
+	alphabet := []string{"a", "b", "?", "*"}
+	var patterns []string
+	var build func(cur string, depth int)
+	build = func(cur string, depth int) {
+		if cur != "" {
+			patterns = append(patterns, "s:"+cur)
+		}
+		if depth == 3 {
+			return
+		}
+		for _, ch := range alphabet {
+			build(cur+ch, depth+1)
+		}
+	}
+	build("", 0)
+
+	var concrete []string
+	var buildConcrete func(cur string, depth int)
+	buildConcrete = func(cur string, depth int) {
+		concrete = append(concrete, "s:"+cur)
+		if depth == 4 {
+			return
+		}
+		for _, ch := range []string{"a", "b"} {
+			buildConcrete(cur+ch, depth+1)
+		}
+	}
+	buildConcrete("", 0)
+
+	for _, hp := range patterns {
+		h := []EffectivePermission{allow(hp, "*")}
+		for _, tp := range patterns {
+			if !contained(h, []EffectivePermission{allow(tp, "*")}) {
+				continue
+			}
+			for _, s := range concrete {
+				if WildcardMatch(tp, s) {
+					require.Truef(t, WildcardMatch(hp, s),
+						"unsound coverage: holder %q claimed to cover target %q, but concrete %q matches target and not holder", hp, tp, s)
+				}
+			}
+		}
+	}
+}

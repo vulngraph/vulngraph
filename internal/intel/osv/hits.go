@@ -38,11 +38,10 @@ func cveIDs(lists ...[]string) []string {
 //
 // The rule fails safe: upstream is dropped only for an ecosystem positively
 // known to be a language package registry (languageRegistries). Any other
-// ecosystem, including a distribution family no list here names yet (Photon,
-// openEuler, Azure Linux, Echo, …), keeps its upstream CVE, so KEV and EPSS
-// still match it.
+// nonempty ecosystem, including an unknown distribution family, keeps its
+// upstream CVE. Commit queries have no ecosystem and treat upstream as context.
 func (v Vuln) identityCVEs(p Package) []string {
-	if isLanguageRegistry(p.Ecosystem) {
+	if p.Ecosystem == "" || isLanguageRegistry(p.Ecosystem) {
 		return cveIDs(v.Aliases)
 	}
 	return cveIDs(v.Aliases, v.Upstream)

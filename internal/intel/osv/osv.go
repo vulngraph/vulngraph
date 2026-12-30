@@ -60,7 +60,7 @@ type Vuln struct {
 	Upstream []string
 	Summary  string
 	Details  string
-	// Severity is the record's own severity: its CVSS v3 vector or GHSA label
+	// Severity is the record's own severity: its CVSS vector or GHSA label
 	// (resolveSeverity). A distribution's rating of the CVE is read per package
 	// by Hits, which prefers it for a distribution package.
 	Severity finding.Severity
@@ -106,6 +106,7 @@ type affectedPkg struct {
 	} `json:"package"`
 	Ranges []struct {
 		Type   string       `json:"type"`
+		Repo   string       `json:"repo"`
 		Events []rangeEvent `json:"events"`
 	} `json:"ranges"`
 	Versions []string `json:"versions"`
@@ -147,13 +148,30 @@ func NewClient() *Client {
 
 // batchQuery / batchResult are the /v1/querybatch wire shapes. Results align
 // with queries by index.
+type batchPackage struct {
+	Ecosystem string `json:"ecosystem"`
+	Name      string `json:"name"`
+}
+
 type batchQuery struct {
-	Package struct {
-		Ecosystem string `json:"ecosystem"`
-		Name      string `json:"name"`
-	} `json:"package"`
-	Version   string `json:"version"`
-	PageToken string `json:"page_token,omitempty"`
+	Package   *batchPackage `json:"package,omitempty"`
+	Version   string        `json:"version,omitempty"`
+	Commit    string        `json:"commit,omitempty"`
+	PageToken string        `json:"page_token,omitempty"`
+}
+
+// MarshalJSON retains the existing package wire shape, including an empty
+// version, while commit queries never carry package or version fields.
+func (q batchQuery) MarshalJSON() ([]byte, error) {
+	if q.Package != nil {
+		return json.Marshal(struct {
+			Package   *batchPackage `json:"package"`
+			Version   string        `json:"version"`
+			PageToken string        `json:"page_token,omitempty"`
+		}{q.Package, q.Version, q.PageToken})
+	}
+	type wire batchQuery
+	return json.Marshal(wire(q))
 }
 
 type batchResult struct {
@@ -185,6 +203,7 @@ func (c *Client) queryIDs(ctx context.Context, pkgs []Package) (out map[Package]
 		for page := 0; len(pending) > 0 && page < maxQueryPages; page++ {
 			queries := make([]batchQuery, len(pending))
 			for i, p := range pending {
+				queries[i].Package = &batchPackage{}
 				queries[i].Package.Ecosystem = targetFor(p.Ecosystem).queryEcosystem
 				queries[i].Package.Name = p.Name
 				queries[i].Version = p.Version
@@ -441,7 +460,7 @@ type severity struct {
 // would default every one of those advisories to medium — no Debian finding
 // could ever be high or critical.
 //
-// A vector we cannot score (CVSS v4, vendor labels) still falls back to medium:
+// A vector we cannot score (or a vendor label) still falls back to medium:
 // present but unranked input is not a reason to page or to bury.
 //
 // MAL-* is decided before either. Those are OpenSSF Malicious Packages
@@ -461,13 +480,22 @@ func resolveSeverity(advisoryID, ghsaLabel string, scores []severity) finding.Se
 	if ghsaLabel != "" {
 		return mapSeverity(ghsaLabel)
 	}
+	best, found := 0.0, false
 	for _, s := range scores {
-		if !strings.EqualFold(s.Type, "CVSS_V3") {
-			continue
+		var base float64
+		var ok bool
+		switch strings.ToUpper(s.Type) {
+		case "CVSS_V3":
+			base, ok = cvss3BaseScore(s.Score)
+		case "CVSS_V4":
+			base, ok = cvss4BaseScore(s.Score)
 		}
-		if base, ok := cvss3BaseScore(s.Score); ok {
-			return severityForBaseScore(base)
+		if ok && (!found || base > best) {
+			best, found = base, true
 		}
+	}
+	if found {
+		return severityForBaseScore(best)
 	}
 	return finding.SeverityMedium
 }

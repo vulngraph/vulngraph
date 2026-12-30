@@ -32,7 +32,7 @@ var advisoryPlatforms = []struct {
 // "on windows-hosted servers": the same package in a Linux image is not
 // exploitable by it.
 func advisoryPlatform(f finding.Finding) string {
-	if !isSupplyChainPackage(f) {
+	if !isSupplyChainPackage(f) && !isSupplyChainImage(f) {
 		return ""
 	}
 	text := f.Title + "\n\n" + f.Description
@@ -120,6 +120,10 @@ func platformLimitedSeverity(f finding.Finding) (finding.Severity, string, bool)
 	if f.Severity != finding.SeverityCritical && f.Severity != finding.SeverityHigh {
 		return f.Severity, "", false
 	}
+	object := "what runs this package"
+	if isSupplyChainImage(f) {
+		object = "this image"
+	}
 	return finding.SeverityMedium, strings.ToLower(string(f.Severity)) + " only on " + platform +
-		" hosts; the operating system of what runs this package is unknown, so scored as medium", true
+		" hosts; the operating system of " + object + " is unknown, so scored as medium", true
 }

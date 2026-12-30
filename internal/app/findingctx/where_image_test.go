@@ -198,3 +198,15 @@ func TestWorkloadLinkCountCountsOnlyWorkloads(t *testing.T) {
 	assert.Equal(t, " (2 listed)", listedNote(9, workloadLinkCount(links)))
 	assert.Zero(t, workloadLinkCount(nil))
 }
+
+func TestSupplyChainImageUsesImageLines(t *testing.T) {
+	f := imageFinding()
+	f.Source = "supply_chain"
+	fc := imageContext(f, runningImage("workload"), tiers(asset.PublicAccessConfirmed, "workload"))
+	require.Nil(t, fc.SupplyChain)
+	w := buildWhere(fc, false)
+	require.Equal(t, WhereKindImage, w.Kind)
+	require.Equal(t, imageRunningLine(fc, false), w.Running)
+	require.Equal(t, imageExposureLine(fc, false), w.Exposure)
+	require.NotContains(t, buildNarrative(fc.ContextPack), "repository deployment lineage")
+}

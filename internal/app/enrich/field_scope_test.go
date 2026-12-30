@@ -44,6 +44,7 @@ func scopeFixtures() []finding.Finding {
 	secret.Metadata = map[string]string{finding.SecretValidityKey: "active"}
 	return []finding.Finding{
 		f("supply-chain", "supply_chain", "CVE-2026-0002", "vulnerable_dependency", finding.SeverityHigh, pagePkg, "package"),
+		f("supply-chain-image", "supply_chain", "CVE-2099-0001", "vulnerable_dependency", finding.SeverityHigh, "img-1", "container_image"),
 		kev,
 		f("supply-chain-coverage", "supply_chain", "sbom-coverage", "coverage", finding.SeverityLow, "repo-1", "github_repo"),
 		f("vm-vuln", "vm_vuln", "CVE-2026-0003", "vulnerable_package", finding.SeverityMedium, "i-1", "ec2_instance"),
@@ -160,6 +161,9 @@ func (probeSupplyChain) PackageRuntimeProven(context.Context, string) (bool, err
 }
 func (probeSupplyChain) PackageImages(context.Context, string) (int, bool, error) {
 	return 1, false, nil
+}
+func (probeSupplyChain) ImageDeploy(context.Context, string) (bool, bool, bool, bool, asset.DeployState, error) {
+	return true, true, false, true, asset.DeployDeployed, nil
 }
 
 var probeNow = time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC)

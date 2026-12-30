@@ -358,6 +358,7 @@ func (w *ImageVulnWorker) Work(ctx context.Context, job *river.Job[RefreshImageV
 				return
 			}
 			if err != nil {
+				totalFind += findings
 				logger.Warn().Err(err).Str("digest", target.digest).
 					Int("prior_failures", target.state.failures).
 					Msg("imagevuln scan failed; image skipped")
@@ -399,11 +400,7 @@ func (w *ImageVulnWorker) Work(ctx context.Context, job *river.Job[RefreshImageV
 	// Kick a KEV refresh so image CVEs get known_exploited set before the daily
 	// periodic — the same immediacy the OSV feed gives its supply-chain findings.
 	if totalFind > 0 {
-		if client, cerr := river.ClientFromContextSafely[pgx.Tx](ctx); cerr == nil {
-			if _, err := client.Insert(ctx, RefreshKEVArgs{}, nil); err != nil {
-				logger.Warn().Err(err).Msg("imagevuln: could not enqueue kev refresh")
-			}
-		}
+		enqueueImageKEV(ctx)
 	}
 
 	logger.Info().
@@ -489,9 +486,10 @@ func (w *ImageVulnWorker) chainNextHop(ctx context.Context, hop int) bool {
 // finding count and whether the walk was incomplete.
 func (w *ImageVulnWorker) scanImage(ctx context.Context, target scanTarget) (int, bool, error) {
 	res, err := w.scanner.ScanImage(ctx, target.digest, target.ref)
-	if err != nil {
+	if err != nil && !errors.Is(err, imagevuln.ErrNoManifests) {
 		return 0, false, fmt.Errorf("scanImage: %w", err)
 	}
+	scanErr := err
 	// The repository the image names as its source, for the image_ownership
 	// rule to join: an image naming none gets no row (unknown, not "none").
 	if src := res.Source; src.Repo != "" {
@@ -511,6 +509,14 @@ func (w *ImageVulnWorker) scanImage(ctx context.Context, target scanTarget) (int
 		}
 		carry()
 		enqueueEnrich(ctx, res.Findings)
+	}
+	if res.CommitScanned {
+		if err := w.reconcileImageCommits(ctx, target.digest, res.Findings, finding.ReasonWithdrawn); err != nil {
+			return len(res.Findings), false, fmt.Errorf("scanImage: reconcile commits: %w", err)
+		}
+	}
+	if scanErr != nil {
+		return len(res.Findings), false, fmt.Errorf("scanImage: %w", scanErr)
 	}
 	// Recorded last and as part of the scan: a scanned image always has an
 	// identity row, so a missing row means "not scanned yet", never "scanned and
@@ -534,6 +540,16 @@ func (w *ImageVulnWorker) scanImage(ctx context.Context, target scanTarget) (int
 		return 0, false, fmt.Errorf("scanImage: %w", err)
 	}
 	return len(res.Findings), res.OSCVEGap == asset.CVEGapScanIncomplete, nil
+}
+
+// enqueueImageKEV refreshes exploitation evidence after findings land. River's
+// singleton prevents overlapping refreshes when multiple scans enqueue it.
+func enqueueImageKEV(ctx context.Context) {
+	if client, err := river.ClientFromContextSafely[pgx.Tx](ctx); err == nil {
+		if _, err := client.Insert(ctx, RefreshKEVArgs{}, nil); err != nil {
+			log.FromContext(ctx).Warn().Err(err).Msg("imagevuln: could not enqueue kev refresh")
+		}
+	}
 }
 
 // imageSourceOrigin is the stored spelling of where a scan read the source.

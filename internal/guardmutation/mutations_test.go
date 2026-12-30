@@ -43,6 +43,13 @@ type Mutation struct {
 // still applied and verified independently.
 var mutations = []Mutation{
 	{
+		Guard: "TestCVSS4ReferenceVectors", Pkg: "./internal/intel/osv",
+		File: "internal/intel/osv/cvss4.go",
+		Old:  "\treturn math.Round((math.Max(0, math.Min(10, base))+1e-6)*10) / 10, true\n",
+		New:  "\treturn math.Round((math.Max(0, math.Min(10, base))+1e-6)*10) / 10 + 0.1, true\n",
+		Why:  "incorrect base scores diverge from the reference vectors",
+	},
+	{
 		Guard: "TestScanStatus_FailedAndChangedDomainsAreUnknown", Pkg: "./internal/app/intel",
 		File: "internal/app/intel/service.go",
 		Old:  "state.Known = ctStats.Failed == 0 && ctStats.Queried == len(domains)",
@@ -7974,14 +7981,14 @@ var mutations = []Mutation{
 	},
 	{
 		Guard: "TestSupplyChain_TruncatedWalkNeverContained", Pkg: "./internal/app/enrich",
-		File: "internal/app/enrich/mustfix.go",
+		File: "internal/app/enrich/mustfix_supply_chain_image.go",
 		Old:  "\tcase repoTruncated:\n",
 		New:  "\tcase repoTruncated && false:\n",
 		Why:  "a lineage walk capped at 200 runners claims \"not internet-reachable\" and INV-3 caps the score",
 	},
 	{
 		Guard: "TestSupplyChain_KEVAndMaliciousNeverContained", Pkg: "./internal/app/enrich",
-		File: "internal/app/enrich/mustfix.go",
+		File: "internal/app/enrich/mustfix_supply_chain_image.go",
 		Old:  "\tcase f.KnownExploited && (imageKnown || repoKnown):\n",
 		New:  "\tcase false:\n",
 		Why:  "a KEV package on internal workloads is stamped contained and grounded as Low",
@@ -11839,7 +11846,7 @@ var mutations = []Mutation{
 	},
 	{
 		Guard: "TestAssessSupplyChainMustFix_ContainedNeedsEveryDeployPathRead", Pkg: "./internal/app/enrich",
-		File: "internal/app/enrich/mustfix.go",
+		File: "internal/app/enrich/mustfix_supply_chain_image.go",
 		Old:  "\t\treturn supplyChainContained(ctx, f, scReach)\n",
 		New:  "\t\treturn MustFixContained, \"package is deployed but not internet-reachable — internal/lateral risk only\"\n",
 		Why:  "a package is contained while the repository SBOMs that could deploy it elsewhere are unread, beside a context that calls its exposure unknown",
@@ -11979,7 +11986,7 @@ var mutations = []Mutation{
 	},
 	{
 		Guard: "TestPlatformLimitedAdvisoryReadsUnknown", Pkg: "./internal/app/enrich",
-		File: "internal/app/enrich/mustfix.go",
+		File: "internal/app/enrich/mustfix_supply_chain_image.go",
 		Old:  "\tif platform := advisoryPlatform(f); platform != \"\" && !f.KnownExploited {\n\t\treturn \"\", platformUnknownReason(platform)\n\t}\n",
 		New:  "",
 		Why:  "a Windows-only RCE is elevated on exposure on images whose operating system nobody read",
@@ -14347,9 +14354,9 @@ var mutations = []Mutation{
 	},
 	{
 		Guard: "TestAssessMustFix_DownratedAdvisoryNeverElevates", Pkg: "./internal/app/enrich",
-		File: "internal/app/enrich/mustfix.go",
-		Old:  "\tif reason, ok := advisoryDownrated(f); ok {\n\t\treturn MustFixRoutine, reason\n\t}\n",
-		New:  "",
+		File: "internal/app/enrich/mustfix_supply_chain_image.go",
+		Old:  "\tif reason, ok := advisoryDownrated(f); ok {\n\t\treturn MustFixRoutine, reason\n\t}\n\t// A package run only by inventoried VMs",
+		New:  "\t// A package run only by inventoried VMs",
 		Why:  "a Debian-unimportant or DISPUTED CVE on an exposed package is must-fix elevated",
 	},
 	{
@@ -14397,14 +14404,14 @@ var mutations = []Mutation{
 	{
 		Guard: "TestCheckIDs", Pkg: "./internal/intel/osv",
 		File: "internal/intel/osv/hits.go",
-		Old:  "\tif isLanguageRegistry(p.Ecosystem) {\n",
+		Old:  "\tif p.Ecosystem == \"\" || isLanguageRegistry(p.Ecosystem) {\n",
 		New:  "\tif false {\n",
 		Why:  "a language port takes a different implementation's upstream CVE as its identity, and inherits its KEV and EPSS",
 	},
 	{
 		Guard: "TestCheckIDs", Pkg: "./internal/intel/osv",
 		File: "internal/intel/osv/hits.go",
-		Old:  "\tif isLanguageRegistry(p.Ecosystem) {\n",
+		Old:  "\tif p.Ecosystem == \"\" || isLanguageRegistry(p.Ecosystem) {\n",
 		New:  "\tif !strings.HasPrefix(p.Ecosystem, \"Debian\") {\n",
 		Why:  "a distribution no list names (Photon, Azure Linux) loses its upstream CVE, and with it KEV and EPSS matching",
 	},
@@ -16104,7 +16111,7 @@ var mutations = []Mutation{
 	},
 	{
 		Guard: "TestSupplyChain_KEVAndMaliciousNeverContained", Pkg: "./internal/app/enrich",
-		File: "internal/app/enrich/mustfix.go",
+		File: "internal/app/enrich/mustfix_supply_chain_image.go",
 		Old:  "\tcase f.KnownExploited:\n\t\treturn MustFixElevated, kevDeployUnknownDetail\n",
 		New:  "",
 		Why:  "a known-exploited package whose deployment no lineage resolved has a blank class and drops out of every must-fix view",
@@ -16119,7 +16126,7 @@ var mutations = []Mutation{
 	{
 		Guard: "TestSupplyChainExposureCarriesTheVerdictsModeledReach", Pkg: "./internal/app/respond",
 		File: "internal/app/respond/contextpack_build.go",
-		Old:  "\t\t\t\tpack.SupplyChain.noteModeledReach()\n",
+		Old:  "\t\t\tpack.SupplyChain.noteModeledReach()\n",
 		New:  "",
 		Why:  "a package elevated for a modeled internet path is shown in the same response with its workloads' exposure unknown",
 	},

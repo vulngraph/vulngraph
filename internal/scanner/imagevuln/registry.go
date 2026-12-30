@@ -87,6 +87,15 @@ var preferredPlatforms = []v1.Platform{
 // actually inventoried.
 var ErrNoManifests = errors.New("imagevuln: image carries no readable package manifests")
 
+// noManifestsError preserves manifest annotation provenance when package inventory is unavailable.
+type noManifestsError struct {
+	root manifestFS
+	err  error
+}
+
+func (e *noManifestsError) Error() string { return e.err.Error() }
+func (e *noManifestsError) Unwrap() error { return e.err }
+
 // ErrNotContainerImage means the manifest at the reference is a registry
 // artifact that is not a container image: a BuildKit attestation, a cosign
 // signature, a Helm chart. It has no filesystem to inventory, so it is
@@ -187,10 +196,11 @@ func (s RegistryImageSource) Open(ctx context.Context, ref, digest string) (fs.F
 		if walk.incomplete != "" {
 			return nil, nil, fmt.Errorf("imagevuln: read %s: %s", pullRef, walk.incomplete)
 		}
+		noManifestErr := fmt.Errorf("%w: %s", ErrNoManifests, pullRef)
 		if walk.languageGap != "" {
-			return nil, nil, fmt.Errorf("%w: %s (%s)", ErrNoManifests, pullRef, walk.languageGap)
+			noManifestErr = fmt.Errorf("%w: %s (%s)", ErrNoManifests, pullRef, walk.languageGap)
 		}
-		return nil, nil, fmt.Errorf("%w: %s", ErrNoManifests, pullRef)
+		return nil, nil, &noManifestsError{root: manifestFS{annotations: annotations, manifestKeys: manifestKeys}, err: noManifestErr}
 	}
 	if walk.incomplete != "" {
 		// A partial inventory is still worth matching, but it is reported as

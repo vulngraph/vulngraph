@@ -125,3 +125,11 @@ func (panickingRepoLineage) RepoSBOMCoverage(context.Context) (asset.RepoSBOMCov
 func (panickingLineage) ExposureClaims(context.Context, []string) (map[string]string, error) {
 	return nil, nil
 }
+
+func TestSupplyChainImageHasNoPackageLineage(t *testing.T) {
+	svc := packSvc()
+	f := finding.Finding{ID: "image-finding", Source: "supply_chain", ResourceType: "container_image", ResourceID: "image/example"}
+	pack := svc.buildContextPack(context.Background(), f, asset.BlastRadius{}, false, nil, false)
+	require.Nil(t, pack.SupplyChain)
+	require.Nil(t, unreadPackInputs(f).supply)
+}

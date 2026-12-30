@@ -2,9 +2,12 @@ package jobs
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
+	"github.com/vulngraph/vulngraph/internal/app/finding"
+	"github.com/vulngraph/vulngraph/internal/collect"
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
@@ -128,4 +131,39 @@ func liveImageDigests(images []asset.Asset) []string {
 		out = append(out, digest)
 	}
 	return out
+}
+
+// reconcileImageCommits scopes the read to one resource, and paginates before
+// writing so an incomplete read never closes only part of the result.
+func (w *ImageVulnWorker) reconcileImageCommits(ctx context.Context, digest string, current []finding.Finding, reason finding.ResolutionReason) error {
+	ids := make(map[string]bool, len(current))
+	for _, f := range current {
+		ids[f.ID] = true
+	}
+	const pageSize = finding.DefaultLimit
+	cursor := ""
+	var stale []finding.Finding
+	resource := collect.ImageAssetID(digest)
+	for {
+		batch, err := w.findings.List(ctx, finding.Filter{Source: "supply_chain", ResourceID: resource, Limit: pageSize, Cursor: cursor})
+		if err != nil {
+			return fmt.Errorf("list: %w", err)
+		}
+		for _, f := range batch {
+			if f.Source == "supply_chain" && f.ResourceID == resource && !f.Resolved() && f.Metadata["origin"] == "image_commit" && !ids[f.ID] {
+				stale = append(stale, f)
+			}
+		}
+		if len(batch) < pageSize {
+			break
+		}
+		cursor = finding.EncodeCursor(batch[len(batch)-1], false)
+	}
+	if len(stale) == 0 {
+		return nil
+	}
+	if err := w.findings.Resolve(ctx, stale, reason); err != nil {
+		return fmt.Errorf("resolve: %w", err)
+	}
+	return nil
 }

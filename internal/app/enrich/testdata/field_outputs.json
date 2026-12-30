@@ -29,6 +29,7 @@
       "scc": "61 high \"elevated\" \"active-threat detection (gcp_scc) — behavioral evidence of activity on this resource, short of the compromise families that page\" \"risky\" []",
       "supply-chain": "51 pipeline \"routine\" \"runs only on inventoried VMs — urgency is carried by its per-fleet vm_vuln findings (2 instances), which weigh each host's own reachability\" \"\" []",
       "supply-chain-coverage": "14 monitor \"routine\" \"no exploitability evidence (no KEV, no privilege-escalation path)\" \"caution\" []",
+      "supply-chain-image": "36 monitor \"elevated\" \"vulnerable image runs on a workload with a modeled internet path\" \"risky\" []",
       "supply-chain-kev": "91 page \"routine\" \"runs only on inventoried VMs — urgency is carried by its per-fleet vm_vuln findings (2 instances), which weigh each host's own reachability\" \"\" []",
       "vm-vuln": "49 monitor \"routine\" \"no exploitability evidence (no KEV, no privilege-escalation path)\" \"caution\" []"
     }
@@ -59,6 +60,7 @@
       "scc": "1 exact",
       "supply-chain": "1 exact",
       "supply-chain-coverage": "0 ",
+      "supply-chain-image": "1 floor",
       "supply-chain-kev": "1 exact",
       "vm-vuln": "0 "
     }
@@ -89,6 +91,7 @@
       "scc": "\"elevated\" \"active-threat detection (gcp_scc) — behavioral evidence of activity on this resource, short of the compromise families that page\"",
       "supply-chain": "\"routine\" \"runs only on inventoried VMs — urgency is carried by its per-fleet vm_vuln findings (2 instances), which weigh each host's own reachability\"",
       "supply-chain-coverage": "\"routine\" \"no exploitability evidence (no KEV, no privilege-escalation path)\"",
+      "supply-chain-image": "\"elevated\" \"vulnerable image runs on a workload with a modeled internet path\"",
       "supply-chain-kev": "\"routine\" \"runs only on inventoried VMs — urgency is carried by its per-fleet vm_vuln findings (2 instances), which weigh each host's own reachability\"",
       "vm-vuln": "\"routine\" \"no exploitability evidence (no KEV, no privilege-escalation path)\""
     }
@@ -120,6 +123,7 @@
       "scc": "\"risky\" unused=false fix=\"console:1\"",
       "supply-chain": "\"\" unused=false fix=\"\"",
       "supply-chain-coverage": "\"caution\" unused=false fix=\"\"",
+      "supply-chain-image": "\"risky\" unused=false fix=\"\"",
       "supply-chain-kev": "\"\" unused=false fix=\"\"",
       "vm-vuln": "\"caution\" unused=false fix=\"console:1\""
     }
@@ -150,6 +154,7 @@
       "scc": "61 high [base_severity:30 blast_radius:4 cross_cluster:2 identity_hygiene:6 team_history:8 threat_floor:0]",
       "supply-chain": "51 pipeline [base_severity:30 blast_radius:4 cross_cluster:2 epss:15 team_history:0]",
       "supply-chain-coverage": "14 monitor [base_severity:8 blast_radius:4 cross_cluster:2 team_history:0]",
+      "supply-chain-image": "36 monitor [base_severity:30 blast_radius:4 cross_cluster:2 team_history:0]",
       "supply-chain-kev": "91 page [base_severity:40 blast_radius:4 cross_cluster:2 epss:15 kev:30 team_history:0]",
       "vm-vuln": "49 monitor [base_severity:18 blast_radius:4 cross_cluster:2 epss:15 internet_reach:10 team_history:0]"
     }

@@ -329,17 +329,12 @@ func TestResolveSeverity(t *testing.T) {
 	require.Equal(t, finding.SeverityHigh, resolveSeverity("CVE-2026-1", "", cvssHigh))
 	// Vendor-only scores stay at the medium default rather than being invented.
 	require.Equal(t, finding.SeverityMedium, resolveSeverity("CVE-2026-1", "", []severity{{Type: "Ubuntu", Score: "low"}}))
-	// CVSS v4 is not scored here; medium default, never a guess.
+	// A truncated CVSS v4 vector is not scored; medium default, never a guess.
 	require.Equal(t, finding.SeverityMedium, resolveSeverity("CVE-2026-1", "", []severity{
 		{Type: "CVSS_V4", Score: "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H"},
 	}))
-	// The DECLARED type governs, not the vector's shape. Every non-v3 type OSV
-	// actually publishes carries a vector cvss3BaseScore rejects on its own
-	// (v2 has no "CVSS:3" prefix, v4 has "CVSS:4.0", vendor labels are words), so
-	// nothing in the live feed can distinguish the type filter from its absence.
-	// This pins the contract anyway: a feed that mislabels a v3 vector under
-	// another type must not be scored off it — reading a vector the publisher did
-	// not claim is v3 is exactly how a severity gets invented.
+	// The declared type governs, not the vector's shape: a mislabelled vector
+	// must not be scored as a different version.
 	require.Equal(t, finding.SeverityMedium, resolveSeverity("CVE-2026-1", "", []severity{
 		{Type: "CVSS_V4", Score: "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"},
 	}))

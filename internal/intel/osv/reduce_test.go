@@ -14,6 +14,7 @@ func TestReducedFor_AnswersAsTheWholeRecord(t *testing.T) {
 	fixed := func(a affectedPkg, intro, fix string) affectedPkg {
 		a.Ranges = append(a.Ranges, struct {
 			Type   string       `json:"type"`
+			Repo   string       `json:"repo"`
 			Events []rangeEvent `json:"events"`
 		}{Type: "ECOSYSTEM", Events: []rangeEvent{{Introduced: intro}, {Fixed: fix}}})
 		return a
@@ -79,6 +80,7 @@ func TestReducedFor_AnswersNothingForAnotherPackage(t *testing.T) {
 	rec := entry(noble, "linux-aws", "6.8.0-1001.1", "6.8.0-1002.2")
 	rec.Ranges = append(rec.Ranges, struct {
 		Type   string       `json:"type"`
+		Repo   string       `json:"repo"`
 		Events []rangeEvent `json:"events"`
 	}{Type: "ECOSYSTEM", Events: []rangeEvent{{Introduced: "0"}, {Fixed: "6.8.0-1009.9"}}})
 	rec.EcosystemSpecific.Urgency = "medium"

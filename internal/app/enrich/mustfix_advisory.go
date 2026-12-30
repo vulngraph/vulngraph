@@ -36,7 +36,7 @@ func advisoryDownrated(f finding.Finding) (reason string, ok bool) {
 // advisory's own severity carries the exploitability signal for a package, so
 // an informational one is never urgent on exposure alone.
 func informationalAdvisory(f finding.Finding) (reason string, ok bool) {
-	if findingPurl(f) == "" {
+	if findingPurl(f) == "" && !isSupplyChainImage(f) {
 		return "", false
 	}
 	if kind := f.Metadata[finding.DataNoticeKey]; kind != "" {

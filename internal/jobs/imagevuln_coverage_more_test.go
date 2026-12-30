@@ -2,7 +2,9 @@ package jobs
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"testing"
 	"time"
 
@@ -130,4 +132,108 @@ func TestImageVulnWorker_PartialWalkKeepsLanguageCoverageOpen(t *testing.T) {
 	}
 	require.NoError(t, w.Work(context.Background(), &river.Job[RefreshImageVulnArgs]{}))
 	require.Empty(t, findings.resolved)
+}
+
+type scratchImageSource struct{}
+
+func (scratchImageSource) Open(context.Context, string, string) (fs.FS, func(), error) {
+	return nil, nil, fmt.Errorf("scratch: %w", imagevuln.ErrNoManifests)
+}
+
+type scratchCommitQuerier struct{}
+
+func (scratchCommitQuerier) VulnsFor(context.Context, []imagevuln.Package) (map[imagevuln.Package][]imagevuln.Vuln, error) {
+	return nil, nil
+}
+func (scratchCommitQuerier) VulnsForCommits(_ context.Context, commits []string) (map[string][]imagevuln.Vuln, error) {
+	return map[string][]imagevuln.Vuln{commits[0]: {{CheckID: "CVE-2099-1111", Title: "synthetic"}}}, nil
+}
+
+func TestImageVulnWorker_NoManifestsRecordsCommitAndCoverage(t *testing.T) {
+	f := finding.Finding{ID: "commit", Source: "supply_chain", ResourceType: "container_image", ResourceID: "image/sha256:scratch", Metadata: map[string]string{"origin": "image_commit"}}
+	store := &fakeFindingStore{}
+	w := &ImageVulnWorker{
+		scanner: imagevuln.New(scratchImageSource{}, scratchCommitQuerier{}),
+		edges:   &fakeImageEdges{running: map[string]bool{f.ResourceID: true}},
+		images:  &fakeImageStore{imgs: []asset.Asset{{ID: f.ResourceID, Type: "container_image", Metadata: map[string]string{"image_id": "sha256:scratch", "image_ref": "registry.example/service:0123456789abcdef0123456789abcdef01234567"}}}},
+		assets:  &fakeIngester{}, findings: store,
+	}
+	require.Error(t, w.Work(context.Background(), &river.Job[RefreshImageVulnArgs]{}))
+	require.Len(t, store.recorded, 2)
+	require.Equal(t, "image_commit", store.recorded[0].Metadata["origin"])
+	require.Equal(t, "CVE-2099-1111", store.recorded[0].CheckID)
+	require.Equal(t, "no_manifests", store.recorded[1].Metadata["scan_outcome"])
+}
+
+func TestImageVulnWorker_ReconcileWithdrawnCommits(t *testing.T) {
+	old := finding.Finding{ID: "old", Source: "supply_chain", ResourceType: "container_image", ResourceID: "image/sha256:a", Metadata: map[string]string{"origin": "image_commit"}}
+	keep := old
+	keep.ID = "keep"
+	unrelated := old
+	unrelated.ID = "other"
+	unrelated.Metadata = map[string]string{"origin": "other"}
+	store := &fakeFindingStore{list: []finding.Finding{old, keep, unrelated}}
+	w := &ImageVulnWorker{findings: store, scanner: &fakeImageScanner{byDigest: map[string]imagevuln.Result{"sha256:a": {CommitScanned: true, Findings: []finding.Finding{keep}}}}, assets: &fakeIngester{}}
+	_, _, err := w.scanImage(context.Background(), scanTarget{digest: "sha256:a"})
+	require.NoError(t, err)
+	require.Equal(t, finding.ReasonWithdrawn, store.reasons["old"])
+	require.Len(t, store.resolved, 1)
+	require.Equal(t, "image/sha256:a", store.gotFilters[0].ResourceID)
+	require.Equal(t, "supply_chain", store.gotFilters[0].Source)
+}
+
+func TestImageVulnWorker_ReconcileCommitPages(t *testing.T) {
+	store := &fakeFindingStore{}
+	for i := 0; i < finding.DefaultLimit+1; i++ {
+		store.list = append(store.list, finding.Finding{ID: fmt.Sprintf("commit-%03d", i), Source: "supply_chain", ResourceID: "image/sha256:a", Metadata: map[string]string{"origin": "image_commit"}})
+	}
+	w := &ImageVulnWorker{findings: store}
+	require.NoError(t, w.reconcileImageCommits(context.Background(), "sha256:a", nil, finding.ReasonWithdrawn))
+	require.Len(t, store.resolved, finding.DefaultLimit+1)
+	require.Len(t, store.gotFilters, 2)
+	require.Equal(t, finding.DefaultLimit, store.gotFilters[0].Limit)
+	require.Equal(t, finding.DefaultLimit, store.gotFilters[1].Limit)
+	require.NotEmpty(t, store.gotFilters[1].Cursor)
+}
+
+func TestImageVulnWorker_NoManifestsReconcileError(t *testing.T) {
+	readErr := errors.New("finding store unavailable")
+	store := &fakeFindingStore{listErr: readErr}
+	w := &ImageVulnWorker{scanner: imagevuln.New(scratchImageSource{}, scratchCommitQuerier{}), assets: &fakeIngester{}, findings: store}
+	count, _, err := w.scanImage(context.Background(), scanTarget{digest: "sha256:scratch", ref: "registry.example/service:0123456789abcdef0123456789abcdef01234567"})
+	require.Equal(t, 1, count)
+	require.ErrorIs(t, err, readErr)
+	require.NotErrorIs(t, err, imagevuln.ErrNoManifests)
+	require.ErrorContains(t, err, "reconcile commits")
+}
+
+func TestImageVulnWorker_OrphanPruneDoesNotResolveCommitFindings(t *testing.T) {
+	f := finding.Finding{ID: "old", Source: "supply_chain", ResourceType: "container_image", ResourceID: "image/sha256:old", Metadata: map[string]string{"origin": "image_commit"}}
+	store := &fakeFindingStore{list: []finding.Finding{f}}
+	cursor := &fakeCursor{states: map[string]imageScanState{"sha256:old": scannedState(time.Now().Add(-48 * time.Hour))}}
+	w := &ImageVulnWorker{findings: store, cursor: cursor}
+	w.pruneOrphaned(context.Background(), nil)
+	require.Empty(t, store.resolved)
+	w.pruneOrphaned(context.Background(), imageAssets("sha256:live"))
+	require.Empty(t, store.resolved)
+	require.Equal(t, 1, cursor.pruneCalls)
+}
+
+func TestImageVulnWorker_IncompleteCommitScanDoesNotWithdraw(t *testing.T) {
+	f := finding.Finding{ID: "old", Source: "supply_chain", ResourceID: "image/sha256:a", Metadata: map[string]string{"origin": "image_commit"}}
+	store := &fakeFindingStore{list: []finding.Finding{f}}
+	w := &ImageVulnWorker{findings: store, scanner: &fakeImageScanner{byDigest: map[string]imagevuln.Result{"sha256:a": {}}}, assets: &fakeIngester{}}
+	_, _, err := w.scanImage(context.Background(), scanTarget{digest: "sha256:a"})
+	require.NoError(t, err)
+	require.Empty(t, store.resolved)
+}
+
+func TestImageVulnWorker_DegradedInventoryDoesNotResolveRetired(t *testing.T) {
+	f := finding.Finding{ID: "old", Source: "supply_chain", ResourceID: "image/sha256:old", Metadata: map[string]string{"origin": "image_commit"}}
+	store := &fakeFindingStore{list: []finding.Finding{f}}
+	w := &ImageVulnWorker{findings: store, cursor: &fakeCursor{states: map[string]imageScanState{"sha256:old": scannedState(time.Now().Add(-48 * time.Hour))}}}
+	images := append(imageAssets("sha256:live"), asset.Asset{LastSeen: time.Now(), Metadata: map[string]string{}})
+	w.pruneOrphaned(context.Background(), images)
+	require.Empty(t, store.resolved)
+	require.Equal(t, 1, w.cursor.(*fakeCursor).pruneCalls)
 }

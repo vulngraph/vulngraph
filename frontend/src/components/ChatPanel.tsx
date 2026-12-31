@@ -6,6 +6,7 @@ import { renderMarkdown } from "../lib/markdown";
 import { readEventStream } from "../lib/sse";
 import { streamPost } from "../lib/api";
 import { copyText } from "../lib/clipboard";
+import { DispositionCard, isDisposition, type Disposition } from "./DispositionCard";
 import { openChatStore, type ChatStore } from "../lib/chatStorage";
 
 // ── ChatPanel — Ask Vulngraph AI ────────────────────────────────────────────────
@@ -34,6 +35,7 @@ interface Message {
   // Failed turns are shown but never resent as conversation history.
   error?: string;
   actions?: ChatAction[];
+  dispositions?: Disposition[];
 }
 
 interface Session {
@@ -62,7 +64,7 @@ function saveSessions(store: ChatStore, sessions: Session[]) {
     messages: s.messages
       .filter((m) => !m.streaming)
       .slice(-MAX_PER_SESSION)
-      .map(({ id, role, content, error, actions }) => ({ id, role, content, error, actions })),
+      .map(({ id, role, content, error, actions, dispositions }) => ({ id, role, content, error, actions, dispositions })),
   }));
   store.save("sessions", JSON.stringify(clean));
 }
@@ -154,6 +156,8 @@ export function ChatPanel({ userId }: { userId: string }) {
   const [open, setOpen]       = useState(false);
   const [showSessions, setShowSessions] = useState(false);
   const [store] = useState(() => openChatStore(userId));
+  const [widthMode, setWidthMode] = useState<"normal" | "wide" | "expanded">(() => { const v = store.load("width"); return v === "wide" || v === "expanded" ? v : "normal"; });
+  const [customWidth, setCustomWidth] = useState<number | null>(null);
   const [sessions, setSessions]         = useState<Session[]>(() => loadSessions(store));
   const [activeId, setActiveId]         = useState<string | null>(() => store.load("active"));
   const [input, setInput]     = useState("");
@@ -161,6 +165,8 @@ export function ChatPanel({ userId }: { userId: string }) {
   const [unread, setUnread]   = useState(0);
   const panelRef = useRef<HTMLDivElement>(null);
   const fabRef   = useRef<HTMLButtonElement>(null);
+  const stopResizeRef = useRef<(() => void) | null>(null);
+  useEffect(() => () => { stopResizeRef.current?.(); }, []);
 
   const bottomRef   = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -173,7 +179,7 @@ export function ChatPanel({ userId }: { userId: string }) {
   const pendingCtxRef = useRef<string | null>(null); // page/finding context from graph:chat-open
   const openRef       = useRef(false);
   const sendRef       = useRef<(text: string) => void>(() => {});
-  useEffect(() => { openRef.current = open; }, [open]);
+  useEffect(() => { openRef.current = open; if (!open) stopResizeRef.current?.(); }, [open]);
   const activeIdRef   = useRef<string | null>(activeId);
   useEffect(() => { activeIdRef.current = activeId; }, [activeId]);
 
@@ -230,10 +236,13 @@ export function ChatPanel({ userId }: { userId: string }) {
     };
   }, [open]);
 
+  useEffect(() => { store.save("width", widthMode); }, [store, widthMode]);
+
   // External open+auto-send (from asset rows, detail panels, finding clusters, etc.)
   useEffect(() => {
     function onChatOpen(e: Event) {
-      const detail = (e as CustomEvent<{ message?: string; context?: string }>).detail;
+      const detail = (e as CustomEvent<{ message?: string; context?: string; wide?: boolean }>).detail;
+      if (detail?.wide) { setWidthMode("wide"); setCustomWidth(null); }
       let switched = false;
       if (detail?.context) {
         // Each subject gets its own thread: continue the active session only if
@@ -387,6 +396,7 @@ export function ChatPanel({ userId }: { userId: string }) {
       ));
     };
 
+    const drafts: Disposition[] = [];
     try {
       const stream = await streamPost(
         "/api/chat",
@@ -399,6 +409,7 @@ export function ChatPanel({ userId }: { userId: string }) {
       await readEventStream(stream, (delta) => {
         updateAssistant((m) => ({ ...m, content: m.content + delta }));
       }, (name, data) => {
+        if (name === "disposition" && isDisposition(data)) drafts.push(data);
         if (name === "action" && isAction(data)) {
           updateAssistant((m) => ({ ...m, actions: [...(m.actions ?? []), data] }));
         }
@@ -417,7 +428,7 @@ export function ChatPanel({ userId }: { userId: string }) {
       return;
     }
 
-    updateAssistant((m) => ({ ...m, streaming: false }));
+    updateAssistant((m) => ({ ...m, streaming: false, dispositions: drafts }));
     setStreaming(false);
   }, [streaming, open, activeId]);
 
@@ -510,7 +521,7 @@ export function ChatPanel({ userId }: { userId: string }) {
           role="dialog"
           aria-label="Ask Vulngraph AI"
           style={{
-            position: "fixed", top: 0, right: 0, bottom: 0, width: "min(460px, 100vw)",
+            position: "fixed", top: 0, right: 0, bottom: 0, width: customWidth !== null ? `min(${customWidth}px, 85vw)` : widthMode === "expanded" ? "62vw" : `min(${widthMode === "wide" ? 760 : 460}px, 100vw)`,
             zIndex: 39, display: "flex", flexDirection: "column",
             background: "var(--graph-panel-bg)",
             borderLeft: "1px solid var(--graph-panel-border)",
@@ -518,6 +529,14 @@ export function ChatPanel({ userId }: { userId: string }) {
             animation: "slide-over-in 0.22s cubic-bezier(0.22,1,0.36,1) both",
           }}
         >
+          <div role="separator" aria-label="Resize chat" onPointerDown={(e) => {
+            e.preventDefault();
+            const move = (ev: PointerEvent) => setCustomWidth(Math.max(Math.min(400, window.innerWidth * .85), Math.min(window.innerWidth * .85, window.innerWidth - ev.clientX)));
+            stopResizeRef.current?.();
+            const up = () => { window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); window.removeEventListener("pointercancel", up); stopResizeRef.current = null; };
+            stopResizeRef.current = up;
+            window.addEventListener("pointermove", move); window.addEventListener("pointerup", up); window.addEventListener("pointercancel", up);
+          }} style={{ position: "absolute", left: -5, top: 0, bottom: 0, width: 10, cursor: "col-resize", touchAction: "none" }} />
           {/* ── Header ── */}
           <div style={{
             display: "flex", alignItems: "center", justifyContent: "space-between",
@@ -558,6 +577,7 @@ export function ChatPanel({ userId }: { userId: string }) {
               )}
             </div>
             <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+              <button aria-label="Cycle chat width" title="Cycle chat width" onClick={() => { setCustomWidth(null); setWidthMode((v) => v === "normal" ? "wide" : v === "wide" ? "expanded" : "normal"); }} style={{ border: "1px solid var(--graph-border)", background: "transparent", color: "var(--graph-text-3)", borderRadius: 6, padding: "4px 7px", cursor: "pointer" }}>{customWidth !== null ? "Custom" : widthMode === "normal" ? "Normal" : widthMode === "wide" ? "Wide" : "Expanded"}</button>
               {/* New chat */}
               <button
                 onClick={startNewSession}
@@ -740,6 +760,7 @@ export function ChatPanel({ userId }: { userId: string }) {
                       {action.kind === "graph_query" && action.query && <CopyButton text={action.query} title="Copy Cypher" />}
                     </div>
                   ))}
+                  {!isUser && !msg.error && !msg.streaming && msg.dispositions?.map((draft, i) => isDisposition(draft) ? <DispositionCard key={i} draft={draft} onApplied={(reason, days) => setSessions((prev) => prev.map((s) => s.id !== activeId ? s : { ...s, messages: s.messages.map((m) => m.id !== msg.id ? m : { ...m, dispositions: m.dispositions?.map((d, j) => j === i ? { ...d, reason, days, applied: true } : d) }) }))} /> : null)}
                   {/* Copy button on completed assistant messages */}
                   {!isUser && !msg.streaming && !msg.error && msg.content && (
                     <CopyButton text={msg.content} />
@@ -771,14 +792,14 @@ export function ChatPanel({ userId }: { userId: string }) {
                   background: "var(--graph-input-bg)", color: "var(--graph-text)",
                   fontSize: "13px", lineHeight: 1.5, fontFamily: "var(--font-body)",
                   outline: "none", transition: "border-color 0.15s",
-                  maxHeight: "120px", overflowY: "auto", minHeight: "36px",
+                  maxHeight: "220px", overflowY: "auto", minHeight: "36px",
                 }}
                 onFocus={(e) => { e.currentTarget.style.borderColor = "var(--graph-teal-line)"; }}
                 onBlur={(e)  => { e.currentTarget.style.borderColor = "var(--graph-border-2)"; }}
                 onInput={(e) => {
                   const el = e.currentTarget;
                   el.style.height = "auto";
-                  el.style.height = `${Math.min(el.scrollHeight, 120)}px`;
+                  el.style.height = `${Math.min(el.scrollHeight, 220)}px`;
                 }}
               />
               {streaming ? (

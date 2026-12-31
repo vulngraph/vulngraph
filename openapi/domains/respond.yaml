@@ -94,10 +94,17 @@ components:
   schemas:
     RefineRequest:
       type: object
-      description: A follow-up question about the decision named in the path.
-      required: [message]
+      description: Supply message, messages, or both; message is appended to history.
       properties:
         message: { type: string, minLength: 1 }
+        messages:
+          type: array
+          items:
+            type: object
+            required: [role, content]
+            properties:
+              role: { type: string, enum: [user, assistant] }
+              content: { type: string }
     DecisionsSummary:
       type: object
       required: [total, observed, escalated, parked_for_approval, suppressed_by_verdict, quick_wins, unique_resources, action_classes, confidence_bands, escalation_reasons, confidence_reasons, cold_start_escalations, hotspots]

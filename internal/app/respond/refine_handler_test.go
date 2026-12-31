@@ -162,3 +162,26 @@ func TestRefineSystemPrompt_FencesEveryUntrustedField(t *testing.T) {
 	noFinding := refineSystemPrompt(refineFindingContext(nil, "canary-target"), map[string]any{})
 	require.Contains(t, noFinding, fenced("canary-target"))
 }
+
+type captureRefineLLM struct{ req llm.Request }
+
+func (c *captureRefineLLM) Complete(context.Context, llm.Request) (*llm.Response, error) {
+	return nil, errors.New("unused")
+}
+func (c *captureRefineLLM) Stream(_ context.Context, r llm.Request, emit func(string)) (*llm.Response, error) {
+	c.req = r
+	emit("ok")
+	return &llm.Response{StopReason: llm.StopEnd}, nil
+}
+func (*captureRefineLLM) Provider() llm.Provider { return "fake" }
+func TestRefineHistoryAndTokenLimit(t *testing.T) {
+	client := &captureRefineLLM{}
+	h := NewRefineHandler(fakeDecisionGetter{}, nil, client)
+	req := httptest.NewRequest(http.MethodPost, "/api/decisions/d-1/refine", strings.NewReader(`{"messages":[{"role":"user","content":"first"},{"role":"assistant","content":"answer"}],"message":"follow-up"}`))
+	req.SetPathValue("id", "d-1")
+	rec := httptest.NewRecorder()
+	h.Refine(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Equal(t, int64(4096), client.req.MaxTokens)
+	require.Equal(t, []llm.Message{llm.UserText("first"), llm.AssistantText("answer"), llm.UserText("follow-up")}, client.req.Messages)
+}

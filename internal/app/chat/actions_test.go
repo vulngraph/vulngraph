@@ -125,3 +125,52 @@ func TestActionDoesNotStartStreamBeforeIterationError(t *testing.T) {
 	require.Contains(t, rec.Header().Get("Content-Type"), "application/problem+json")
 	require.NotContains(t, rec.Body.String(), "event: action")
 }
+
+func TestDispositionDraftEvents(t *testing.T) {
+	tests := []struct {
+		name, input string
+		fail        bool
+		want        bool
+	}{
+		{"suppress", `{"kind":"suppress","reason":"test","finding_id":"f-1"}`, false, true},
+		{"risk", `{"kind":"accept_risk","reason":"test","finding_ids":["f-1"],"cluster_key":"c","action_class":"modify","plan_digest":"digest"}`, false, true},
+		{"exception", `{"kind":"compliance_exception","reason":"test","control_id":"c","check_id":"k","resource_id":"r"}`, false, true},
+		{"missing field", `{"kind":"suppress","reason":"test"}`, false, false},
+		{"invalid days", `{"kind":"suppress","reason":"test","finding_id":"f-1","days":0}`, false, false},
+		{"failed turn", `{"kind":"suppress","reason":"test","finding_id":"f-1"}`, true, false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			second := fakeTurn{deltas: []string{"review this"}, resp: &llm.Response{StopReason: llm.StopEnd}}
+			if tc.fail {
+				second = fakeTurn{err: llm.ErrBudgetExceeded}
+			}
+			client := &fakeLLM{turns: []fakeTurn{{resp: &llm.Response{StopReason: llm.StopToolUse, ToolCalls: []llm.ToolCall{{ID: "call", Name: "draft_disposition", Input: []byte(tc.input)}}}}, second}}
+			deps := fakeDeps{}
+			rec := httptest.NewRecorder()
+			NewHandler(NewService(client, deps, deps, deps)).Stream(rec, httptest.NewRequest(http.MethodPost, "/api/chat", strings.NewReader(oneQuestion)))
+			if tc.want {
+				require.Contains(t, rec.Body.String(), "event: disposition\ndata: ")
+				require.Contains(t, rec.Body.String(), `"days":30`)
+				require.Contains(t, rec.Body.String(), `"type":"done"`)
+			} else {
+				require.NotContains(t, rec.Body.String(), "event: disposition")
+			}
+			if tc.fail {
+				require.Equal(t, http.StatusServiceUnavailable, rec.Code)
+			}
+		})
+	}
+}
+
+func TestDispositionNotEmittedOnTruncatedTurn(t *testing.T) {
+	client := &fakeLLM{turns: []fakeTurn{
+		{resp: &llm.Response{StopReason: llm.StopToolUse, ToolCalls: []llm.ToolCall{{ID: "call", Name: "draft_disposition", Input: []byte(`{"kind":"suppress","reason":"example","finding_id":"f-1"}`)}}}},
+		{deltas: []string{"partial"}, resp: &llm.Response{StopReason: llm.StopMaxTokens}},
+	}}
+	deps := fakeDeps{}
+	rec := httptest.NewRecorder()
+	NewHandler(NewService(client, deps, deps, deps)).Stream(rec, httptest.NewRequest(http.MethodPost, "/api/chat", strings.NewReader(oneQuestion)))
+	require.NotContains(t, rec.Body.String(), "event: disposition")
+	require.Contains(t, rec.Body.String(), "cut off")
+}

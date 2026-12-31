@@ -125,3 +125,11 @@ func TestRunCypherToolReportsScalarRows(t *testing.T) {
 		t.Errorf("count = %d, want 1 (the scalar row) — a 0 here is what read as 'empty graph'", got.Count)
 	}
 }
+
+func TestDraftDispositionIsPure(t *testing.T) {
+	svc := NewService(nil, nil, nil, nil)
+	result, failed := svc.callTool(context.Background(), "draft_disposition", `{"kind":"suppress","finding_id":"f-1","reason":"example"}`)
+	if failed || !json.Valid([]byte(result)) {
+		t.Fatalf("draft failed: %s", result)
+	}
+}

@@ -22,6 +22,8 @@ components:
           Successful read-only tool calls may also emit named `action` events.
           Their JSON data contains `kind`, `label`, `path`, and optionally `query`
           or `params`; these are navigation targets derived from tool results.
+          A successful completed turn may emit named `disposition` events with a
+          draft proposal for human review; no change is applied by chat.
           A turn that fails before any output is sent gets a 503 problem response
           instead of a 200. Blank turns in `messages` are ignored.
         requestBody:
@@ -65,3 +67,21 @@ components:
       properties:
         role: { type: string, enum: [user, assistant] }
         content: { type: string }
+
+    ChatDisposition:
+      type: object
+      description: An unexecuted proposal for an admin to review and confirm.
+      required: [kind, reason, days]
+      properties:
+        kind: { type: string, enum: [suppress, accept_risk, compliance_exception] }
+        reason: { type: string }
+        days: { type: integer, minimum: 1, maximum: 90 }
+        finding_id: { type: string }
+        finding_ids: { type: array, items: { type: string } }
+        cluster_key: { type: string }
+        action_class: { type: string }
+        plan_digest: { type: string }
+        control_id: { type: string }
+        check_id: { type: string }
+        resource_id: { type: string }
+        title: { type: string }

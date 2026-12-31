@@ -42,6 +42,7 @@ var readOnlyTools = map[string]bool{
 	"investigate_resource":  true, // exact-match resolution, then read-only asset + finding + blast reads
 	"search_assets":         true, // asset inventory search
 	"get_finding_context":   true, // one finding's context, read-only
+	"draft_disposition":     true, // validates and returns a draft; no writes
 }
 
 const (
@@ -74,6 +75,7 @@ var systemPrompt = "You are a cloud security analyst for a single-tenant securit
 	"5. If you need a connector_id and don't have one, call list_connectors first.\n" +
 	"6. Conclude with a clear risk assessment and specific remediation steps.\n" +
 	"7. When an estate overview is provided, use it for orientation only: it is a snapshot, so still verify specifics with tools.\n\n" +
+	"When asked to suppress, accept risk, or add a compliance exception, verify evidence using read-only tools first, including blast radius, exposure and KEV where available. Then call draft_disposition to present an editable card for a person to confirm. Never claim a draft was applied.\n\n" +
 	"Suppression: a finding with is_suppressed true was silenced by a person for a stated reason until a stated date — " +
 	"do not present it as an open problem. exception_expired true means the exception lapsed and the finding is open again. " +
 	"suppression_known false means the standing was not measured: say so, never read it as not suppressed.\n\n" +
@@ -238,7 +240,7 @@ func (s *Service) toolDefs() []llm.Tool {
 		}.object(),
 	}
 
-	tools := []llm.Tool{listFindingsTool, getAssetTool, getComplianceTool}
+	tools := []llm.Tool{listFindingsTool, getAssetTool, getComplianceTool, dispositionTool()}
 	tools = append(tools, s.assetToolDefs()...)
 
 	// List connectors — needed to find connector_id for live tools.
@@ -378,6 +380,10 @@ func (s *Service) Stream(ctx context.Context, msgs []Message, pageContext string
 
 // StreamWithActions additionally emits navigation actions derived from successful tools.
 func (s *Service) StreamWithActions(ctx context.Context, msgs []Message, pageContext string, emit func(string), emitAction func(Action)) error {
+	return s.streamWithDispositions(ctx, msgs, pageContext, emit, emitAction, nil)
+}
+
+func (s *Service) streamWithDispositions(ctx context.Context, msgs []Message, pageContext string, emit func(string), emitAction func(Action), emitDisposition func(Disposition)) error {
 	logger := log.FromContext(ctx)
 	if len(pageContext) > s.limits.MaxContextBytes {
 		return ErrContextTooLarge
@@ -414,6 +420,7 @@ func (s *Service) StreamWithActions(ctx context.Context, msgs []Message, pageCon
 
 	emitted := false
 	var pendingActions []Action
+	var pendingDispositions []Disposition
 	actions := newActionCollector(func(a Action) { pendingActions = append(pendingActions, a) })
 	tr, err := toolloop.Run(ctx, s.client,
 		llm.Request{System: system, Messages: history, MaxTokens: maxTokens},
@@ -422,7 +429,15 @@ func (s *Service) StreamWithActions(ctx context.Context, msgs []Message, pageCon
 		toolloop.Observer{Text: func(text string) {
 			emitted = true
 			emit(text)
-		}, Tool: actions.observe})
+		}, Tool: func(step toolloop.Step) {
+			actions.observe(step)
+			if step.Call.Name == "draft_disposition" && !step.IsError {
+				var d Disposition
+				if json.Unmarshal([]byte(step.Result), &d) == nil {
+					pendingDispositions = append(pendingDispositions, d)
+				}
+			}
+		}})
 	if err != nil {
 		return fmt.Errorf("Stream: %w", err)
 	}
@@ -435,6 +450,11 @@ func (s *Service) StreamWithActions(ctx context.Context, msgs []Message, pageCon
 		if note := stopNote(tr.Last, emitted); note != "" {
 			logger.Warn().Str("stop_reason", string(tr.Last.StopReason)).Str("refusal_category", tr.Last.Refusal.Category).Msg("chat: turn ended abnormally")
 			emit(note)
+		}
+	}
+	if emitDisposition != nil && tr.Stop == toolloop.StopDone && tr.Last.StopReason == llm.StopEnd && emitted {
+		for _, disposition := range pendingDispositions {
+			emitDisposition(disposition)
 		}
 	}
 	if emitAction != nil {
@@ -520,6 +540,8 @@ func (s *Service) callTool(ctx context.Context, name, inputJSON string) (string,
 	}
 
 	switch name {
+	case "draft_disposition":
+		return draftDisposition(inputJSON)
 	case "list_findings":
 		return s.toolListFindings(ctx, inputJSON)
 	case "get_asset":

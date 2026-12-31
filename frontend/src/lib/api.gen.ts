@@ -1795,6 +1795,8 @@ export interface paths {
          *     Successful read-only tool calls may also emit named `action` events.
          *     Their JSON data contains `kind`, `label`, `path`, and optionally `query`
          *     or `params`; these are navigation targets derived from tool results.
+         *     A successful completed turn may emit named `disposition` events with a
+         *     draft proposal for human review; no change is applied by chat.
          *     A turn that fails before any output is sent gets a 503 problem response
          *     instead of a 200. Blank turns in `messages` are ignored.
          */
@@ -5986,9 +5988,14 @@ export interface components {
             /** @description Findings escalated three or more times in the last 30 days, each time on new evidence or a new conclusion (action class, confidence and safety bands, guardrails). count is the number of changes of evidence or conclusion among the finding's escalations in time order: consecutive rows that repeat one, such as those logged once per sweep before repeats were deduplicated, count once, and a finding that changes back to an earlier footing counts every change. */
             hotspots: components["schemas"]["EscalationHotspot"][];
         };
-        /** @description A follow-up question about the decision named in the path. */
+        /** @description Supply message, messages, or both; message is appended to history. */
         RefineRequest: {
-            message: string;
+            message?: string;
+            messages?: {
+                /** @enum {string} */
+                role: "user" | "assistant";
+                content: string;
+            }[];
         };
         DecisionExecutionGuide: {
             /** @description What the action changes, with <placeholders> for parameters the finding does not carry. */

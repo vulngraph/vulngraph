@@ -18,6 +18,7 @@ export function openAssistant(opts: {
   facts?: string[];
   question: string;
   context?: string;
+  wide?: boolean;
 }): void {
   const lead = [opts.subject, ...(opts.facts ?? [])].filter(Boolean).join(" · ");
   const message = lead ? `${lead}. ${opts.question}` : opts.question;
@@ -27,7 +28,7 @@ export function openAssistant(opts: {
   const context = opts.context ?? opts.subject;
   window.dispatchEvent(
     new CustomEvent("graph:chat-open", {
-      detail: context ? { message, context } : { message },
+      detail: { message, ...(context ? { context } : {}), ...(opts.wide ? { wide: true } : {}) },
     }),
   );
 }

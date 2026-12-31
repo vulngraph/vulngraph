@@ -1,5 +1,24 @@
 import { expect, test, vi } from "vitest";
-import { openAssistant } from "./assistant";
+import { openAssistant, openChat } from "./assistant";
+
+test("openChat is an alias for openAssistant and seeds the chat event", () => {
+  const spy = vi.fn();
+  window.addEventListener("graph:chat-open", spy);
+
+  openChat({
+    subject: "Decision cluster: IAM admin",
+    facts: ["cluster: c1", "worst score: 85 (PAGE)"],
+    question: "Review this decision cluster and tell me whether I should approve, accept risk, or suppress it.",
+    context: "cluster:c1",
+  });
+
+  const detail = (spy.mock.calls[0][0] as CustomEvent).detail;
+  expect(detail.message).toBe(
+    "Decision cluster: IAM admin · cluster: c1 · worst score: 85 (PAGE). Review this decision cluster and tell me whether I should approve, accept risk, or suppress it.",
+  );
+  expect(detail.context).toBe("cluster:c1");
+  window.removeEventListener("graph:chat-open", spy);
+});
 
 test("openAssistant builds a message from subject + facts + question", () => {
   const spy = vi.fn();

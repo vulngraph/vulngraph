@@ -4136,6 +4136,7 @@
         "job:stale_reason_sweep",
         "module:internal/app/chat/actions.go",
         "module:internal/app/chat/domain.go",
+        "module:internal/app/chat/disposition.go",
         "module:internal/app/chat/handler.go",
         "module:internal/app/chat/limits.go",
         "module:internal/app/chat/live_gate.go",

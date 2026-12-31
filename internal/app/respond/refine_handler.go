@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/vulngraph/vulngraph/internal/app/finding"
@@ -39,7 +40,11 @@ func NewRefineHandler(getter DecisionGetter, findings Findings, client llm.Clien
 }
 
 type refineRequest struct {
-	Message string `json:"message"`
+	Message  string `json:"message"`
+	Messages []struct {
+		Role    string `json:"role"`
+		Content string `json:"content"`
+	} `json:"messages"`
 }
 
 // refineSystemPrompt builds the system prompt for one refine conversation.
@@ -142,8 +147,47 @@ func (h *RefineHandler) Refine(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req refineRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Message == "" {
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		errs.WriteHTTPError(w, errs.InvalidInput("invalid request body"))
+		return
+	}
+	if len(req.Messages) > 30 {
+		errs.WriteHTTPError(w, errs.InvalidInput("messages must not exceed 30 entries"))
+		return
+	}
+	contentBytes := len(req.Message)
+	for _, m := range req.Messages {
+		contentBytes += len(m.Content)
+	}
+	if contentBytes > 32*1024 {
+		errs.WriteHTTPError(w, errs.InvalidInput("message content must not exceed 32 KiB"))
+		return
+	}
+	history := make([]llm.Message, 0, len(req.Messages)+1)
+	for _, m := range req.Messages {
+		if strings.TrimSpace(m.Content) == "" {
+			continue
+		}
+		switch m.Role {
+		case "user":
+			history = append(history, llm.UserText(m.Content))
+		case "assistant":
+			history = append(history, llm.AssistantText(m.Content))
+		default:
+			errs.WriteHTTPError(w, errs.InvalidInput("invalid message role"))
+			return
+		}
+	}
+	if strings.TrimSpace(req.Message) != "" {
+		history = append(history, llm.UserText(req.Message))
+	}
+	if len(history) == 0 {
 		errs.WriteHTTPError(w, errs.InvalidInput("message is required"))
+		return
+	}
+
+	if history[0].Role != llm.RoleUser {
+		errs.WriteHTTPError(w, errs.InvalidInput("conversation must start with a user message"))
 		return
 	}
 
@@ -179,8 +223,8 @@ func (h *RefineHandler) Refine(w http.ResponseWriter, r *http.Request) {
 	out := sse.NewWriter(w)
 	resp, err := h.client.Stream(ctx, llm.Request{
 		System:    []llm.SystemBlock{{Text: systemPrompt}},
-		Messages:  []llm.Message{llm.UserText(req.Message)},
-		MaxTokens: 1024,
+		Messages:  history,
+		MaxTokens: 4096,
 	}, out.Text)
 	if err != nil {
 		if errors.Is(err, context.Canceled) {

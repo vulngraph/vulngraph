@@ -268,3 +268,76 @@ test("the same graph action can be rerun after a manual edit", async () => {
   await waitFor(() => expect(calls).toEqual([query, query]));
   expect(screen.getByDisplayValue(query)).toBeInTheDocument();
 });
+
+const draftEvent = (draft: object, terminal = true) => `data: {"type":"text","text":"Review this"}\n\nevent: disposition\ndata: ${JSON.stringify(draft)}\n\n${terminal ? 'data: {"type":"done"}\n\n' : ''}`;
+
+test.each([
+  [{ kind: "suppress", reason: "draft", days: 30, finding_id: "f-1" }, "/api/findings/f-1/suppress", { reason: "edited" }],
+  [{ kind: "accept_risk", reason: "draft", days: 30, finding_ids: ["f-1"], cluster_key: "cluster", action_class: "modify", plan_digest: "digest" }, "/api/queue/resolve", { verdict: "risk_accepted", note: "edited", plan_digest: "digest" }],
+  [{ kind: "compliance_exception", reason: "draft", days: 30, control_id: "c-1", check_id: "check-1", resource_id: "r-1" }, "/api/compliance/exceptions", { reason: "edited", control_id: "c-1", check_id: "check-1", resource_id: "r-1" }],
+])("only confirms the %s draft on click", async (draft, endpoint, expected) => {
+  let payload: unknown;
+  server.use(http.get("/api/auth/me", () => HttpResponse.json({ id: "u1", role: "admin" })), http.post(endpoint, async ({ request }) => { payload = await request.json(); return HttpResponse.json({}); }));
+  scriptedChat([sse(draftEvent(draft))]);
+  const client = createQueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><ChatPanel userId="u1" /></QueryClientProvider>);
+  openChat("draft it", "subject");
+  const confirm = await screen.findByRole("button", { name: "Confirm & Apply" });
+  expect(payload).toBeUndefined();
+  fireEvent.change(screen.getByLabelText("Reason / Rationale"), { target: { value: "edited" } });
+  fireEvent.click(confirm);
+  await screen.findByText(/Applied ✓/);
+  expect(payload).toMatchObject(expected);
+  if (draft.kind !== "accept_risk") expect((payload as { expires_at: string }).expires_at).toBeTruthy();
+});
+
+test("a viewer cannot apply, and an interrupted stream cannot create a card", async () => {
+  server.use(http.get("/api/auth/me", () => HttpResponse.json({ id: "u1", role: "viewer" })));
+  const draft = { kind: "suppress", reason: "draft", days: 30, finding_id: "f-1" };
+  scriptedChat([sse(draftEvent(draft)), sse(draftEvent(draft, false))]);
+  const client = createQueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><ChatPanel userId="u1" /></QueryClientProvider>);
+  openChat("draft it", "subject");
+  expect(await screen.findByText("Admin role required to apply")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Confirm & Apply" })).not.toBeInTheDocument();
+  openChat("another", "other");
+  await screen.findByText(/cut off before it finished/);
+  expect(screen.queryByText("Admin role required to apply")).not.toBeInTheDocument();
+});
+
+test("a changed plan shows the real error without claiming it applied", async () => {
+  server.use(http.get("/api/auth/me", () => HttpResponse.json({ id: "u1", role: "admin" })), http.post("/api/queue/resolve", () => HttpResponse.json({ detail: "the plan changed" }, { status: 409 })));
+  scriptedChat([sse(draftEvent({ kind: "accept_risk", reason: "draft", days: 30, finding_ids: ["f-1"], cluster_key: "c", action_class: "modify", plan_digest: "digest" }))]);
+  const client = createQueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><ChatPanel userId="u1" /></QueryClientProvider>);
+  openChat("draft it", "subject");
+  fireEvent.click(await screen.findByRole("button", { name: "Confirm & Apply" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("the plan changed");
+  expect(screen.queryByText(/Applied ✓/)).not.toBeInTheDocument();
+});
+
+test("width choice is per-user and survives remount", async () => {
+  const first = render(<ChatPanel userId="u1" />);
+  fireEvent.click(screen.getByRole("button", { name: "Open AI assistant" }));
+  fireEvent.click(screen.getByRole("button", { name: "Cycle chat width" }));
+  expect(screen.getByRole("button", { name: "Cycle chat width" })).toHaveTextContent("Wide");
+  first.unmount();
+  render(<ChatPanel userId="u1" />);
+  fireEvent.click(screen.getByRole("button", { name: "Open AI assistant" }));
+  expect(screen.getByRole("button", { name: "Cycle chat width" })).toHaveTextContent("Wide");
+});
+
+test.each(["pointerup", "pointercancel"])("resize captures the pointer and releases on %s", async (end) => {
+  render(<ChatPanel userId="u1" />);
+  openChat("investigate", "asset:a");
+  const handle = await screen.findByRole("separator", { name: "Resize chat" });
+  const capture = vi.fn();
+  const release = vi.fn();
+  Object.assign(handle, { setPointerCapture: capture, hasPointerCapture: () => true, releasePointerCapture: release });
+  const down = new Event("pointerdown", { bubbles: true });
+  Object.defineProperty(down, "pointerId", { value: 42 });
+  fireEvent(handle, down);
+  expect(capture).toHaveBeenCalledWith(42);
+  fireEvent(window, new Event(end, { bubbles: true }));
+  expect(release).toHaveBeenCalledWith(42);
+});

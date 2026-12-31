@@ -19,8 +19,7 @@ async function openDecisions(role: "admin" | "viewer", proposals: unknown[]) {
       }),
     ),
   );
-  renderApp("/decisions");
-  fireEvent.change(await screen.findByLabelText("Show:"), { target: { value: "needs_action" } });
+  renderApp("/decisions?tab=queue");
 }
 
 test("proposal pagination shows truncation and reads the next cursor", async () => {

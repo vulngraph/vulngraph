@@ -17,7 +17,7 @@ let generation = 0;
 // a store opened then must not write either.
 let signedOut = false;
 
-export type ChatField = "sessions" | "active";
+export type ChatField = "sessions" | "active" | "width";
 
 export interface ChatStore {
   load(field: ChatField): string | null;

@@ -226,7 +226,7 @@ async function openPanel(role: "admin" | "viewer") {
       }),
     ),
   );
-  renderApp("/decisions");
+  renderApp("/decisions?tab=log");
   fireEvent.click(await screen.findByRole("button", { name: /^review →$/i }));
   expect(await screen.findByRole("dialog")).toBeInTheDocument();
 }

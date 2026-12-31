@@ -1,11 +1,12 @@
 import { useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { Check, ChevronDown, ChevronUp, Eye, Shield, Slash, Trash2, X, Zap } from "lucide-react";
+import { Bot, Check, ChevronDown, ChevronUp, Eye, Shield, Slash, Trash2, X, Zap } from "lucide-react";
 import { errorMessage, isUnauthorized, notifyUnauthorized, type QueueItem } from "../lib/api";
 import { invalidateQueue, resolveDecision, useResolveDecision } from "../lib/queries";
 import { SafetyBadge } from "./SafetyBadge";
-import { timeAgo as timeAgoBase } from "../lib/format";
+import { scoreToBand, timeAgo as timeAgoBase } from "../lib/format";
+import { openChat, truncateChatText } from "../lib/assistant";
 import { clusterFindingsSearch } from "../lib/findingLinks";
 import { BLAST_ZERO_FLOOR } from "../lib/blastFloor";
 import {
@@ -203,6 +204,38 @@ export const TIER_META: Record<SafetyTier, { label: string; sub: string; dot: st
 
 type Verdict = "approved" | "risk_accepted" | "denied";
 
+export type RiskFilterBand = "all" | "page" | "high" | "pipeline" | "monitor";
+
+export function getRiskBand(q: { worst_band?: string; worst_score: number }): "page" | "high" | "pipeline" | "monitor" | "unscored" {
+  if (q.worst_score === 0 && !q.worst_band) return "unscored";
+  if (q.worst_band === "page" || q.worst_score >= 81) return "page";
+  if (q.worst_band === "high" || (q.worst_score >= 61 && q.worst_score <= 80)) return "high";
+  if (q.worst_band === "pipeline" || (q.worst_score >= 41 && q.worst_score <= 60)) return "pipeline";
+  return "monitor";
+}
+
+export function RiskScoreBandBadge({ score, band }: { score: number; band?: string }) {
+  const unscored = score === 0 && !band;
+  const resolvedBand = unscored ? "unscored" : (band || scoreToBand(score)).toLowerCase();
+  const colorMap: Record<string, string> = {
+    page: "border-red/40 bg-red/10 text-red",
+    high: "border-orange/40 bg-orange/10 text-orange",
+    pipeline: "border-amber/40 bg-amber/10 text-amber",
+    monitor: "border-border-subtle bg-surface-3 text-text-3",
+  };
+  const cls = colorMap[resolvedBand] ?? colorMap.monitor;
+  const label = resolvedBand.toUpperCase();
+
+  return (
+    <span
+      className={`inline-flex shrink-0 items-center justify-center rounded border px-2 py-0.5 font-mono text-[11px] font-bold tabular-nums tracking-wide ${cls}`}
+      title={unscored ? "Risk score unavailable" : `Risk score ${score} (${label})`}
+    >
+      {unscored ? "Unscored" : `${score} · ${label}`}
+    </span>
+  );
+}
+
 // PatternGroupCard renders N same-pattern clusters as one governable unit.
 // Bulk verdicts are two-step (arm → confirm) and resolve sequentially, writing
 // one outcome per cluster into the confidence ledger — this is how the human
@@ -226,10 +259,29 @@ export function PatternGroupCard({ group, isAdmin }: { group: QueueItem[]; isAdm
   const findings = group.reduce((n, q) => n + q.count, 0);
   const resources = group.reduce((n, q) => n + q.resources, 0);
   const worst = Math.max(...group.map((q) => q.worst_score));
+  const hasUnscored = group.some((q) => getRiskBand(q) === "unscored");
+  const worstBand = group.find((q) => q.worst_score === worst && q.worst_band)?.worst_band || (worst ? scoreToBand(worst) : undefined);
   const unused = group.reduce((n, q) => n + (q.unused_count ?? 0), 0);
   // Family groups hold distinct techniques — title by the family, not one member.
   const sameCheck = group.every((q) => (q.check_id || q.title) === (head.check_id || head.title));
   const groupTitle = sameCheck ? head.title : `${family(head.title)} — ${group.length} techniques`;
+
+  function handleAskAI() {
+    const facts = [
+      `Multi-cluster group: ${group.length} clusters; verdicts apply separately to each cluster.`,
+      `pattern: ${truncateChatText(groupTitle, 300)}`,
+      `action: ${truncateChatText(head.action_class, 100)}`,
+      `findings: ${findings}`,
+      `cluster keys and titles: ${truncateChatText(group.map((q) => `${q.cluster_key}: ${q.title}`).join("; "), 2000)}`,
+      head.summary ? `summary: ${truncateChatText(head.summary, 700)}` : "",
+    ].filter(Boolean);
+    openChat({
+      subject: `Pattern group: ${truncateChatText(groupTitle, 300)}`,
+      facts,
+      question: "Review this multi-cluster group; verdicts apply per cluster, not to the group as one plan.",
+      context: `pattern:${truncateChatText(head.check_id || head.title, 300)}::${truncateChatText(head.action_class, 100)}`,
+    });
+  }
 
   // bulk resolves the clusters one by one. A failure doesn't abort the run
   // (other clusters may still succeed) unless the session is gone. Whatever
@@ -288,8 +340,11 @@ export function PatternGroupCard({ group, isAdmin }: { group: QueueItem[]; isAdm
       style={{ borderLeft: `3px solid ${BORDER_COLORS[tone]}` }}
     >
       <div className="flex items-start gap-3 p-3">
-        <div className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded ${toneClasses.accent}`}>
-          <ActionIcon action_class={head.action_class} />
+        <div className="flex flex-col items-center gap-1.5 shrink-0 mt-0.5">
+          <RiskScoreBandBadge score={worst} band={worstBand} />
+          <div className={`flex h-6 w-6 items-center justify-center rounded ${toneClasses.accent}`}>
+            <ActionIcon action_class={head.action_class} />
+          </div>
         </div>
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-start gap-2">
@@ -304,14 +359,15 @@ export function PatternGroupCard({ group, isAdmin }: { group: QueueItem[]; isAdm
           </div>
           <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-text-3">
             <span>{group.length} clusters · {findings} findings · {resources} resources</span>
+            {hasUnscored && <span>Some clusters are unscored; the maximum is incomplete.</span>}
             {unused > 0 && (
               <span className="rounded border border-emerald/30 bg-emerald/10 px-1.5 py-0.5 font-medium text-emerald">
                 {unused} of {findings} targets unused
               </span>
             )}
-            <span>worst score <span className="tabular-nums text-text-2">{worst}</span></span>
             <span className="text-teal">one verdict teaches the ledger {group.length} lessons</span>
             <button
+              type="button"
               className="flex items-center gap-1 text-text-3 hover:text-text-2"
               onClick={() => setExpanded((x) => !x)}
             >
@@ -346,21 +402,30 @@ export function PatternGroupCard({ group, isAdmin }: { group: QueueItem[]; isAdm
             </div>
           )}
         </div>
-        {isAdmin && !progress && !arming && (
-          <div className="flex shrink-0 flex-col gap-1.5 sm:flex-row sm:items-center">
-            {VERDICTS.map(({ v, label, cls }) => (
-              <button
-                key={v}
-                onClick={() => setArming(v)}
-                className={`flex items-center gap-1 rounded border px-2.5 py-1.5 text-[11px] font-medium transition-colors disabled:opacity-40 ${cls}`}
-              >
-                {v === "approved" && <Check className="h-3 w-3" />}
-                {v === "denied" && <X className="h-3 w-3" />}
-                {label}
-              </button>
-            ))}
-          </div>
-        )}
+        <div className="flex shrink-0 flex-col gap-1.5 sm:flex-row sm:items-center">
+          <button
+            type="button"
+            onClick={handleAskAI}
+            className="flex items-center gap-1 rounded border border-teal/30 bg-teal/10 px-2.5 py-1.5 text-[11px] font-medium text-teal hover:bg-teal/20 transition-colors"
+          >
+            <Bot className="h-3 w-3" /> Ask AI
+          </button>
+          {isAdmin && !progress && !arming && (
+            <div className="flex shrink-0 flex-col gap-1.5 sm:flex-row sm:items-center">
+              {VERDICTS.map(({ v, label, cls }) => (
+                <button
+                  key={v}
+                  onClick={() => setArming(v)}
+                  className={`flex items-center gap-1 rounded border px-2.5 py-1.5 text-[11px] font-medium transition-colors disabled:opacity-40 ${cls}`}
+                >
+                  {v === "approved" && <Check className="h-3 w-3" />}
+                  {v === "denied" && <X className="h-3 w-3" />}
+                  {label}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
       </div>
       {expanded && (
         <div className="space-y-2 border-t border-border-subtle/40 bg-surface/40 p-3">
@@ -378,9 +443,36 @@ export function PatternGroupCard({ group, isAdmin }: { group: QueueItem[]; isAdm
 export function QueueCard({ item: q, isAdmin }: { item: QueueItem; isAdmin: boolean }) {
   const resolve = useResolveDecision();
   const [expanded, setExpanded] = useState(false);
+  const [showTargets, setShowTargets] = useState(false);
   const tone = actionTone(q.action_class);
   const toneClasses = TONE_CLASSES[tone];
   const hasConcerns = (q.cove_concerns?.length ?? 0) > 0;
+  const hasSampleTargets = (q.sample_targets?.length ?? 0) > 0;
+
+  function handleAskAI() {
+    const band = getRiskBand(q);
+    const ids = q.finding_ids.join(", ");
+    const encoder = new TextEncoder();
+    const tooLarge = encoder.encode(ids).length > 4500 || encoder.encode(q.cluster_key).length > 250 || encoder.encode(q.plan_digest ?? "").length > 250 || encoder.encode(q.action_class).length > 80;
+    const facts = [
+      `cluster: ${truncateChatText(q.cluster_key, 250)}`,
+      q.check_id ? `check: ${truncateChatText(q.check_id, 100)}` : "",
+      `action: ${truncateChatText(q.action_class, 80)}`,
+      band === "unscored" ? "risk: unscored" : `worst score: ${q.worst_score} (${band.toUpperCase()})`,
+      `findings: ${q.count}`,
+      !tooLarge && ids ? `finding IDs: ${ids}` : "",
+      !tooLarge && q.plan_digest ? `plan digest: ${q.plan_digest}` : "",
+      tooLarge ? "This cluster has too many findings for a single chat-drafted verdict. Use the card's Accept risk button instead." : "",
+      q.summary ? `summary: ${truncateChatText(q.summary, 300)}` : "",
+      q.cove_concerns?.length ? `cove concerns: ${truncateChatText(q.cove_concerns.join("; "), 200)}` : "",
+    ].filter(Boolean);
+    openChat({
+      subject: `Decision cluster: ${truncateChatText(q.title, 150)}`,
+      facts,
+      question: "Review this decision cluster and tell me whether I should approve, accept risk, or suppress it.",
+      context: `cluster:${truncateChatText(q.cluster_key, 250)}`,
+    });
+  }
 
   function verdict(v: Verdict) {
     resolve.mutate({
@@ -396,9 +488,12 @@ export function QueueCard({ item: q, isAdmin }: { item: QueueItem; isAdmin: bool
     <div className={`rounded-xl border bg-surface-2 overflow-hidden activity-shimmer-hover ${toneClasses.border} ${tone === 'red' ? 'card-critical' : ''}`}
          style={{ borderLeft: `3px solid ${BORDER_COLORS[tone]}` }}>
       <div className="flex items-start gap-3 p-3">
-        {/* Accent icon */}
-        <div className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded ${toneClasses.accent}`}>
-          <ActionIcon action_class={q.action_class} />
+        {/* Left: Risk Score + Band badge & Action Icon */}
+        <div className="flex flex-col items-center gap-1.5 shrink-0 mt-0.5">
+          <RiskScoreBandBadge score={q.worst_score} band={q.worst_band} />
+          <div className={`flex h-6 w-6 items-center justify-center rounded ${toneClasses.accent}`}>
+            <ActionIcon action_class={q.action_class} />
+          </div>
         </div>
         <div className="flex-1 min-w-0">
           {/* Top row: title + action badge */}
@@ -419,8 +514,18 @@ export function QueueCard({ item: q, isAdmin }: { item: QueueItem; isAdmin: bool
           </div>
           {/* Summary — always visible */}
           {q.summary && <p className="mt-1 text-[12px] leading-relaxed text-text">{q.summary}</p>}
-          {/* Meta row */}
+          {/* Meta row — compact single-row metadata */}
           <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-text-3">
+            <span>{q.count} {q.count === 1 ? "finding" : "findings"}{q.resources > 1 ? ` · ${q.resources} resources` : ""}</span>
+            <span>{labelAction(q.action_class)}</span>
+            {(q.unlocks ?? 0) > 0 && (
+              <span
+                className="text-teal font-medium"
+                title={`approving this also advances ${q.unlocks} similar decision${q.unlocks === 1 ? "" : "s"}`}
+              >
+                unlocks {q.unlocks}
+              </span>
+            )}
             {q.confidence_band && (
               <span>confidence: <span className="text-text-2" title={CONFIDENCE_REASON_META[q.confidence_reason]?.title ?? CONFIDENCE_BAND_TITLE[q.confidence_band]}>{confidenceText(q.confidence_band, q.confidence_reason)}</span></span>
             )}
@@ -463,7 +568,6 @@ export function QueueCard({ item: q, isAdmin }: { item: QueueItem; isAdmin: bool
                 blast radius unmeasured
               </span>
             )}
-            {q.count > 1 && <span>{q.count} findings · {q.resources} resources</span>}
             {/* Teaching-value metadata — decision-support, kept subtle. A gap is
                 only meaningful once the confidence lookup succeeded; a
                 failed/unwired lookup (confidence_known !== true) is not a
@@ -471,14 +575,6 @@ export function QueueCard({ item: q, isAdmin }: { item: QueueItem; isAdmin: bool
             {q.confidence_known === true && (q.confidence_gap ?? 0) > 0 && (
               <span title="Evidence weight still needed before similar proposals count as high confidence — they still need approval">
                 {q.confidence_gap} more evidence to high confidence
-              </span>
-            )}
-            {(q.unlocks ?? 0) > 0 && (
-              <span
-                className="text-teal"
-                title="Other pending decisions share this confidence key — resolving this one grows their evidence too"
-              >
-                approving this also advances {q.unlocks} similar decision{q.unlocks === 1 ? "" : "s"}
               </span>
             )}
             {/* decided_at is the most recent fresh-reasoning timestamp across the
@@ -494,17 +590,31 @@ export function QueueCard({ item: q, isAdmin }: { item: QueueItem; isAdmin: bool
               </Link>
             )}
           </div>
-          {/* CoVe concerns toggle */}
-          {hasConcerns && (
-            <button
-              className="mt-1.5 flex items-center gap-1 text-[11px] text-text-3 hover:text-text-2"
-              aria-label={expanded ? "Collapse" : "Expand"}
-              onClick={(e) => { e.stopPropagation(); setExpanded((v) => !v); }}
-            >
-              {expanded ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
-              {q.cove_concerns!.length} concern{q.cove_concerns!.length !== 1 ? "s" : ""}
-            </button>
-          )}
+          {/* Collapsible affordances */}
+          <div className="mt-1.5 flex flex-wrap items-center gap-3">
+            {hasConcerns && (
+              <button
+                type="button"
+                className="flex items-center gap-1 text-[11px] text-text-3 hover:text-text-2"
+                aria-label={expanded ? "Collapse concerns" : "Expand concerns"}
+                onClick={(e) => { e.stopPropagation(); setExpanded((v) => !v); }}
+              >
+                {expanded ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
+                {q.cove_concerns!.length} concern{q.cove_concerns!.length !== 1 ? "s" : ""}
+              </button>
+            )}
+            {hasSampleTargets && (
+              <button
+                type="button"
+                className="flex items-center gap-1 text-[11px] text-text-3 hover:text-text-2"
+                aria-label={showTargets ? "Collapse sample targets" : "Expand sample targets"}
+                onClick={(e) => { e.stopPropagation(); setShowTargets((v) => !v); }}
+              >
+                {showTargets ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
+                {q.sample_targets!.length} sample target{q.sample_targets!.length !== 1 ? "s" : ""}
+              </button>
+            )}
+          </div>
           {resolve.isError && (
             <p role="alert" className="mt-1.5 text-[11px] text-red">
               Couldn't record the verdict: {errorMessage(resolve.error)}
@@ -518,33 +628,52 @@ export function QueueCard({ item: q, isAdmin }: { item: QueueItem; isAdmin: bool
               ))}
             </div>
           )}
+          {showTargets && hasSampleTargets && (
+            <div className="mt-2 rounded border border-border-subtle bg-surface px-2.5 py-2 text-[11px]">
+              <div className="mb-1 font-medium text-text-3 uppercase text-[10px] tracking-wide">Sample targets</div>
+              <div className="flex flex-wrap gap-1">
+                {q.sample_targets!.map((t, i) => (
+                  <code key={i} className="rounded bg-surface-2 px-1.5 py-0.5 font-mono text-[10px] text-text-2">{t}</code>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
-        {/* Action buttons — admin only */}
-        {isAdmin && (
-          <div className="flex shrink-0 flex-col gap-1.5 sm:flex-row sm:items-center">
-            <button
-              onClick={() => verdict("approved")}
-              disabled={resolve.isPending}
-              className="flex items-center gap-1 rounded border border-teal/30 bg-teal/10 px-2.5 py-1.5 text-[11px] font-medium text-teal hover:bg-teal/20 disabled:opacity-40 transition-colors"
-            >
-              <Check className="h-3 w-3" /> Approve
-            </button>
-            <button
-              onClick={() => verdict("risk_accepted")}
-              disabled={resolve.isPending}
-              className="flex items-center gap-1 rounded border border-amber/30 bg-amber/10 px-2.5 py-1.5 text-[11px] font-medium text-amber hover:bg-amber/20 disabled:opacity-40 transition-colors"
-            >
-              Accept risk
-            </button>
-            <button
-              onClick={() => verdict("denied")}
-              disabled={resolve.isPending}
-              className="flex items-center gap-1 rounded border border-red/30 bg-red/10 px-2.5 py-1.5 text-[11px] font-medium text-red hover:bg-red/20 disabled:opacity-40 transition-colors"
-            >
-              <X className="h-3 w-3" /> Deny
-            </button>
-          </div>
-        )}
+        {/* Action buttons + Ask AI */}
+        <div className="flex shrink-0 flex-col gap-1.5 sm:flex-row sm:items-center">
+          <button
+            type="button"
+            onClick={handleAskAI}
+            className="flex items-center gap-1 rounded border border-teal/30 bg-teal/10 px-2.5 py-1.5 text-[11px] font-medium text-teal hover:bg-teal/20 transition-colors"
+          >
+            <Bot className="h-3 w-3" /> Ask AI
+          </button>
+          {isAdmin && (
+            <>
+              <button
+                onClick={() => verdict("approved")}
+                disabled={resolve.isPending}
+                className="flex items-center gap-1 rounded border border-teal/30 bg-teal/10 px-2.5 py-1.5 text-[11px] font-medium text-teal hover:bg-teal/20 disabled:opacity-40 transition-colors"
+              >
+                <Check className="h-3 w-3" /> Approve
+              </button>
+              <button
+                onClick={() => verdict("risk_accepted")}
+                disabled={resolve.isPending}
+                className="flex items-center gap-1 rounded border border-amber/30 bg-amber/10 px-2.5 py-1.5 text-[11px] font-medium text-amber hover:bg-amber/20 disabled:opacity-40 transition-colors"
+              >
+                Accept risk
+              </button>
+              <button
+                onClick={() => verdict("denied")}
+                disabled={resolve.isPending}
+                className="flex items-center gap-1 rounded border border-red/30 bg-red/10 px-2.5 py-1.5 text-[11px] font-medium text-red hover:bg-red/20 disabled:opacity-40 transition-colors"
+              >
+                <X className="h-3 w-3" /> Deny
+              </button>
+            </>
+          )}
+        </div>
       </div>
     </div>
   );

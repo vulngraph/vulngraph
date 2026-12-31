@@ -133,3 +133,30 @@ test("an approval sends back the digest of the plan its card showed", async () =
 
   await waitFor(() => expect(bodies).toEqual([expect.objectContaining({ plan_digest: "digest-of-the-card" })]));
 });
+
+
+test("cluster AI receives all IDs with the digest, or neither when too large", async () => {
+  const spy = vi.fn();
+  window.addEventListener("graph:chat-open", spy);
+  const ids = Array.from({ length: 25 }, (_, i) => `finding-${i}`);
+  renderCard({ ...item("solo"), finding_ids: ids, plan_digest: "digest" });
+  fireEvent.click(await screen.findByRole("button", { name: "Ask AI" }));
+  const message = spy.mock.calls[0][0].detail.message as string;
+  expect(message).toContain(ids.join(", "));
+  expect(message).toContain("plan digest: digest");
+  window.removeEventListener("graph:chat-open", spy);
+});
+
+test("oversized cluster AI context directs verdicts to the card", async () => {
+  const spy = vi.fn();
+  window.addEventListener("graph:chat-open", spy);
+  renderCard({ ...item("solo"), finding_ids: Array.from({ length: 200 }, (_, i) => `finding-${i}-${"🐈".repeat(10)}`), plan_digest: "digest", summary: "🐈".repeat(5000) });
+  fireEvent.click(await screen.findByRole("button", { name: "Ask AI" }));
+  const detail = spy.mock.calls[0][0].detail;
+  expect(detail.message).not.toContain("plan digest:");
+  expect(detail.message).not.toContain("finding IDs:");
+  expect(detail.message).toContain("Accept risk button");
+  expect(new TextEncoder().encode(detail.message).length).toBeLessThan(6500);
+  expect(new TextEncoder().encode(detail.context).length).toBeLessThan(6500);
+  window.removeEventListener("graph:chat-open", spy);
+});

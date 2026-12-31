@@ -1,6 +1,6 @@
 import { http, HttpResponse } from "msw";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { server } from "../test/setup";
 import { meHandler } from "../test/handlers";
 import { renderApp } from "../test/render";
@@ -27,7 +27,7 @@ const decision = {
 test("renders decision detail from the audit JSON and expands concerns", async () => {
   server.use(meHandler("viewer"), http.get("/api/decisions", () => HttpResponse.json({ items: [decision], next_cursor: "" })));
 
-  renderApp("/decisions");
+  renderApp("/decisions?tab=log");
 
   // Decisions now renders glass cards instead of a table. The plan summary,
   // action class, confidence band, and outcome are all shown on the card.
@@ -127,7 +127,7 @@ function decisionsHandler() {
 test("outcome filter narrows the list via the outcome query param, not client-side folding", async () => {
   server.use(meHandler("viewer"), decisionsHandler());
 
-  renderApp("/decisions");
+  renderApp("/decisions?tab=log");
 
   // Unfiltered: all three fixture rows render.
   await screen.findByText("Escalated remediate");
@@ -164,7 +164,7 @@ test("action-class filter narrows the list via the action_class query param", as
     ),
   );
 
-  renderApp("/decisions");
+  renderApp("/decisions?tab=log");
 
   await screen.findByText("Escalated remediate");
   expect(screen.getByText("Parked isolate")).toBeInTheDocument();
@@ -179,7 +179,7 @@ test("action-class filter narrows the list via the action_class query param", as
 test("needs_action and safe_to_fix map to the backend's derived filter values", async () => {
   server.use(meHandler("viewer"), decisionsHandler());
 
-  renderApp("/decisions");
+  renderApp("/decisions?tab=log");
   await screen.findByText("Escalated remediate");
 
   // needs_action switches the page to the live queue tab (not the audit
@@ -219,7 +219,7 @@ test("splits the escalation-reasons banner honestly and renders an unknown reaso
     ),
   );
 
-  renderApp("/decisions");
+  renderApp("/decisions?tab=log");
 
   // Policy-blocked decisions (destructive, gate-escalated) must read as
   // its own distinct reason, not folded into "needs more evidence".
@@ -271,7 +271,7 @@ test("a cold start is labelled as one on the card and in the banner, not as a ba
     ),
   );
 
-  renderApp("/decisions");
+  renderApp("/decisions?tab=log");
 
   expect(await screen.findByText("insufficient · cold start (no outcome history yet)")).toBeInTheDocument();
   expect(screen.getByText(/258 need more evidence \(258 cold start \(no outcome history yet\)\)/)).toBeInTheDocument();
@@ -284,8 +284,6 @@ test("a failed queue shows an error, not 'No decisions waiting'", async () => {
     http.get("/api/queue", () => HttpResponse.json({ detail: "boom" }, { status: 500 })),
   );
   renderApp("/decisions");
-  await screen.findByText("Escalated remediate");
-  fireEvent.change(screen.getByLabelText("Show:"), { target: { value: "needs_action" } });
 
   expect(await screen.findByText(/Could not load the decision queue/)).toBeInTheDocument();
   expect(screen.queryByText(/No decisions waiting for action/)).not.toBeInTheDocument();
@@ -314,7 +312,7 @@ test("the banner's call to action counts the queue; trail counts read as all-tim
     ),
   );
 
-  renderApp("/decisions");
+  renderApp("/decisions?tab=log");
 
   expect(await screen.findByRole("button", { name: /2 verdicts await you, covering 3 proposals — review & approve/ })).toBeInTheDocument();
   expect(screen.getByRole("button", { name: /1,258 escalations logged, all time/ })).toBeInTheDocument();
@@ -349,7 +347,7 @@ test("the banner's queue count is a floor when the queue scan was cut", async ()
     ),
   );
 
-  renderApp("/decisions");
+  renderApp("/decisions?tab=log");
 
   expect(
     await screen.findByRole("button", { name: /At least 2 verdicts await you, covering at least 3 proposals/ }),
@@ -371,7 +369,7 @@ test("the banner says when the queue could not be read", async () => {
     ),
   );
 
-  renderApp("/decisions");
+  renderApp("/decisions?tab=log");
 
   expect(await screen.findByText(/Could not load the verdict queue/)).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: /verdicts? awaits? you/ })).not.toBeInTheDocument();
@@ -389,8 +387,6 @@ test("a truncated queue says how many pending decisions it was built from", asyn
     ),
   );
   renderApp("/decisions");
-  await screen.findByText("Escalated remediate");
-  fireEvent.change(screen.getByLabelText("Show:"), { target: { value: "needs_action" } });
 
   expect(await screen.findByText(/built from 1,000 of\s+1,722 pending decisions/)).toBeInTheDocument();
   expect(screen.getByText(/No decisions waiting for action in this scanned window; others may still be waiting/)).toBeInTheDocument();
@@ -423,8 +419,6 @@ test("scans subsequent queue windows, goes back, and resets the cursor when the 
     }),
   );
   renderApp("/decisions");
-  await screen.findByText("Escalated remediate");
-  fireEvent.change(screen.getByLabelText("Show:"), { target: { value: "needs_action" } });
   expect(await screen.findByText(/others may still be waiting/)).toBeInTheDocument();
   fireEvent.click(await screen.findByRole("button", { name: "Next scan window" }));
   expect(await screen.findByText("Later pending decision")).toBeInTheDocument();
@@ -435,7 +429,7 @@ test("scans subsequent queue windows, goes back, and resets the cursor when the 
   expect(requests).toContainEqual({ cls: null, cursor: "second" });
   fireEvent.click(screen.getByRole("button", { name: "Previous scan window" }));
   expect(await screen.findByText("Later pending decision")).toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: /Remediate 3/ }));
+  fireEvent.click(screen.getByRole("button", { name: /^Remediate$/ }));
   expect(await screen.findByText(/No decisions waiting for action\. Nothing runs/)).toBeInTheDocument();
   expect(requests).toContainEqual({ cls: "remediate", cursor: null });
   expect(requests).not.toContainEqual({ cls: "remediate", cursor: "first +/" });
@@ -460,9 +454,7 @@ test("a filtered scan keeps its action class with its cursor and can return afte
     }),
   );
   renderApp("/decisions");
-  await screen.findByText("Escalated remediate");
-  fireEvent.change(screen.getByLabelText("Show:"), { target: { value: "needs_action" } });
-  fireEvent.click(await screen.findByRole("button", { name: /Remediate 3/ }));
+  fireEvent.click(await screen.findByRole("button", { name: /^Remediate$/ }));
   await waitFor(() => expect(requests).toContainEqual({ cls: "remediate", cursor: null }));
   fireEvent.click(await screen.findByRole("button", { name: "Next scan window" }));
   expect(await screen.findByText(/Could not load the decision queue/)).toBeInTheDocument();
@@ -488,7 +480,8 @@ test("a repeated-escalation row wraps and truncates its resource id", async () =
     ),
   );
 
-  renderApp("/decisions");
+  renderApp("/decisions?tab=log");
+  fireEvent.click(await screen.findByRole("button", { name: /Show repeated escalations/ }));
 
   const id = await screen.findByTitle(arn);
   expect(id).toHaveClass("truncate", "min-w-0");
@@ -517,7 +510,7 @@ test("a filter with no matches says no decisions match, not that there are none"
     ),
   );
 
-  renderApp("/decisions");
+  renderApp("/decisions?tab=log");
   fireEvent.change(await screen.findByLabelText("Show:"), { target: { value: "parked_for_approval" } });
 
   expect(await screen.findByText("No decisions match this filter.")).toBeInTheDocument();
@@ -526,13 +519,15 @@ test("a filter with no matches says no decisions match, not that there are none"
   expect(screen.getByText(/3,323 decisions are on the trail; none of them is parked for approval/)).toBeInTheDocument();
   expect(screen.queryByText(/waiting for approval/)).not.toBeInTheDocument();
   expect(screen.getByText(/escalated verdicts waiting for a person are under/)).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Needs action" })).toBeInTheDocument();
+  expect(screen.getByRole("option", { name: /^Needs action/ })).toBeInTheDocument();
   expect(screen.queryByText("No agent decisions yet.")).not.toBeInTheDocument();
 
   // Switching to the queue and back preserves the selected action class.
   fireEvent.click(screen.getByRole("button", { name: /Remediate/ }));
   expect(await screen.findByText(/none of them is parked for approval and a remediate proposal/)).toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "Needs action" }));
+  fireEvent.change(screen.getByLabelText("Show:"), { target: { value: "needs_action" } });
+  expect(await screen.findByRole("tab", { name: /Approval Queue/ })).toHaveAttribute("aria-selected", "true");
+  fireEvent.click(screen.getByRole("tab", { name: /Decision Log/ }));
   fireEvent.change(screen.getByLabelText("Show:"), { target: { value: "parked_for_approval" } });
   expect(await screen.findByText(/none of them is parked for approval and a remediate proposal/)).toBeInTheDocument();
 });
@@ -552,7 +547,8 @@ test("a repeated-escalation row's findings link opens the All view", async () =>
     ),
   );
 
-  renderApp("/decisions");
+  renderApp("/decisions?tab=log");
+  fireEvent.click(await screen.findByRole("button", { name: /Show repeated escalations/ }));
 
   const link = await screen.findByRole("link", { name: "findings →" });
   const search = new URLSearchParams(link.getAttribute("href")?.split("?")[1]);
@@ -585,7 +581,7 @@ test("only the current pending row offers a verdict, and a changed plan links to
     http.get("/api/decisions", () => HttpResponse.json({ items: [row("current", "d-current"), row("historic")], next_cursor: "" })),
     http.post("/api/queue/resolve", () => HttpResponse.json({ detail: "the plan changed" }, { status: 409 })),
   );
-  renderApp("/decisions");
+  renderApp("/decisions?tab=log");
 
   const reviews = await screen.findAllByRole("button", { name: /^review →$/i });
   fireEvent.click(reviews[1]);
@@ -603,7 +599,7 @@ test("queue tab is in the URL, keeps log filters and counts pending agent propos
     meHandler("viewer"), decisionsHandler(),
     http.get("/api/agent/proposals", () => HttpResponse.json({ items: [{ id: "p1", status: "pending", params: {}, reviews: [] }], truncated: true })),
   );
-  const { router } = renderApp("/decisions");
+  const { router } = renderApp("/decisions?tab=log");
   await screen.findByText("Escalated remediate");
   fireEvent.change(screen.getByLabelText("Show:"), { target: { value: "escalated" } });
   await waitFor(() => expect(screen.queryByText("Parked isolate")).not.toBeInTheDocument());
@@ -614,4 +610,292 @@ test("queue tab is in the URL, keeps log filters and counts pending agent propos
   fireEvent.click(screen.getByRole("tab", { name: /Decision Log/ }));
   await waitFor(() => expect(router.state.location.search).toMatchObject({ tab: "log" }));
   expect(screen.getByLabelText("Show:")).toHaveValue("escalated");
+});
+
+test("visits /decisions defaulting to Approval Queue, keeping historical log spam off the queue", async () => {
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/queue", () => HttpResponse.json({ items: [] })),
+    http.get("/api/decisions", () => HttpResponse.json({ items: [decision], next_cursor: "" })),
+    http.get("/api/decisions/summary", () =>
+      HttpResponse.json({
+        total: 1258, observed: 0, escalated: 1258, parked_for_approval: 0, quick_wins: 0, unique_resources: 1,
+        action_classes: {}, confidence_bands: {}, suppressed_by_verdict: 0, escalation_reasons: {},
+        hotspots: [{ target_id: "f9", target_title: "Role can escalate", target_resource: "arn:aws:iam::111:role/r", count: 3, latest: "2026-06-14T00:00:00Z" }],
+      }),
+    ),
+  );
+
+  renderApp("/decisions");
+
+  // Approval Queue tab is selected by default
+  const queueTab = await screen.findByRole("tab", { name: /Approval Queue/ });
+  expect(queueTab).toHaveAttribute("aria-selected", "true");
+
+  // Decision-Log-only chrome is NOT on Approval Queue:
+  // 1. No historical summary banner (e.g. "escalations logged, all time")
+  expect(screen.queryByText(/escalations logged, all time/)).not.toBeInTheDocument();
+  // 2. No repeated escalations box
+  expect(screen.queryByText(/Repeated escalations/)).not.toBeInTheDocument();
+  // 3. No Show: dropdown
+  expect(screen.queryByLabelText("Show:")).not.toBeInTheDocument();
+
+  // Switching to Decision Log reveals the log chrome, with repeated escalations collapsed by default
+  fireEvent.click(screen.getByRole("tab", { name: /Decision Log/ }));
+  expect(await screen.findByText(/1,258 escalations logged, all time/)).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: /Show repeated escalations \(1\) ▸/ })).toBeInTheDocument();
+  expect(screen.getByLabelText("Show:")).toBeInTheDocument();
+});
+
+test("collapses empty agent proposals and agent queue into a 1-line bar, expanding on click", async () => {
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/queue", () => HttpResponse.json({ items: [] })),
+    http.get("/api/agent/proposals", () => HttpResponse.json({ items: [] })),
+    http.get("/api/agent/work-items", () => HttpResponse.json({ items: [] })),
+  );
+
+  renderApp("/decisions");
+
+  // Both have 0 items: single unobtrusive 1-line bar rendered
+  expect(await screen.findByText("Agent proposals: 0 · Agent queue: 0")).toBeInTheDocument();
+  const expandBtn = screen.getByRole("button", { name: "Hand to agents ▸" });
+  expect(expandBtn).toBeInTheDocument();
+
+  // Clicking expands the form
+  fireEvent.click(expandBtn);
+  expect(await screen.findByRole("region", { name: "Agent proposals" })).toBeInTheDocument();
+  expect(screen.getByRole("region", { name: "Agent queue" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Collapse agent work ▴" })).toBeInTheDocument();
+});
+
+test("auto-expands agent sections when pending proposals exist", async () => {
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/queue", () => HttpResponse.json({ items: [] })),
+    http.get("/api/agent/proposals", () => HttpResponse.json({
+      items: [{
+        id: "p1", status: "pending", revision: 1, action: "ec2_stop", resource_name: "prod-web-1",
+        plan: "Stop EC2 instance prod-web-1", rationale: "Stop compromised instance",
+        kind: "cloud_action", params: {}, reviews: [],
+      }],
+    })),
+    http.get("/api/agent/work-items", () => HttpResponse.json({ items: [] })),
+  );
+
+  renderApp("/decisions");
+
+  // Auto-expanded because pending proposals > 0
+  expect(await screen.findByRole("region", { name: "Agent proposals" })).toBeInTheDocument();
+  expect(screen.getByRole("region", { name: "Agent queue" })).toBeInTheDocument();
+  expect(screen.queryByText("Hand to agents ▸")).not.toBeInTheDocument();
+});
+
+const triageItems = [
+  {
+    cluster_key: "c-page", title: "Ransomware activity", check_id: "sec-ransom", action_class: "isolate", summary: "Cut off host network",
+    outcome: "escalated", worst_score: 95, worst_band: "page", blast_radius: 1, blast_radius_known: true,
+    cove_concerns: ["critical host"], safety_band: "risky", unused_count: 0, count: 5, resources: 2, finding_ids: ["f-page-1"],
+    confidence_reason: "measured", plan_digest: "digest-page", decided_at: "2026-06-14T01:00:00Z", unlocks: 2,
+    sample_targets: ["target-db-prod"],
+  },
+  {
+    cluster_key: "c-high", title: "IAM privilege escalation", check_id: "iam-privesc", action_class: "modify", summary: "Right-size admin policy",
+    outcome: "escalated", worst_score: 75, worst_band: "high", blast_radius: 3, blast_radius_known: true,
+    cove_concerns: [], safety_band: "caution", unused_count: 1, count: 20, resources: 5, finding_ids: ["f-high-1"],
+    confidence_reason: "measured", plan_digest: "digest-high", decided_at: "2026-06-14T04:00:00Z", unlocks: 15,
+    sample_targets: ["role-dev-admin"],
+  },
+  {
+    cluster_key: "c-med", title: "Public S3 bucket", check_id: "s3-public", action_class: "remediate", summary: "Block public bucket ACLs",
+    outcome: "parked_for_approval", worst_score: 55, worst_band: "pipeline", blast_radius: 1, blast_radius_known: true,
+    cove_concerns: [], safety_band: "safe", unused_count: 0, count: 8, resources: 1, finding_ids: ["f-med-1"],
+    confidence_reason: "measured", plan_digest: "digest-med", decided_at: "2026-06-14T02:00:00Z", unlocks: 8,
+    sample_targets: ["bucket-backups"],
+  },
+  {
+    cluster_key: "c-low", title: "Default VPC in use", check_id: "vpc-default", action_class: "observe", summary: "Monitor default VPC",
+    outcome: "observed", worst_score: 25, worst_band: "monitor", blast_radius: 0, blast_radius_known: true,
+    cove_concerns: [], safety_band: "safe", unused_count: 0, count: 2, resources: 1, finding_ids: ["f-low-1"],
+    confidence_reason: "measured", plan_digest: "digest-low", decided_at: "2026-06-14T03:00:00Z", unlocks: 0,
+    sample_targets: ["vpc-01234567"],
+  },
+];
+
+test("risk-band pills show exact window counts and filter clusters", async () => {
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/queue", () => HttpResponse.json({ items: triageItems })),
+  );
+
+  renderApp("/decisions");
+
+  // Exact counts on pills
+  expect(await screen.findByRole("button", { name: "All (4)" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Top / Page (81+) (1)" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "High (61–80) (1)" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Medium (41–60) (1)" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Low / Monitor (1)" })).toBeInTheDocument();
+
+  // Filter to High only
+  fireEvent.click(screen.getByRole("button", { name: "High (61–80) (1)" }));
+  expect(screen.getByText("IAM privilege escalation")).toBeInTheDocument();
+  expect(screen.queryByText("Ransomware activity")).not.toBeInTheDocument();
+  expect(screen.queryByText("Public S3 bucket")).not.toBeInTheDocument();
+  expect(screen.queryByText("Default VPC in use")).not.toBeInTheDocument();
+
+  // Click All to restore
+  fireEvent.click(screen.getByRole("button", { name: "All (4)" }));
+  expect(screen.getByText("Ransomware activity")).toBeInTheDocument();
+  expect(screen.getByText("IAM privilege escalation")).toBeInTheDocument();
+});
+
+test("sort selector sorts by Highest risk, Most findings, Most unlocks, and Newest", async () => {
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/queue", () => HttpResponse.json({ items: triageItems })),
+  );
+
+  renderApp("/decisions");
+  await screen.findByText("Ransomware activity");
+
+  // Default sort: Highest risk (worst_score desc) -> Ransomware (95) comes before IAM (75)
+  const sortSelect = screen.getByLabelText("Sort queue");
+  expect(sortSelect).toHaveValue("risk");
+
+  // Sort by Most findings (count desc) -> IAM (20) precedes Public S3 (8)
+  fireEvent.change(sortSelect, { target: { value: "findings" } });
+  expect(sortSelect).toHaveValue("findings");
+
+  // Sort by Most unlocks (unlocks desc) -> IAM (15) precedes Public S3 (8)
+  fireEvent.change(sortSelect, { target: { value: "unlocks" } });
+  expect(sortSelect).toHaveValue("unlocks");
+
+  // Sort by Newest (decided_at desc) -> IAM (04:00) precedes Default VPC (03:00)
+  fireEvent.change(sortSelect, { target: { value: "newest" } });
+  expect(sortSelect).toHaveValue("newest");
+});
+
+test("instant search input filters queue clusters by title, check_id, summary, or sample_targets", async () => {
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/queue", () => HttpResponse.json({ items: triageItems })),
+  );
+
+  renderApp("/decisions");
+  await screen.findByText("Ransomware activity");
+
+  const searchInput = screen.getByLabelText("Search queue");
+
+  // Search by check_id
+  fireEvent.change(searchInput, { target: { value: "sec-ransom" } });
+  expect(screen.getByText("Ransomware activity")).toBeInTheDocument();
+  expect(screen.queryByText("IAM privilege escalation")).not.toBeInTheDocument();
+
+  // Search by sample_targets
+  fireEvent.change(searchInput, { target: { value: "role-dev-admin" } });
+  expect(screen.getByText("IAM privilege escalation")).toBeInTheDocument();
+  expect(screen.queryByText("Ransomware activity")).not.toBeInTheDocument();
+
+  // Search by summary
+  fireEvent.change(searchInput, { target: { value: "block public" } });
+  expect(screen.getByText("Public S3 bucket")).toBeInTheDocument();
+  expect(screen.queryByText("IAM privilege escalation")).not.toBeInTheDocument();
+
+  // Clear search button
+  fireEvent.click(screen.getByLabelText("Clear search"));
+  expect(screen.getByText("Ransomware activity")).toBeInTheDocument();
+  expect(screen.getByText("IAM privilege escalation")).toBeInTheDocument();
+});
+
+test("Ask AI button on QueueCard dispatches graph:chat-open with pre-seeded structured context", async () => {
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/queue", () => HttpResponse.json({ items: [triageItems[0]] })),
+  );
+
+  const spy = vi.fn();
+  window.addEventListener("graph:chat-open", spy);
+
+  renderApp("/decisions");
+  await screen.findByText("Ransomware activity");
+
+  // prominent color-coded Risk Score + Band badge
+  expect(screen.getByText("95 · PAGE")).toBeInTheDocument();
+
+  // Ask AI button
+  const askBtn = screen.getByRole("button", { name: /Ask AI/ });
+  fireEvent.click(askBtn);
+
+  expect(spy).toHaveBeenCalled();
+  const detail = (spy.mock.calls[0][0] as CustomEvent).detail;
+  expect(detail.context).toBe("cluster:c-page");
+  expect(detail.message).toContain("Review this decision cluster and tell me whether I should approve, accept risk, or suppress it.");
+  expect(detail.message).toContain("cluster: c-page");
+  expect(detail.message).toContain("check: sec-ransom");
+  expect(detail.message).toContain("action: isolate");
+  expect(detail.message).toContain("worst score: 95 (PAGE)");
+  expect(detail.message).toContain("findings: 5");
+  expect(detail.message).toContain("f-page-1");
+
+  window.removeEventListener("graph:chat-open", spy);
+});
+
+test("deep linked outcome is sent to the decision log on load", async () => {
+  server.use(meHandler("viewer"), decisionsHandler());
+  renderApp("/decisions?outcome=escalated");
+  expect(await screen.findByText("Escalated remediate")).toBeInTheDocument();
+  expect(screen.getByLabelText("Show:")).toHaveValue("escalated");
+  expect(screen.queryByText("Parked isolate")).not.toBeInTheDocument();
+});
+
+test.each(["/api/agent/proposals", "/api/agent/work-items"])("agent errors from %s do not become a zero bar", async (path) => {
+  server.use(meHandler("viewer"), http.get(path, () => HttpResponse.json({ detail: "agent request failed" }, { status: 500 })));
+  renderApp("/decisions");
+  expect(await screen.findByText(/agent request failed/i)).toBeInTheDocument();
+  expect(screen.queryByText("Agent proposals: 0 · Agent queue: 0")).not.toBeInTheDocument();
+});
+
+test("queue counts and empty search identify an incomplete scan window, not historical totals", async () => {
+  server.use(meHandler("viewer"),
+    http.get("/api/queue", () => HttpResponse.json({ items: triageItems, total_lower_bound: true, decisions_read: 2, decisions_total: 4 })),
+    http.get("/api/decisions/summary", () => HttpResponse.json({ total: 28907, action_classes: { isolate: 28907 } })),
+  );
+  renderApp("/decisions");
+  await screen.findByText("Ransomware activity");
+  expect(screen.getByText(/Risk \(in this scan window\)/)).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Isolate" })).toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText("Search queue"), { target: { value: "not found" } });
+  expect(screen.getByText(/No decisions match.*in this scan window/)).toBeInTheDocument();
+});
+
+test("unscored clusters are not counted as monitor and grouped maximum is qualified", async () => {
+  const unscored = { ...triageItems[0], cluster_key: "u", title: "Same pattern", check_id: "same", worst_score: 0, worst_band: "", safety_band: "safe" };
+  const scored = { ...unscored, cluster_key: "s", worst_score: 55, worst_band: "pipeline" };
+  const single = { ...unscored, cluster_key: "solo", check_id: "solo", title: "No score" };
+  server.use(meHandler("viewer"), http.get("/api/queue", () => HttpResponse.json({ items: [unscored, scored, single] })));
+  renderApp("/decisions");
+  expect(await screen.findByText("Unscored")).toBeInTheDocument();
+  expect(screen.getByText(/Some clusters are unscored/)).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Low / Monitor (0)" })).toBeInTheDocument();
+});
+
+test("sort ranks grouped and singleton cards together across safety tiers", async () => {
+  const group = [
+    { ...triageItems[2], cluster_key: "group-a", title: "Grouped", check_id: "same", worst_score: 50, count: 20, unlocks: 3, decided_at: "2026-01-01T00:00:00Z" },
+    { ...triageItems[2], cluster_key: "group-b", title: "Grouped", check_id: "same", worst_score: 40, count: 20, unlocks: 3, decided_at: "2026-01-01T00:00:00Z" },
+  ];
+  const solo = { ...triageItems[0], title: "Singleton", worst_score: 90, count: 2, unlocks: 10, decided_at: "2026-02-01T00:00:00Z" };
+  server.use(meHandler("viewer"), http.get("/api/queue", () => HttpResponse.json({ items: [...group, solo] })));
+  renderApp("/decisions");
+  const singleton = await screen.findByText("Singleton");
+  const grouped = screen.getByText("Grouped");
+  const before = (a: Element, b: Element) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+  expect(before(singleton, grouped)).toBe(true);
+  fireEvent.change(screen.getByLabelText("Sort queue"), { target: { value: "findings" } });
+  expect(before(grouped, singleton)).toBe(true);
+  fireEvent.change(screen.getByLabelText("Sort queue"), { target: { value: "unlocks" } });
+  expect(before(singleton, grouped)).toBe(true);
+  fireEvent.change(screen.getByLabelText("Sort queue"), { target: { value: "newest" } });
+  expect(before(singleton, grouped)).toBe(true);
 });

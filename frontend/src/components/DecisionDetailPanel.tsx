@@ -1,13 +1,12 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "@tanstack/react-router";
-import { Bot, Check, ChevronDown, ChevronUp, Edit2, Send, X } from "lucide-react";
-import { APIError, errorMessage, streamPost, type Decision } from "../lib/api";
-import { useIsAdmin, useResolveDecision } from "../lib/queries";
+import { Bot, Check, Edit2, X } from "lucide-react";
+import { APIError, errorMessage, type Decision } from "../lib/api";
+import { useFinding, useIsAdmin, useResolveDecision } from "../lib/queries";
 import { type FixLocation } from "./SafetyBadge";
 import { ProposedFix } from "./ProposedFix";
 import { ApproveAndRun } from "./ApproveAndRun";
-import { renderMarkdown } from "../lib/markdown";
-import { readEventStream } from "../lib/sse";
+import { openAssistant, truncateChatText } from "../lib/assistant";
 import { SlideOver } from "./SlideOver";
 import { CONFIDENCE_REASON_META, OUTCOME_META, TONE_CLASSES, actionTone, describeAction, labelAction } from "../lib/actions";
 import { timeAgo as timeAgoBase, shortenId } from "../lib/format";
@@ -60,44 +59,6 @@ const TONE_BADGE = Object.fromEntries(
   Object.entries(TONE_CLASSES).map(([tone, c]) => [tone, c.accent]),
 ) as Record<keyof typeof TONE_CLASSES, string>;
 
-// ── Refine chat hook ──────────────────────────────────────────────────────────
-
-type ChatMessage = { role: "user" | "ai"; text: string };
-
-function useRefineChat(decisionId: string) {
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [streaming, setStreaming] = useState(false);
-
-  async function send(message: string) {
-    setMessages(m => [...m, { role: "user", text: message }]);
-    setStreaming(true);
-    let aiText = "";
-    setMessages(m => [...m, { role: "ai", text: "" }]);
-
-    try {
-      // A failed request (401/500/…) throws from streamPost, so the user never
-      // sees a blank AI reply with no indication anything went wrong.
-      const stream = await streamPost(`/api/decisions/${decisionId}/refine`, { message });
-
-      // Resolves only on the server's done event: an error event or a stream
-      // that just stops rejects instead of passing for a complete answer.
-      await readEventStream(stream, (text) => {
-        aiText += text;
-        setMessages(m => [...m.slice(0, -1), { role: "ai", text: aiText }]);
-      });
-    } catch (err) {
-      const detail = err instanceof Error && err.message ? err.message : "could not reach the server.";
-      // Keep any partial answer visible above the error.
-      const shown = aiText ? `${aiText}\n\n**Error:** ${detail}` : `**Error:** ${detail}`;
-      setMessages(m => [...m.slice(0, -1), { role: "ai", text: shown }]);
-    } finally {
-      setStreaming(false);
-    }
-  }
-
-  return { messages, streaming, send };
-}
-
 // ── Component ─────────────────────────────────────────────────────────────────
 
 interface DecisionDetailPanelProps {
@@ -108,26 +69,15 @@ interface DecisionDetailPanelProps {
 export function DecisionDetailPanel({ decision, onClose }: DecisionDetailPanelProps) {
   const [editingSummary, setEditingSummary] = useState(false);
   const [editedSummary, setEditedSummary] = useState<string | undefined>(undefined);
-  const [chatExpanded, setChatExpanded] = useState(false);
-  const [chatInput, setChatInput] = useState("");
   const isAdmin = useIsAdmin();
+  const finding = useFinding(decision?.target_type === "finding" ? decision.target_id ?? "" : "").data;
   const resolve = useResolveDecision();
-  const chatEndRef = useRef<HTMLDivElement>(null);
-
-  const { messages, streaming, send } = useRefineChat(decision?.id ?? "");
 
   // Reset state when decision changes.
   useEffect(() => {
     setEditingSummary(false);
     setEditedSummary(undefined);
-    setChatExpanded(false);
-    setChatInput("");
   }, [decision?.id]);
-
-  // Scroll chat to bottom on new messages.
-  useEffect(() => {
-    chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages]);
 
   // Escape-to-close, scroll lock, overlay and focus trap all live in SlideOver.
 
@@ -144,7 +94,7 @@ export function DecisionDetailPanel({ decision, onClose }: DecisionDetailPanelPr
   // plan_digest; a historic row (an older plan or conclusion) offers no
   // verdict, so no click can apply to a plan its approver did not see.
   const canAct = awaitsPerson && isAdmin && !!decision.plan_digest;
-  const historic = awaitsPerson && isAdmin && !decision.plan_digest;
+  const historic = !decision.plan_digest;
   const planChanged = resolve.error instanceof APIError && resolve.error.status === 409;
 
   const accentColor =
@@ -181,13 +131,6 @@ export function DecisionDetailPanel({ decision, onClose }: DecisionDetailPanelPr
       return `${band} (${n.toFixed(1)} samples, need 3.0)`;
     }
     return `${band} (${n.toFixed(1)} samples)`;
-  }
-
-  function handleSendChat() {
-    const msg = chatInput.trim();
-    if (!msg || streaming) return;
-    setChatInput("");
-    send(msg);
   }
 
   const footer = canAct ? (
@@ -239,7 +182,7 @@ export function DecisionDetailPanel({ decision, onClose }: DecisionDetailPanelPr
   ) : historic ? (
     <div className="shrink-0 border-t border-border-subtle px-4 py-3 text-[11px] text-text-3" data-testid="historic-decision">
       This is an earlier decision on this finding, not the plan pending now.{" "}
-      <Link to="/decisions" className="text-teal underline">Review the current plan in the queue</Link>.
+      <Link to="/decisions" className="text-teal underline">Review the current plan in the queue</Link>.{decision.target_type === "finding" && decision.target_id && <> <Link to="/investigate/findings/$id" params={{ id: decision.target_id }} onClick={onClose} className="text-teal underline">Open finding</Link>.</>}
     </div>
   ) : null;
 
@@ -454,71 +397,36 @@ export function DecisionDetailPanel({ decision, onClose }: DecisionDetailPanelPr
             </section>
           )}
 
-          {/* Refine with AI — collapsible chat */}
           <section>
-            <button
-              className="flex w-full items-center gap-1.5 text-[11px] uppercase tracking-wide text-text-3 hover:text-text-2 transition-colors"
-              onClick={() => setChatExpanded((v) => !v)}
-              aria-expanded={chatExpanded}
-            >
-              {chatExpanded ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
-              {chatExpanded ? "Hide AI chat" : "Refine with AI →"}
-            </button>
-
-            {chatExpanded && (
-              <div className="mt-3 rounded border border-border-subtle bg-surface-2 flex flex-col" style={{ minHeight: "200px", maxHeight: "320px" }}>
-                {/* Message list */}
-                <div className="flex-1 overflow-y-auto px-3 py-3 space-y-2">
-                  {messages.length === 0 && (
-                    <p className="text-[11px] text-text-3 text-center py-4">
-                      Ask the AI to help refine or explain this decision.
-                    </p>
-                  )}
-                  {messages.map((msg, i) => (
-                    <div
-                      key={i}
-                      className={`flex ${msg.role === "user" ? "justify-end" : "justify-start"}`}
-                    >
-                      <div
-                        className={`max-w-[85%] rounded px-2.5 py-1.5 text-[12px] leading-relaxed ${
-                          msg.role === "user"
-                            ? "bg-teal/15 text-teal border border-teal/20"
-                            : "bg-surface-3 text-text-2 border border-border-subtle"
-                        }`}
-                      >
-                        {msg.text ? (
-                          msg.role === "user" ? msg.text : renderMarkdown(msg.text)
-                        ) : streaming && msg.role === "ai" ? (
-                          <span className="text-text-3 italic">Thinking…</span>
-                        ) : ""}
-                      </div>
-                    </div>
-                  ))}
-                  <div ref={chatEndRef} />
-                </div>
-
-                {/* Input */}
-                <div className="flex gap-2 border-t border-border-subtle px-3 py-2.5">
-                  <input
-                    type="text"
-                    value={chatInput}
-                    onChange={(e) => setChatInput(e.target.value)}
-                    onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); handleSendChat(); } }}
-                    placeholder="Ask about this decision…"
-                    disabled={streaming}
-                    className="flex-1 rounded border border-border-subtle bg-surface-3 px-2.5 py-1.5 text-[12px] text-text placeholder:text-text-3 focus:outline-none focus:border-teal/40 disabled:opacity-50"
-                  />
-                  <button
-                    onClick={handleSendChat}
-                    disabled={!chatInput.trim() || streaming}
-                    className="flex items-center gap-1 rounded border border-teal/30 bg-teal/10 px-2.5 py-1.5 text-[11px] font-medium text-teal hover:bg-teal/20 disabled:opacity-40 transition-colors"
-                    aria-label="Send"
-                  >
-                    <Send className="h-3 w-3" />
-                  </button>
-                </div>
-              </div>
-            )}
+            <button className="w-full rounded border border-teal/30 bg-teal/10 px-3 py-2 text-left text-[13px] font-medium text-teal hover:bg-teal/20" onClick={() => {
+              const action = detail.action_class ?? decision.action;
+              // Keep identifiers exact or omit them: a truncated identifier or digest could
+              // point a draft verdict at a different target. JSON escaping is counted too.
+              const fields: Record<string, unknown> = {};
+              const add = (key: string, value: unknown) => {
+                if (value === undefined || value === "") return;
+                const candidate = { ...fields, [key]: value };
+                if (new TextEncoder().encode(JSON.stringify(candidate)).length < 6500) fields[key] = value;
+              };
+              add("decision_id", decision.id);
+              if ((!decision.target_type || decision.target_type === "finding") && decision.target_id) add("finding_id", decision.target_id);
+              add("action_class", action);
+              add("cluster_key", `${decision.target_id ?? decision.target_resource ?? ""}:${action}`);
+              add("plan_digest", decision.plan_digest);
+              add("title", truncateChatText(decision.target_title, 500));
+              add("resource", truncateChatText(decision.target_resource, 500));
+              add("severity", finding?.severity);
+              add("score", finding?.score);
+              add("score_band", finding?.score_band);
+              add("known_exploited", finding?.known_exploited);
+              add("evidence", truncateChatText(decision.target_must_fix_reason, 700));
+              add("summary", truncateChatText(displayedSummary, 1200));
+              add("rationale", truncateChatText(detail.rationale, 700));
+              add("outcome", detail.outcome);
+              const context = JSON.stringify(fields);
+              onClose();
+              openAssistant({ subject: "Decision investigation", context, wide: true, question: "Review this decision and verify its evidence. I may ask you to draft a risk acceptance or suppression for me to confirm." });
+            }}>Refine / Risk-accept with AI →</button>
           </section>
 
         </div>

@@ -18,6 +18,7 @@ export function openAssistant(opts: {
   facts?: string[];
   question: string;
   context?: string;
+  wide?: boolean;
 }): void {
   const lead = [opts.subject, ...(opts.facts ?? [])].filter(Boolean).join(" · ");
   const message = lead ? `${lead}. ${opts.question}` : opts.question;
@@ -27,7 +28,26 @@ export function openAssistant(opts: {
   const context = opts.context ?? opts.subject;
   window.dispatchEvent(
     new CustomEvent("graph:chat-open", {
-      detail: context ? { message, context } : { message },
+      detail: { message, ...(context ? { context } : {}), ...(opts.wide ? { wide: true } : {}) },
     }),
   );
+}
+
+// openChat is an alias for openAssistant
+export const openChat = openAssistant;
+
+// Truncate by UTF-8 bytes, without splitting a Unicode code point.
+export function truncateChatText(value: string | undefined, maxBytes: number): string {
+  if (!value) return "";
+  const encoder = new TextEncoder();
+  if (encoder.encode(value).length <= maxBytes) return value;
+  let result = "";
+  let bytes = 0;
+  for (const char of value) {
+    const size = encoder.encode(char).length;
+    if (bytes + size > maxBytes - 3) break;
+    result += char;
+    bytes += size;
+  }
+  return `${result}...`;
 }

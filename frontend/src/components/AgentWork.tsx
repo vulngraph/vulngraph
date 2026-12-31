@@ -135,8 +135,9 @@ function CodeFixBody({ proposal: p }: { proposal: AgentProposal }) {
 
 const RATIONALE_COLLAPSE_CHARS = 240;
 
-function Rationale({ text }: { text: string }) {
+function Rationale({ text }: { text?: string }) {
   const [open, setOpen] = useState(false);
+  if (!text) return null;
   const long = text.length > RATIONALE_COLLAPSE_CHARS || text.split("\n").length > 3;
   return (
     <div className="mt-1">

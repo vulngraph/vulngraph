@@ -5,9 +5,9 @@ hide:
   - toc
 ---
 
-# Investigate your cloud with Vulngraph
+# A self-hosted security graph
 
-Which repository ships the service exposed to the internet? Which GitHub App can reach that repository? Vulngraph connects cloud inventory, identities, code and findings in a self-hosted security graph. Follow the evidence in the browser, query it from your own tools, or connect your agents over MCP: they investigate, propose fixes and work a queue, and a person approves every fix.
+Vulngraph connects cloud inventory, identities, code and findings. Explore relationships in the browser, query the graph, or connect a client over MCP. A person approves every state-changing action.
 
 [Run the local demo](getting-started.md#1-run-it-locally){ .md-button .md-button--primary }
 [Connect a real account](connecting.md){ .md-button }
@@ -16,7 +16,7 @@ Which repository ships the service exposed to the internet? Which GitHub App can
 
 ## Trace a package to production
 
-Two demo services run `litellm`. Only one has a modeled path from the internet. Follow its image to the running service, then identify the GitHub repository that ships it.
+Follow a package through its image to a running service, then identify the repository that ships it.
 
 [Walk through the investigation](guides/deployment-origin.md)
 

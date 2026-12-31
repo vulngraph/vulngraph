@@ -84,7 +84,7 @@ Google, Okta, IAP or oauth2-proxy sign-in is provisioned as **viewer** unless:
   `ADMIN_EMAILS` on any install that is reachable before you sign in.
 
 Existing users keep their role on every sign-in; promote or demote them in
-Settings → Users.
+Settings → Access → Users.
 
 **Who may sign in at all.** The domain allowlist is the gate, plus:
 
@@ -121,7 +121,7 @@ deprovisioning sync, so:
 - An API key lives until its own expiry, at most `API_KEY_MAX_LIFETIME_DAYS`
   (default 90) after it was created. It is not tied to the IdP account.
 
-What ends access is disabling the user in Vulngraph: Settings → Users, or
+What ends access is disabling the user in Vulngraph: Settings → Access → Users, or
 `PATCH /api/users/{id}` with `{"disabled": true}` from an admin's signed-in
 session (an API key is refused, and an admin cannot disable themselves or the
 last active admin). That deletes their sessions in the same transaction
@@ -141,11 +141,11 @@ to your offboarding runbook (or script it from IdP events), and lower
 API keys are managed by their owner only. `GET /api/keys` lists the caller's
 own keys and `DELETE /api/keys/{id}` revokes only a key the caller owns (an
 `apikey.revoke` row); neither has an admin variant, so an admin can neither
-see nor revoke another user's key through the API or UI. Settings → API Keys
+see nor revoke another user's key through the API or UI. Settings → Access → API Keys
 is the same per-user view. To respond to a leaked key:
 
 1. If the owner is available, they revoke it from a signed-in session
-   (Settings → API Keys, or `DELETE /api/keys/{id}`). A key cannot revoke a
+   (Settings → Access → API Keys, or `DELETE /api/keys/{id}`). A key cannot revoke a
    key.
 2. If not, an operator with the database and `GRAPH_SECRET_KEY` can act as
    the owner: `graph user token --email <owner>` (enabled owners only) mints

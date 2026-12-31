@@ -9,26 +9,32 @@ docs_dir: docs
 site_dir: .site
 exclude_docs: |
   COVERAGE.md
+  overrides/
 theme:
   name: material
+  custom_dir: docs/overrides
   font: false
   logo: images/mark.svg
   favicon: images/mark.svg
   palette:
-    - scheme: default
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
       primary: custom
-      accent: teal
-      toggle:
-        icon: material/weather-night
-        name: Switch to dark mode
-    - scheme: slate
-      primary: custom
-      accent: teal
+      accent: custom
       toggle:
         icon: material/white-balance-sunny
         name: Switch to light mode
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/weather-night
+        name: Switch to dark mode
   features:
     - navigation.tabs
+    - navigation.tabs.sticky
+    - navigation.footer
     - navigation.sections
     - navigation.indexes
     - content.code.copy
@@ -36,6 +42,8 @@ theme:
     - search.highlight
 plugins:
   - search
+extra:
+  generator: false
 hooks:
   - scripts/docs_links.py
 extra_css:

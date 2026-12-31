@@ -448,6 +448,8 @@ a package is in the SBOM; `runs_package` means it is running on a workload. Cont
 pulled and scanned for their OS and language packages (`IMAGE_SCAN_DISABLED` turns that off). A VM
 with no SSM or OS Config inventory can get one from its disk (below).
 
+Images with a valid OCI manifest `org.opencontainers.image.revision` annotation or a full 40-character commit SHA tag are also matched against OSV `GIT` commit advisories, including advisories scored with CVSS v4.0. The resulting `image_commit` findings are scored and classified using the image's running workloads.
+
 ### Tracing a package to its image and repository
 
 One package asset is shared by every image that ships it, so the package has no single location. Its

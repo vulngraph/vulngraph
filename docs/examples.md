@@ -69,7 +69,7 @@ answers for it, or a rule such as "never fix in the console". A person declares 
 agent gets them with the evidence. The two recordings in this section and the next ran against a
 LocalStack AWS account, not Acme, with a ground rule declared for the recording.
 
-1. **Declare it.** An admin opens **Settings → Agent knowledge** and declares a `runbook` for the S3
+1. **Declare it.** An admin opens **Settings → Knowledge & Skills** and declares a `runbook` for the S3
    buckets and a `ground_rule`: "fix click-ops resources through a Vulngraph proposal that a second
    admin approves, then import them into Terraform". A repo can say the same in
    `.vulngraph/context.yaml` on its default branch, for example `rules:` and `runbook:`, and an
@@ -92,7 +92,7 @@ LocalStack AWS account, not Acme, with a ground rule declared for the recording.
 
 4. **When the agent learns something.** An agent that works out the deploy repo can
    `propose_knowledge` with the assets or findings that show it. The proposal is a `lead` that only
-   that agent reads. A person accepts or rejects it in **Settings → Agent knowledge**, and the admin
+   that agent reads. A person accepts or rejects it in **Settings → Knowledge & Skills → Proposals & Leads**, and the admin
    who owns the agent's key cannot accept it.
 
 Teams can also install investigation skills, which agents load with `list_skills` and `get_skill`.

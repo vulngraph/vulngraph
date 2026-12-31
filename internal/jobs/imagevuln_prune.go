@@ -135,7 +135,10 @@ func liveImageDigests(images []asset.Asset) []string {
 
 // reconcileImageCommits scopes the read to one resource, and paginates before
 // writing so an incomplete read never closes only part of the result.
-func (w *ImageVulnWorker) reconcileImageCommits(ctx context.Context, digest string, current []finding.Finding, reason finding.ResolutionReason) error {
+func (w *ImageVulnWorker) reconcileImageCommits(ctx context.Context, digest, commit string, current []finding.Finding, reason finding.ResolutionReason) error {
+	if commit == "" {
+		return nil
+	}
 	ids := make(map[string]bool, len(current))
 	for _, f := range current {
 		ids[f.ID] = true
@@ -150,7 +153,7 @@ func (w *ImageVulnWorker) reconcileImageCommits(ctx context.Context, digest stri
 			return fmt.Errorf("list: %w", err)
 		}
 		for _, f := range batch {
-			if f.Source == "supply_chain" && f.ResourceID == resource && !f.Resolved() && f.Metadata["origin"] == "image_commit" && !ids[f.ID] {
+			if f.Source == "supply_chain" && f.ResourceID == resource && !f.Resolved() && f.Metadata["origin"] == "image_commit" && f.Metadata["commit"] == commit && !ids[f.ID] {
 				stale = append(stale, f)
 			}
 		}

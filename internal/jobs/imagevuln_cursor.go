@@ -27,8 +27,8 @@ const selectImageScanState = `
 SELECT digest, scanned_at, attempted_at, failures, last_error
 FROM image_scan_state`
 
-// markImagesScanned records a clean scan and clears the failure state, so a
-// digest that recovers stops backing off immediately.
+// markImagesScanned records a completed scan attempt and clears the failure
+// state. Package coverage is tracked separately by the image's findings.
 const markImagesScanned = `
 INSERT INTO image_scan_state (digest, scanned_at, attempted_at, failures, last_error)
 SELECT unnest($1::text[]), now(), now(), 0, ''
@@ -67,7 +67,7 @@ WHERE scanned_at IS NOT NULL
 // nothing can look fine. Only the cursor knows how much is actually covered.
 type ImageScanCoverage struct {
 	TrackedDigests int64     // digests the sweep has ever attempted
-	NeverScanned   int64     // attempted but never once scanned cleanly (pull denied, no manifests)
+	NeverScanned   int64     // attempted but never completed a scan (e.g. pull denied)
 	CoveredRecent  int64     // scanned inside the freshness window — 0 means the sweep is dark
 	OldestScanned  time.Time // worst-covered digest; zero when nothing has ever been scanned
 }

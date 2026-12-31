@@ -90,11 +90,13 @@ func TestNoManifestsStillScansRevision(t *testing.T) {
 	result, err := New(noManifestSource{root}, commitQuerier{}).ScanImage(context.Background(), "sha256:example", "registry.example/service:latest")
 	require.ErrorIs(t, err, ErrNoManifests)
 	require.True(t, result.CommitScanned)
+	require.Equal(t, testCommit, result.ScannedCommit)
 	require.Len(t, result.Findings, 1)
 	require.Equal(t, testCommit, result.Findings[0].Metadata["commit"])
 	result, err = New(noManifestSource{manifestFS{}}, commitQuerier{}).ScanImage(context.Background(), "sha256:example", "registry.example/service:"+testCommit)
 	require.ErrorIs(t, err, ErrNoManifests)
 	require.True(t, result.CommitScanned)
+	require.Equal(t, testCommit, result.ScannedCommit)
 	require.Len(t, result.Findings, 1)
 }
 

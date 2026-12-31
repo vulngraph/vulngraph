@@ -130,7 +130,7 @@ func (v Vuln) GitRepo() string {
 	return repo
 }
 
-// FixedCommits returns distinct fixed commits from GIT ranges.
+// FixedCommits returns distinct fixes only when every GIT range has one.
 func (v Vuln) FixedCommits() []string {
 	if v.GitRepo() == "" {
 		return nil
@@ -139,10 +139,17 @@ func (v Vuln) FixedCommits() []string {
 	for _, a := range v.affected {
 		for _, r := range a.Ranges {
 			if r.Type == "GIT" {
+				fixed := false
 				for _, e := range r.Events {
-					if e.Fixed != "" && !slices.Contains(out, e.Fixed) {
-						out = append(out, e.Fixed)
+					if e.Fixed != "" {
+						fixed = true
+						if !slices.Contains(out, e.Fixed) {
+							out = append(out, e.Fixed)
+						}
 					}
+				}
+				if !fixed {
+					return nil
 				}
 			}
 		}

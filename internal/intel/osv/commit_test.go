@@ -137,3 +137,11 @@ func TestFixedCommitsRequireOneRepository(t *testing.T) {
 	require.Empty(t, v.FixedCommits())
 	require.Empty(t, (Hit{Vuln: v}).FixedCommits())
 }
+
+func TestFixedCommitsRequireEveryGitRangeFixed(t *testing.T) {
+	var affected []affectedPkg
+	require.NoError(t, json.Unmarshal([]byte(`[{"ranges":[{"type":"GIT","repo":"https://example.test/a","events":[{"introduced":"0"},{"fixed":"aaaa"}]},{"type":"GIT","repo":"https://example.test/a","events":[{"introduced":"bbbb"},{"last_affected":"cccc"}]}]}]`), &affected))
+	v := Vuln{ID: "TEST-1", affected: affected}
+	require.Empty(t, v.FixedCommits())
+	require.Empty(t, (Hit{Vuln: v}).FixedCommits())
+}

@@ -77,6 +77,7 @@ func (s *Scanner) scanCommit(ctx context.Context, root fs.FS, ref, digest string
 		return fmt.Errorf("ScanImage: query commit for %s: %w", digest, err)
 	}
 	res.CommitScanned = true
+	res.ScannedCommit = commit
 	for _, v := range matches[commit] {
 		res.Findings = append(res.Findings, imageCommitFinding(imageAssetID(digest), ref, commit, source, v, time.Now()))
 	}

@@ -176,7 +176,7 @@ func (s RegistryImageSource) Open(ctx context.Context, ref, digest string) (fs.F
 		opts = append(opts, remote.WithAuth(authn.Anonymous))
 	}
 
-	img, err := pullImage(pullRef, opts)
+	img, indexRevision, err := pullImage(pullRef, opts)
 	if err != nil {
 		return nil, nil, fmt.Errorf("imagevuln: pull %s: %w", pullRef, err)
 	}
@@ -188,6 +188,10 @@ func (s RegistryImageSource) Open(ctx context.Context, ref, digest string) (fs.F
 	}
 
 	annotations, manifestKeys := imageAnnotations(ctx, img)
+	if _, ok := manifestKeys[annotationRevision]; !ok && indexRevision != "" {
+		annotations[annotationRevision] = indexRevision
+		manifestKeys[annotationRevision] = true
+	}
 	walk, err := s.readManifests(img)
 	if err != nil {
 		return nil, nil, err
@@ -222,35 +226,39 @@ func (s RegistryImageSource) Open(ctx context.Context, ref, digest string) (fs.F
 // pullImage resolves ref to one image. A multi-arch index is resolved to the
 // first of preferredPlatforms it carries; a single-platform manifest is the
 // image whatever its architecture.
-func pullImage(ref name.Reference, opts []remote.Option) (v1.Image, error) {
+func pullImage(ref name.Reference, opts []remote.Option) (v1.Image, string, error) {
 	desc, err := remote.Get(ref, opts...)
 	if err != nil {
-		return nil, fmt.Errorf("pullImage: %w", err)
+		return nil, "", fmt.Errorf("pullImage: %w", err)
 	}
 	if !desc.MediaType.IsIndex() {
 		img, err := desc.Image()
 		if err != nil {
-			return nil, fmt.Errorf("pullImage: %w", err)
+			return nil, "", fmt.Errorf("pullImage: %w", err)
 		}
-		return img, nil
+		return img, "", nil
 	}
 	idx, err := desc.ImageIndex()
 	if err != nil {
-		return nil, fmt.Errorf("pullImage: %w", err)
+		return nil, "", fmt.Errorf("pullImage: %w", err)
 	}
 	im, err := idx.IndexManifest()
 	if err != nil {
-		return nil, fmt.Errorf("pullImage: %w", err)
+		return nil, "", fmt.Errorf("pullImage: %w", err)
 	}
 	child, err := selectPlatform(im.Manifests)
 	if err != nil {
-		return nil, fmt.Errorf("pullImage: %w", err)
+		return nil, "", fmt.Errorf("pullImage: %w", err)
 	}
 	img, err := idx.Image(child.Digest)
 	if err != nil {
-		return nil, fmt.Errorf("pullImage: %w", err)
+		return nil, "", fmt.Errorf("pullImage: %w", err)
 	}
-	return img, nil
+	revision := im.Annotations[annotationRevision]
+	if childRevision, ok := child.Annotations[annotationRevision]; ok {
+		revision = childRevision
+	}
+	return img, revision, nil
 }
 
 // selectPlatform picks the index entry for the first of preferredPlatforms the

@@ -174,6 +174,8 @@ func (s *Scanner) Name() string { return "imagevuln" }
 type Result struct {
 	// CommitScanned means a revision was matched successfully and fully.
 	CommitScanned bool
+	// ScannedCommit is the revision actually queried, even for a clean result.
+	ScannedCommit string
 	Findings      []finding.Finding
 	Assets        []asset.Asset
 	Edges         []asset.Edge
@@ -206,6 +208,14 @@ func imageAssetID(digest string) string { return "image/" + digest }
 // OSCoverageFindingID is the id of an image's OS coverage finding.
 func OSCoverageFindingID(digest string) string {
 	return dbutil.DeterministicID(osCoverageCheckID, imageAssetID(digest))
+}
+
+// NoManifestCoverageFinding keeps package rollups marked as incomplete even
+// when the independent commit scan succeeds.
+func NoManifestCoverageFinding(digest, ref, reason string, now time.Time) finding.Finding {
+	f := osCoverageFinding(imageAssetID(digest), ref, "", asset.CVEGapScanIncomplete, reason, now)
+	f.Metadata["scan_outcome"] = "no_manifests"
+	return f
 }
 
 // ScanImage inventories the image's packages, matches them against OSV, and

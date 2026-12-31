@@ -511,11 +511,23 @@ func (w *ImageVulnWorker) scanImage(ctx context.Context, target scanTarget) (int
 		enqueueEnrich(ctx, res.Findings)
 	}
 	if res.CommitScanned {
-		if err := w.reconcileImageCommits(ctx, target.digest, res.Findings, finding.ReasonWithdrawn); err != nil {
+		if err := w.reconcileImageCommits(ctx, target.digest, res.ScannedCommit, res.Findings, finding.ReasonWithdrawn); err != nil {
 			return len(res.Findings), false, fmt.Errorf("scanImage: reconcile commits: %w", err)
 		}
 	}
 	if scanErr != nil {
+		if res.CommitScanned {
+			now := time.Now()
+			gaps := []finding.Finding{
+				imagevuln.ScanFailedFinding(target.digest, target.ref, scanErr.Error(), true, now),
+				imagevuln.NoManifestCoverageFinding(target.digest, target.ref, scanErr.Error(), now),
+			}
+			if err := w.findings.RecordObserved(ctx, gaps); err != nil {
+				return len(res.Findings), false, fmt.Errorf("scanImage: record coverage: %w", err)
+			}
+			enqueueEnrich(ctx, gaps)
+			return len(res.Findings) + len(gaps), true, nil
+		}
 		return len(res.Findings), false, fmt.Errorf("scanImage: %w", scanErr)
 	}
 	// Recorded last and as part of the scan: a scanned image always has an

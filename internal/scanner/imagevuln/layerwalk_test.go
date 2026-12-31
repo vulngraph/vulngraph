@@ -407,6 +407,63 @@ func TestOpen_ArmOnlyIndexIsScanned(t *testing.T) {
 	require.Len(t, pkginventory.InventoryPackages(context.Background(), root).Packages, 1)
 }
 
+func TestOpen_IndexRevisionPrecedence(t *testing.T) {
+	indexRev, descriptorRev, manifestRev := strings.Repeat("a", 40), strings.Repeat("b", 40), strings.Repeat("c", 40)
+	for _, tc := range []struct {
+		name, index, descriptor, manifest, want string
+	}{
+		{"index", indexRev, "", "", indexRev},
+		{"descriptor", indexRev, descriptorRev, "", descriptorRev},
+		{"manifest", indexRev, descriptorRev, manifestRev, manifestRev},
+		{"label only", "", "", "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(registry.New())
+			t.Cleanup(srv.Close)
+			u, err := url.Parse(srv.URL)
+			require.NoError(t, err)
+			img := imageOf(t, layerOf(t, 0, reg("var/lib/dpkg/status", 0o644, "Package: a\nVersion: 1\n\n")))
+			img, err = mutate.Config(img, v1.Config{Labels: map[string]string{annotationRevision: strings.Repeat("d", 40)}})
+			require.NoError(t, err)
+			if tc.manifest != "" {
+				img = mutate.Annotations(img, map[string]string{annotationRevision: tc.manifest}).(v1.Image)
+			}
+			desc := v1.Descriptor{Platform: &v1.Platform{OS: "linux", Architecture: "amd64"}}
+			if tc.descriptor != "" {
+				desc.Annotations = map[string]string{annotationRevision: tc.descriptor}
+			}
+			idx := mutate.AppendManifests(empty.Index, mutate.IndexAddendum{Add: img, Descriptor: desc})
+			if tc.index != "" {
+				idx = mutate.Annotations(idx, map[string]string{annotationRevision: tc.index}).(v1.ImageIndex)
+			}
+			tag, err := name.NewTag(u.Host + "/example/service:v1")
+			require.NoError(t, err)
+			require.NoError(t, remote.WriteIndex(tag, idx))
+			digest, err := idx.Digest()
+			require.NoError(t, err)
+			root, cleanup, err := testSource().Open(context.Background(), tag.String(), digest.String())
+			require.NoError(t, err)
+			defer cleanup()
+			got, _ := imageCommit(root, tag.String())
+			require.Equal(t, tc.want, got)
+			res, err := New(testSource(), commitQuerier{}).ScanImage(context.Background(), digest.String(), tag.String())
+			require.NoError(t, err)
+			require.Equal(t, tc.want != "", res.CommitScanned)
+			require.Equal(t, tc.want, res.ScannedCommit)
+			if tc.want != "" {
+				var found bool
+				for _, f := range res.Findings {
+					if f.Metadata["origin"] == "image_commit" {
+						found = true
+						require.Equal(t, tc.want, f.Metadata["commit"])
+					}
+				}
+				require.True(t, found)
+			}
+		})
+	}
+}
+
 // Registry pulls are SSRF-guarded at dial time. With no allow list the
 // in-process registry on loopback is unreachable — the same rule that keeps a
 // connector-supplied image ref off the pod network.

@@ -95,6 +95,9 @@ func (w *ImageVulnWorker) coverUnscanned(ctx context.Context, failed []imageFail
 		for _, id := range observed {
 			if f, ok := failures[id]; ok {
 				findings = append(findings, imagevuln.ScanFailedFinding(digests[id], refs[id], f.reason, f.noManifests, now))
+				if f.noManifests {
+					findings = append(findings, imagevuln.NoManifestCoverageFinding(digests[id], refs[id], f.reason, now))
+				}
 			}
 		}
 	}

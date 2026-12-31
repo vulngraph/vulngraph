@@ -1,8 +1,8 @@
 import { useState } from "react";
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
-import { Bot } from "lucide-react";
+import { Bot, Search, X } from "lucide-react";
 import type { Decision } from "../lib/api";
-import { useAgentProposals, useDecisionsInfinite, useDecisionsSummary, useIsAdmin, useQueue } from "../lib/queries";
+import { useAgentProposals, useAgentWorkItems, useDecisionsInfinite, useDecisionsSummary, useIsAdmin, useQueue } from "../lib/queries";
 import { Button, ErrorNote, Loading, PageHeader } from "../components/ui";
 import { DecisionDetailPanel, parseAuditDetail } from "../components/DecisionDetailPanel";
 import { AgentProposals, AgentQueue } from "../components/AgentWork";
@@ -11,6 +11,7 @@ import {
   ACTION_CLASSES,
   ActionClassLegend,
   ActionIcon, PatternGroupCard, QueueCard, TIER_META, TONE_CLASSES, actionTone, labelAction, queueVerdicts, tierQueue,
+  getRiskBand, type RiskFilterBand,
 } from "../components/queue";
 import { timeAgo as timeAgoBase, shortenId } from "../lib/format";
 import { findingsListSearch } from "../lib/findingLinks";
@@ -62,11 +63,11 @@ function parse(details?: string): DecisionDetail {
 export function Decisions() {
   const navigate = useNavigate();
   const search = useRouterState({ select: (s) => s.location.search as Record<string, unknown> });
-  const queueView = search.tab === "queue";
+  const [outcome, setOutcome] = useState("");
+  const queueView = search.tab === "queue" || (!search.tab && !outcome && !search.outcome);
   const setView = (queue: boolean) => void navigate({
     to: "/decisions", search: { ...search, tab: queue ? "queue" : "log" } as Record<string, string>, replace: true,
   });
-  const [outcome, setOutcome] = useState("");
   const [actionClass, setActionClass] = useState("");
   const [scanCursors, setScanCursors] = useState<string[]>([""]);
   const changeActionClass = (value: string) => {
@@ -74,7 +75,7 @@ export function Decisions() {
     setScanCursors([""]);
   };
   const [showLegend, setShowLegend] = useState(false);
-  const [hotspotsExpanded, setHotspotsExpanded] = useState(true);
+  const [hotspotsExpanded, setHotspotsExpanded] = useState(false);
   const [selectedDecision, setSelectedDecision] = useState<Decision | null>(null);
   const isAdmin = useIsAdmin();
   const firstQueue = useQueue(actionClass);
@@ -84,6 +85,18 @@ export function Decisions() {
   // class the list below is narrowed to.
   const allQueue = useQueue();
   const agentProposals = useAgentProposals("pending");
+  const agentWorkItems = useAgentWorkItems("open,claimed");
+  const [agentWorkExpanded, setAgentWorkExpanded] = useState(false);
+
+  const pendingProposalsCount = agentProposals.data?.items.length ?? 0;
+  const agentQueueCount = (agentWorkItems.data?.items ?? []).filter((w) => w.kind !== "proposal_decided").length;
+  const hasAgentItems = pendingProposalsCount > 0 || agentQueueCount > 0;
+  const showAgentWork = hasAgentItems || agentWorkExpanded;
+
+  const [riskBand, setRiskBand] = useState<RiskFilterBand>("all");
+  const [sortBy, setSortBy] = useState<"risk" | "findings" | "unlocks" | "newest">("risk");
+  const [searchQuery, setSearchQuery] = useState("");
+
   const queued = queueVerdicts(allQueue.data?.items ?? []);
   const badgeCount = queued.proposals + (agentProposals.data?.items.length ?? 0);
   const badgeReady = !allQueue.isLoading && !agentProposals.isLoading && (allQueue.isSuccess || agentProposals.isSuccess);
@@ -158,6 +171,53 @@ export function Decisions() {
     ? `${queueVerdicts(firstQueue.data.items).proposals.toLocaleString()}${firstQueue.data.truncated ? "+" : ""}`
     : undefined;
 
+  const riskBandCounts = {
+    all: queueItems.length,
+    page: queueItems.filter((q) => getRiskBand(q) === "page").length,
+    high: queueItems.filter((q) => getRiskBand(q) === "high").length,
+    pipeline: queueItems.filter((q) => getRiskBand(q) === "pipeline").length,
+    monitor: queueItems.filter((q) => getRiskBand(q) === "monitor").length,
+  };
+
+  let filteredQueue = queueItems;
+  if (riskBand !== "all") {
+    filteredQueue = filteredQueue.filter((q) => getRiskBand(q) === riskBand);
+  }
+  if (searchQuery.trim()) {
+    const q = searchQuery.toLowerCase().trim();
+    filteredQueue = filteredQueue.filter((item) => {
+      if (item.title?.toLowerCase().includes(q)) return true;
+      if (item.check_id?.toLowerCase().includes(q)) return true;
+      if (item.summary?.toLowerCase().includes(q)) return true;
+      if (item.sample_targets?.some((t) => t.toLowerCase().includes(q))) return true;
+      return false;
+    });
+  }
+
+  const sortedQueue = [...filteredQueue].sort((a, b) => {
+    if (sortBy === "risk") {
+      if (b.worst_score !== a.worst_score) return b.worst_score - a.worst_score;
+      return b.count - a.count;
+    }
+    if (sortBy === "findings") {
+      if (b.count !== a.count) return b.count - a.count;
+      return b.worst_score - a.worst_score;
+    }
+    if (sortBy === "unlocks") {
+      const uA = a.unlocks ?? 0;
+      const uB = b.unlocks ?? 0;
+      if (uB !== uA) return uB - uA;
+      return b.worst_score - a.worst_score;
+    }
+    if (sortBy === "newest") {
+      const tA = new Date(a.decided_at).getTime();
+      const tB = new Date(b.decided_at).getTime();
+      if (tB !== tA) return tB - tA;
+      return b.worst_score - a.worst_score;
+    }
+    return 0;
+  });
+
   return (
     <div>
       <PageHeader
@@ -167,19 +227,6 @@ export function Decisions() {
 
       {/* View switcher */}
       <div role="tablist" aria-label="Decisions views" className="-mx-1 mb-4 flex gap-1 border-b border-border-subtle">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={!queueView}
-          onClick={() => setView(false)}
-          className={`border-b-2 px-3 py-2 text-xs font-medium transition-colors ${
-            !queueView
-              ? "border-teal text-text"
-              : "border-transparent text-text-3 hover:text-text-2"
-          }`}
-        >
-          Decision Log
-        </button>
         <button
           type="button"
           role="tab"
@@ -198,276 +245,460 @@ export function Decisions() {
             </span>
           )}
         </button>
-      </div>
-
-      {/* Summary banner — whole-trail aggregates, independent of loaded pages. */}
-      {(summary?.total ?? 0) > 0 && (
-        <div className="glass mb-4 flex flex-wrap items-center gap-x-6 gap-y-1 rounded-lg px-4 py-3 text-[11px]">
-          {quickWins > 0 && (
-            <button onClick={() => { setOutcome("safe_to_fix"); setView(false); }} className="font-medium text-teal hover:underline">
-              {quickWins} safe to fix — start here →
-            </button>
-          )}
-          {/* The live queue: the same numbers Home's verdicts card shows. */}
-          {allQueue.isError && (
-            <span className="text-red">Could not load the verdict queue — this is not evidence nothing is waiting.</span>
-          )}
-          {queued.proposals > 0 && (
-            // Opens the queue it counts: unfiltered, as the count is.
-            <button onClick={() => { changeActionClass(""); setView(true); }} className="font-medium text-red hover:underline">
-              {/* A cut scan counts a floor, as Home's verdicts card says. */}
-              {allQueue.data?.truncated ? "At least " : ""}
-              {queued.verdicts.toLocaleString()} {queued.verdicts === 1 ? "verdict awaits" : "verdicts await"} you, covering{" "}
-              {allQueue.data?.truncated ? "at least " : ""}
-              {queued.proposals.toLocaleString()} {queued.proposals === 1 ? "proposal" : "proposals"} — review &amp; approve →
-            </button>
-          )}
-          {/* The trail: every decision ever logged, re-decisions and answered
-              ones included. History, not a to-do count. */}
-          {counts.escalated > 0 && (
-            <button onClick={() => { setOutcome("escalated"); setView(false); }} className="text-text-2 hover:underline">
-              {counts.escalated.toLocaleString()} escalations logged, all time →
-            </button>
-          )}
-          {counts.parked_for_approval > 0 && (
-            <button onClick={() => { setOutcome("parked_for_approval"); setView(false); }} className="text-amber hover:underline">
-              {counts.parked_for_approval.toLocaleString()} parked for approval, all time →
-            </button>
-          )}
-          {uniqueResources > 0 && (
-            <span className="text-text-3">{uniqueResources} unique assets affected</span>
-          )}
-          {alreadyRuled > 0 && (
-            <span
-              className="text-text-3"
-              title="A human already ruled on these patterns, so the agent stopped re-asking"
-            >
-              {alreadyRuled} already answered
-            </span>
-          )}
-          {escalationReasonParts.length > 0 && (
-            <span className="text-text-3">
-              <span title={`Reasons are recorded for ${reasonsCovered} of ${counts.escalated} escalations`}>
-                why ({reasonsCovered} of {counts.escalated}):
-              </span>
-              {escalationReasonParts.map((p) => (
-                <span key={p.key}>
-                  <span className="mx-1 text-border-subtle">·</span>
-                  <span title={p.title}>{p.text}</span>
-                </span>
-              ))}
-            </span>
-          )}
-        </div>
-      )}
-
-      {/* Repeated-escalation hotspots — collapsible so it never buries actionable items */}
-      {hotspots.length > 0 && (
-        <div className="mb-4 rounded-lg border border-red/20 bg-red/5 p-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="text-[11px] uppercase tracking-wide text-text-3">
-              Repeated escalations — Top {hotspots.length} {hotspots.length === 1 ? "entity has" : "entities have"} 3+ escalations in the last 30 days
-            </div>
-            <button
-              type="button"
-              onClick={() => setHotspotsExpanded((v) => !v)}
-              className="text-[11px] font-medium text-red hover:underline"
-              aria-expanded={hotspotsExpanded}
-            >
-              {hotspotsExpanded ? "Hide repeated escalations ▾" : `Show repeated escalations (${hotspots.length}) ▸`}
-            </button>
-          </div>
-          {hotspotsExpanded && (
-            <div className="mt-2 space-y-1.5 border-t border-red/20 pt-2">
-              {hotspots.map(([key, v]) => (
-                <div key={key} className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]">
-                  <span className="shrink-0 rounded border border-red/30 bg-red/10 px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-red">
-                    {v.count}×
-                  </span>
-                  <span className="min-w-0 max-w-full truncate font-medium text-text-2" title={v.title}>
-                    {v.title}
-                  </span>
-                  <span className="min-w-0 max-w-full truncate font-mono text-[11px] text-text-3" title={key}>{shortenArn(key)}</span>
-                  <div className="ml-auto flex shrink-0 items-center gap-2">
-                    <Link
-                      to="/investigate/assets/$id"
-                      params={{ id: key }}
-                      className="text-[11px] text-text-3 hover:text-teal"
-                    >
-                      asset →
-                    </Link>
-                    <Link
-                      to="/investigate/findings"
-                      search={findingsListSearch({ ids: v.findingId })}
-                      className="text-[11px] text-teal hover:underline"
-                    >
-                      findings →
-                    </Link>
-                  </div>
-                </div>
-              ))}
-              <p className="mt-2 text-[11px] text-text-3">
-                These entities keep triggering escalations — they likely need a direct fix rather than repeated approvals.
-              </p>
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* Filters. Outcome ("what happened") and action class ("what the agent
-          proposed") are independent axes that AND together — "needs action"
-          is a union filter (escalated + parked_for_approval); "safe to fix" is
-          a computed quick-win filter — neither is a raw outcome value, so they
-          live alongside the real outcomes here. */}
-      <div className="mb-2 flex flex-wrap items-center gap-x-4 gap-y-2">
-        <div className="flex items-center gap-2">
-          <label htmlFor="decisions-outcome-filter" className="text-[11px] text-text-3">
-            Show:
-          </label>
-          <select
-            id="decisions-outcome-filter"
-            value={queueView ? "needs_action" : outcome}
-            onChange={(e) => {
-              if (e.target.value === "needs_action") setView(true);
-              else { setOutcome(e.target.value); setView(false); }
-            }}
-            className="rounded border border-border-subtle bg-surface-2 px-2 py-1 text-[12px] text-text-2"
-          >
-            <option value="">All</option>
-            <option value="needs_action">Needs action{needsAction !== undefined ? ` (${needsAction})` : ""}</option>
-            <option value="safe_to_fix">Safe to fix{quickWins > 0 ? ` (${quickWins})` : ""}</option>
-            <option value="observed">Observed (read-only)</option>
-            <option value="escalated">Escalated</option>
-            <option value="parked_for_approval">Parked for approval</option>
-          </select>
-        </div>
-
-        {/* Action-class pills — same 5 values as the legend, same order. */}
-        <div className="flex items-center gap-1">
-          <button
-            onClick={() => changeActionClass("")}
-            className={`rounded px-2 py-1 text-[11px] transition-colors ${
-              actionClass === "" ? "bg-surface-3 text-text" : "text-text-3 hover:text-text-2"
-            }`}
-          >
-            Any action
-          </button>
-          {/* The chips split every decision on the trail by what it proposed,
-              whatever its outcome, so they sum to the trail total, not to the
-              escalation count above. */}
-          {summary && summary.total > 0 && (
-            <span className="text-[11px] text-text-3" title="Every logged decision, split by the action it proposed, whatever its outcome">
-              all {summary.total.toLocaleString()} decisions by proposed action:
-            </span>
-          )}
-          {ACTION_CLASSES.map((a) => {
-            const n = actionClassCounts[a.value] ?? 0;
-            if (n === 0) return null;
-            const active = actionClass === a.value;
-            const t = TONE_CLASSES[a.tone];
-            return (
-              <button
-                key={a.value}
-                onClick={() => changeActionClass(active ? "" : a.value)}
-                title={a.description}
-                className={`rounded px-2 py-1 text-[11px] font-medium transition-colors ${
-                  active ? t.accent : "text-text-3 hover:text-text-2"
-                }`}
-              >
-                {a.label} <span className="tabular-nums opacity-70">{n}</span>
-              </button>
-            );
-          })}
-        </div>
-
         <button
-          onClick={() => setShowLegend((v) => !v)}
-          className="text-[11px] text-text-3 underline decoration-dotted hover:text-teal"
+          type="button"
+          role="tab"
+          aria-selected={!queueView}
+          onClick={() => setView(false)}
+          className={`border-b-2 px-3 py-2 text-xs font-medium transition-colors ${
+            !queueView
+              ? "border-teal text-text"
+              : "border-transparent text-text-3 hover:text-text-2"
+          }`}
         >
-          {showLegend ? "hide" : "what do these mean?"}
+          Decision Log
         </button>
       </div>
 
-      {showLegend && (
-        <div className="mb-4">
-          <ActionClassLegend />
+      {/* Queue View — approval queue free of historical log spam */}
+      {queueView && (
+        <div>
+          {/* Agent proposals & agent queue */}
+          {showAgentWork ? (
+            <div className="mb-4">
+              {!hasAgentItems && (
+                <div className="mb-2 flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => setAgentWorkExpanded(false)}
+                    className="text-[11px] text-text-3 hover:text-text-2"
+                  >
+                    Collapse agent work ▴
+                  </button>
+                </div>
+              )}
+              <AgentProposals />
+              <AgentQueue />
+            </div>
+          ) : (
+            <div className="mb-4 flex items-center justify-between rounded-lg border border-border-subtle bg-surface-2 px-3 py-2 text-xs text-text-3">
+              <span>Agent proposals: 0 · Agent queue: 0</span>
+              <button
+                type="button"
+                onClick={() => setAgentWorkExpanded(true)}
+                className="font-medium text-teal hover:underline flex items-center gap-1"
+              >
+                Hand to agents ▸
+              </button>
+            </div>
+          )}
+
+          {/* Triage toolbar */}
+          <div className="mb-4 space-y-3 rounded-lg border border-border-subtle bg-surface-2 p-3">
+            {/* Row 1: Instant search + Sort selector */}
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="relative flex-1 min-w-[200px] max-w-sm">
+                <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-text-3" />
+                <input
+                  type="text"
+                  aria-label="Search queue"
+                  placeholder="Filter by title, check ID, target, summary…"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  className="w-full rounded-md border border-border-subtle bg-surface pl-8 pr-7 py-1.5 text-xs text-text placeholder:text-text-3 focus:border-teal focus:outline-none"
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    aria-label="Clear search"
+                    onClick={() => setSearchQuery("")}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 text-text-3 hover:text-text"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                )}
+              </div>
+
+              <div className="flex items-center gap-2">
+                <label htmlFor="queue-sort-select" className="text-[11px] text-text-3 font-medium">Sort:</label>
+                <select
+                  id="queue-sort-select"
+                  aria-label="Sort queue"
+                  value={sortBy}
+                  onChange={(e) => setSortBy(e.target.value as "risk" | "findings" | "unlocks" | "newest")}
+                  className="rounded border border-border-subtle bg-surface px-2 py-1 text-xs text-text-2 focus:border-teal focus:outline-none"
+                >
+                  <option value="risk">Highest risk</option>
+                  <option value="findings">Most findings</option>
+                  <option value="unlocks">Most unlocks</option>
+                  <option value="newest">Newest</option>
+                </select>
+              </div>
+            </div>
+
+            {/* Row 2: Risk-band pills + Action class pills */}
+            <div className="flex flex-wrap items-center justify-between gap-y-2 gap-x-4 border-t border-border-subtle/40 pt-2.5">
+              {/* Risk-band pills */}
+              <div className="flex flex-wrap items-center gap-1">
+                <span className="text-[11px] text-text-3 mr-1">Risk:</span>
+                {(
+                  [
+                    { id: "all", label: "All", count: riskBandCounts.all },
+                    { id: "page", label: "Top / Page (81+)", count: riskBandCounts.page },
+                    { id: "high", label: "High (61–80)", count: riskBandCounts.high },
+                    { id: "pipeline", label: "Medium (41–60)", count: riskBandCounts.pipeline },
+                    { id: "monitor", label: "Low / Monitor", count: riskBandCounts.monitor },
+                  ] as const
+                ).map((b) => {
+                  const active = riskBand === b.id;
+                  return (
+                    <button
+                      key={b.id}
+                      type="button"
+                      onClick={() => setRiskBand(b.id)}
+                      className={`rounded px-2 py-0.5 text-[11px] font-medium transition-colors ${
+                        active
+                          ? "bg-surface-3 text-text border border-border"
+                          : "text-text-3 hover:text-text-2"
+                      }`}
+                    >
+                      {b.label} <span className="tabular-nums opacity-70">({b.count})</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Action class pills alongside them */}
+              <div className="flex flex-wrap items-center gap-1">
+                <span className="text-[11px] text-text-3 mr-1">Action:</span>
+                <button
+                  type="button"
+                  onClick={() => changeActionClass("")}
+                  className={`rounded px-2 py-0.5 text-[11px] transition-colors ${
+                    actionClass === "" ? "bg-surface-3 text-text font-medium border border-border" : "text-text-3 hover:text-text-2"
+                  }`}
+                >
+                  Any action
+                </button>
+                {ACTION_CLASSES.map((a) => {
+                  const n = actionClassCounts[a.value] ?? 0;
+                  const active = actionClass === a.value;
+                  const t = TONE_CLASSES[a.tone];
+                  return (
+                    <button
+                      key={a.value}
+                      type="button"
+                      onClick={() => changeActionClass(active ? "" : a.value)}
+                      title={a.description}
+                      className={`rounded px-2 py-0.5 text-[11px] font-medium transition-colors ${
+                        active ? `${t.accent} border` : "text-text-3 hover:text-text-2"
+                      }`}
+                    >
+                      {a.label} {n > 0 && <span className="tabular-nums opacity-70">{n}</span>}
+                    </button>
+                  );
+                })}
+                <button
+                  type="button"
+                  onClick={() => setShowLegend((v) => !v)}
+                  className="ml-1 text-[11px] text-text-3 underline decoration-dotted hover:text-teal"
+                >
+                  {showLegend ? "hide" : "what do these mean?"}
+                </button>
+              </div>
+            </div>
+
+            {showLegend && (
+              <div className="pt-2">
+                <ActionClassLegend />
+              </div>
+            )}
+          </div>
+
+          <div className="mb-6">
+            {queue.isLoading && <Loading />}
+            {queue.isError && <ErrorNote message="Could not load the decision queue — this is not evidence nothing is waiting." />}
+            {queue.data?.truncated && (
+              <div role="status" className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border-subtle bg-surface px-4 py-2.5 text-xs text-text-2">
+                <span>
+                  This queue is built from {(queue.data.decisions_read ?? 0).toLocaleString()} of{" "}
+                  {(queue.data.decisions_total ?? 0).toLocaleString()} pending decisions, read isolate, destroy, remediate, modify, then observe.
+                  Clusters may be missing or short. Scan another window or pick an action class to narrow the scan.
+                  Decisions can move between windows as they change, so they may be repeated or missed.
+                </span>
+                {queue.data?.next_scan_cursor && !queue.isError && (
+                  <button
+                    type="button"
+                    onClick={() => setScanCursors((cursors) => [...cursors, queue.data!.next_scan_cursor!])}
+                    disabled={queue.isFetching}
+                    className="shrink-0 text-xs font-medium text-teal hover:underline disabled:opacity-40"
+                  >
+                    Scan next window →
+                  </button>
+                )}
+              </div>
+            )}
+            {queueItems.length === 0 && !queue.isLoading && !queue.isError && (
+              <div className="rounded-lg border border-border-subtle bg-surface p-6 text-center text-xs text-text-3">
+                {queue.data?.truncated || scanCursors.length > 1
+                  ? "No decisions waiting for action in this scanned window; others may still be waiting."
+                  : "No decisions waiting for action. Nothing runs without an approval, so anything proposed will appear here."}
+              </div>
+            )}
+            {queueItems.length > 0 && sortedQueue.length === 0 && !queue.isLoading && !queue.isError && (
+              <div className="rounded-lg border border-border-subtle bg-surface p-6 text-center text-xs text-text-3 space-y-2">
+                <p>No decisions match the current risk band or search query.</p>
+                <button
+                  type="button"
+                  onClick={() => { setRiskBand("all"); setSearchQuery(""); }}
+                  className="text-[11px] text-teal hover:underline"
+                >
+                  Clear filters
+                </button>
+              </div>
+            )}
+            {sortedQueue.length > 0 && (
+              <div className="space-y-5">
+                {tierQueue(sortedQueue).map(({ tier, grouped, singles }) => {
+                  const meta = TIER_META[tier];
+                  const n = grouped.reduce((s, g) => s + g.length, 0) + singles.length;
+                  return (
+                    <div key={tier}>
+                      <div className="mb-2 flex flex-wrap items-baseline gap-x-2 border-b border-border-subtle pb-2">
+                        <span className={`inline-flex items-center gap-1.5 text-[12px] font-medium ${meta.text}`}>
+                          <span className={`h-1.5 w-1.5 rounded-full ${meta.dot}`} />
+                          {meta.label}
+                          <span className="tabular-nums text-text-3">({n})</span>
+                        </span>
+                        <span className="text-[11px] text-text-3">{meta.sub}</span>
+                      </div>
+                      <div className="space-y-2">
+                        {grouped.map((g) => (
+                          <PatternGroupCard key={`${g[0].check_id || g[0].title}::${g[0].action_class}`} group={g} isAdmin={isAdmin} />
+                        ))}
+                        {singles.map((q) => (
+                          <QueueCard key={q.cluster_key} item={q} isAdmin={isAdmin} />
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+            {(scanCursors.length > 1 || queue.data?.next_scan_cursor) && (
+              <div className="mt-4 flex justify-center gap-2">
+                {scanCursors.length > 1 && (
+                  <Button onClick={() => setScanCursors((cursors) => cursors.slice(0, -1))}>Previous scan window</Button>
+                )}
+                {queue.data?.next_scan_cursor && !queue.isError && (
+                  <Button onClick={() => setScanCursors((cursors) => [...cursors, queue.data!.next_scan_cursor!])} disabled={queue.isFetching}>
+                    Next scan window
+                  </Button>
+                )}
+              </div>
+            )}
+          </div>
         </div>
       )}
 
-      {/* Queue — needs action tab shows live queue items with approve/deny.
-          Repeated patterns are grouped so one verdict can teach the ledger N
-          lessons at once instead of N identical clicks. */}
-      {queueView && (
+      {/* Decision Log View — historical summary, hotspots, and audit trail */}
+      {!queueView && (
         <>
-          <AgentProposals />
-          <AgentQueue />
-        </>
-      )}
-      {queueView && (
-        <div className="mb-6">
-          {queue.isLoading && <Loading />}
-          {queue.isError && <ErrorNote message="Could not load the decision queue — this is not evidence nothing is waiting." />}
-          {queue.data?.truncated && (
-            <div role="status" className="mb-3 rounded-lg border border-border-subtle bg-surface px-4 py-3 text-xs text-text-2">
-              This queue is built from {queue.data.decisions_read.toLocaleString()} of{" "}
-              {queue.data.decisions_total.toLocaleString()} pending decisions, read isolate, destroy, remediate, modify, then observe.
-              Clusters may be missing or short. Scan another window or pick an action class to narrow the scan.
-              Decisions can move between windows as they change, so they may be repeated or missed.
+          {/* Summary banner — whole-trail aggregates, independent of loaded pages. */}
+          {(summary?.total ?? 0) > 0 && (
+            <div className="glass mb-4 flex flex-wrap items-center gap-x-6 gap-y-1 rounded-lg px-4 py-3 text-[11px]">
+              {quickWins > 0 && (
+                <button onClick={() => { setOutcome("safe_to_fix"); setView(false); }} className="font-medium text-teal hover:underline">
+                  {quickWins} safe to fix — start here →
+                </button>
+              )}
+              {/* The live queue: the same numbers Home's verdicts card shows. */}
+              {allQueue.isError && (
+                <span className="text-red">Could not load the verdict queue — this is not evidence nothing is waiting.</span>
+              )}
+              {queued.proposals > 0 && (
+                // Opens the queue it counts: unfiltered, as the count is.
+                <button onClick={() => { changeActionClass(""); setView(true); }} className="font-medium text-red hover:underline">
+                  {/* A cut scan counts a floor, as Home's verdicts card says. */}
+                  {allQueue.data?.truncated ? "At least " : ""}
+                  {queued.verdicts.toLocaleString()} {queued.verdicts === 1 ? "verdict awaits" : "verdicts await"} you, covering{" "}
+                  {allQueue.data?.truncated ? "at least " : ""}
+                  {queued.proposals.toLocaleString()} {queued.proposals === 1 ? "proposal" : "proposals"} — review &amp; approve →
+                </button>
+              )}
+              {/* The trail: every decision ever logged, re-decisions and answered
+                  ones included. History, not a to-do count. */}
+              {counts.escalated > 0 && (
+                <button onClick={() => { setOutcome("escalated"); setView(false); }} className="text-text-2 hover:underline">
+                  {counts.escalated.toLocaleString()} escalations logged, all time →
+                </button>
+              )}
+              {counts.parked_for_approval > 0 && (
+                <button onClick={() => { setOutcome("parked_for_approval"); setView(false); }} className="text-amber hover:underline">
+                  {counts.parked_for_approval.toLocaleString()} parked for approval, all time →
+                </button>
+              )}
+              {uniqueResources > 0 && (
+                <span className="text-text-3">{uniqueResources} unique assets affected</span>
+              )}
+              {alreadyRuled > 0 && (
+                <span
+                  className="text-text-3"
+                  title="A human already ruled on these patterns, so the agent stopped re-asking"
+                >
+                  {alreadyRuled} already answered
+                </span>
+              )}
+              {escalationReasonParts.length > 0 && (
+                <span className="text-text-3">
+                  <span title={`Reasons are recorded for ${reasonsCovered} of ${counts.escalated} escalations`}>
+                    why ({reasonsCovered} of {counts.escalated}):
+                  </span>
+                  {escalationReasonParts.map((p) => (
+                    <span key={p.key}>
+                      <span className="mx-1 text-border-subtle">·</span>
+                      <span title={p.title}>{p.text}</span>
+                    </span>
+                  ))}
+                </span>
+              )}
             </div>
           )}
-          {queueItems.length === 0 && !queue.isLoading && !queue.isError && (
-            <div className="rounded-lg border border-border-subtle bg-surface p-6 text-center text-xs text-text-3">
-              {queue.data?.truncated || scanCursors.length > 1
-                ? "No decisions waiting for action in this scanned window; others may still be waiting."
-                : "No decisions waiting for action. Nothing runs without an approval, so anything proposed will appear here."}
-            </div>
-          )}
-          {queueItems.length > 0 && (
-            <div className="space-y-5">
-              {tierQueue(queueItems).map(({ tier, grouped, singles }) => {
-                const meta = TIER_META[tier];
-                const n = grouped.reduce((s, g) => s + g.length, 0) + singles.length;
-                return (
-                  <div key={tier}>
-                    <div className="mb-2 flex flex-wrap items-baseline gap-x-2 border-b border-border-subtle pb-2">
-                      <span className={`inline-flex items-center gap-1.5 text-[12px] font-medium ${meta.text}`}>
-                        <span className={`h-1.5 w-1.5 rounded-full ${meta.dot}`} />
-                        {meta.label}
-                        <span className="tabular-nums text-text-3">({n})</span>
+
+          {/* Repeated-escalation hotspots — collapsible (collapsed by default) so it never buries actionable items */}
+          {hotspots.length > 0 && (
+            <div className="mb-4 rounded-lg border border-red/20 bg-red/5 p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="text-[11px] uppercase tracking-wide text-text-3">
+                  Repeated escalations — Top {hotspots.length} {hotspots.length === 1 ? "entity has" : "entities have"} 3+ escalations in the last 30 days
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setHotspotsExpanded((v) => !v)}
+                  className="text-[11px] font-medium text-red hover:underline"
+                  aria-expanded={hotspotsExpanded}
+                >
+                  {hotspotsExpanded ? "Hide repeated escalations ▾" : `Show repeated escalations (${hotspots.length}) ▸`}
+                </button>
+              </div>
+              {hotspotsExpanded && (
+                <div className="mt-2 space-y-1.5 border-t border-red/20 pt-2">
+                  {hotspots.map(([key, v]) => (
+                    <div key={key} className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]">
+                      <span className="shrink-0 rounded border border-red/30 bg-red/10 px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-red">
+                        {v.count}×
                       </span>
-                      <span className="text-[11px] text-text-3">{meta.sub}</span>
+                      <span className="min-w-0 max-w-full truncate font-medium text-text-2" title={v.title}>
+                        {v.title}
+                      </span>
+                      <span className="min-w-0 max-w-full truncate font-mono text-[11px] text-text-3" title={key}>{shortenArn(key)}</span>
+                      <div className="ml-auto flex shrink-0 items-center gap-2">
+                        <Link
+                          to="/investigate/assets/$id"
+                          params={{ id: key }}
+                          className="text-[11px] text-text-3 hover:text-teal"
+                        >
+                          asset →
+                        </Link>
+                        <Link
+                          to="/investigate/findings"
+                          search={findingsListSearch({ ids: v.findingId })}
+                          className="text-[11px] text-teal hover:underline"
+                        >
+                          findings →
+                        </Link>
+                      </div>
                     </div>
-                    <div className="space-y-2">
-                      {grouped.map((g) => (
-                        <PatternGroupCard key={`${g[0].check_id || g[0].title}::${g[0].action_class}`} group={g} isAdmin={isAdmin} />
-                      ))}
-                      {singles.map((q) => (
-                        <QueueCard key={q.cluster_key} item={q} isAdmin={isAdmin} />
-                      ))}
-                    </div>
-                  </div>
+                  ))}
+                  <p className="mt-2 text-[11px] text-text-3">
+                    These entities keep triggering escalations — they likely need a direct fix rather than repeated approvals.
+                  </p>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Filters on Decision Log */}
+          <div className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-2">
+            <div className="flex items-center gap-2">
+              <label htmlFor="decisions-outcome-filter" className="text-[11px] text-text-3">
+                Show:
+              </label>
+              <select
+                id="decisions-outcome-filter"
+                value={outcome}
+                onChange={(e) => {
+                  if (e.target.value === "needs_action") {
+                    setOutcome("");
+                    setView(true);
+                  } else {
+                    setOutcome(e.target.value);
+                    setView(false);
+                  }
+                }}
+                className="rounded border border-border-subtle bg-surface-2 px-2 py-1 text-[12px] text-text-2"
+              >
+                <option value="">All</option>
+                <option value="needs_action">Needs action{needsAction !== undefined ? ` (${needsAction})` : ""}</option>
+                <option value="safe_to_fix">Safe to fix{quickWins > 0 ? ` (${quickWins})` : ""}</option>
+                <option value="observed">Observed (read-only)</option>
+                <option value="escalated">Escalated</option>
+                <option value="parked_for_approval">Parked for approval</option>
+              </select>
+            </div>
+
+            {/* Action-class pills for log */}
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => changeActionClass("")}
+                className={`rounded px-2 py-1 text-[11px] transition-colors ${
+                  actionClass === "" ? "bg-surface-3 text-text" : "text-text-3 hover:text-text-2"
+                }`}
+              >
+                Any action
+              </button>
+              {summary && summary.total > 0 && (
+                <span className="text-[11px] text-text-3" title="Every logged decision, split by the action it proposed, whatever its outcome">
+                  all {summary.total.toLocaleString()} decisions by proposed action:
+                </span>
+              )}
+              {ACTION_CLASSES.map((a) => {
+                const n = actionClassCounts[a.value] ?? 0;
+                if (n === 0) return null;
+                const active = actionClass === a.value;
+                const t = TONE_CLASSES[a.tone];
+                return (
+                  <button
+                    key={a.value}
+                    type="button"
+                    onClick={() => changeActionClass(active ? "" : a.value)}
+                    title={a.description}
+                    className={`rounded px-2 py-1 text-[11px] font-medium transition-colors ${
+                      active ? t.accent : "text-text-3 hover:text-text-2"
+                    }`}
+                  >
+                    {a.label} <span className="tabular-nums opacity-70">{n}</span>
+                  </button>
                 );
               })}
             </div>
-          )}
-          {(scanCursors.length > 1 || queue.data?.next_scan_cursor) && (
-            <div className="mt-4 flex justify-center gap-2">
-              {scanCursors.length > 1 && (
-                <Button onClick={() => setScanCursors((cursors) => cursors.slice(0, -1))}>Previous scan window</Button>
-              )}
-              {queue.data?.next_scan_cursor && !queue.isError && (
-                <Button onClick={() => setScanCursors((cursors) => [...cursors, queue.data!.next_scan_cursor!])} disabled={queue.isFetching}>
-                  Next scan window
-                </Button>
-              )}
+
+            <button
+              type="button"
+              onClick={() => setShowLegend((v) => !v)}
+              className="text-[11px] text-text-3 underline decoration-dotted hover:text-teal"
+            >
+              {showLegend ? "hide" : "what do these mean?"}
+            </button>
+          </div>
+
+          {showLegend && (
+            <div className="mb-4">
+              <ActionClassLegend />
             </div>
           )}
-        </div>
-      )}
 
-      {/* Audit trail — all other filter tabs */}
-      {!queueView && (
-        <>
           {isLoading && <Loading />}
           {isError && <ErrorNote message={(error as Error).message} />}
           {!isLoading && !isError && items.length === 0 && (outcome || actionClass) && (

@@ -1,6 +1,6 @@
 import { http, HttpResponse } from "msw";
 import { fireEvent, screen, within } from "@testing-library/react";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { server } from "../test/setup";
 import { meHandler } from "../test/handlers";
 import { renderApp } from "../test/render";
@@ -34,8 +34,14 @@ function item(over: Partial<QueueItem>): QueueItem {
 // Switches the Decisions page over to the live-queue tab, where QueueCard
 // actually renders (the "needs action" outcome filter).
 async function openQueueTab() {
-  const select = await screen.findByLabelText("Show:");
-  fireEvent.change(select, { target: { value: "needs_action" } });
+  const queueTab = screen.queryByRole("tab", { name: /Approval Queue/ });
+  if (queueTab && queueTab.getAttribute("aria-selected") === "true") return;
+  if (queueTab) {
+    fireEvent.click(queueTab);
+    return;
+  }
+  const select = screen.queryByLabelText("Show:");
+  if (select) fireEvent.change(select, { target: { value: "needs_action" } });
 }
 
 // Decisions.tsx always fetches the whole-trail summary on mount; stub it so
@@ -110,7 +116,7 @@ test("the Needs action tab counts the queue it opens", async () => {
     ),
   );
 
-  renderApp("/decisions");
+  renderApp("/decisions?tab=log");
   expect(await screen.findByRole("option", { name: "Needs action (2)" })).toBeInTheDocument();
   expect(screen.queryByRole("option", { name: /9,?1\d\d/ })).not.toBeInTheDocument();
 });
@@ -125,7 +131,7 @@ test("the Needs action count is a floor when the queue scan was cut", async () =
     http.get("/api/queue", () => HttpResponse.json({ items: [item({ cluster_key: "a", finding_ids: ["f1"] })], truncated: true })),
   );
 
-  renderApp("/decisions");
+  renderApp("/decisions?tab=log");
   expect(await screen.findByRole("option", { name: "Needs action (1+)" })).toBeInTheDocument();
 });
 
@@ -143,7 +149,7 @@ test("Decisions fetches the queue once on load", async () => {
     }),
   );
 
-  renderApp("/decisions");
+  renderApp("/decisions?tab=log");
   expect(await screen.findByRole("option", { name: "Needs action (1)" })).toBeInTheDocument();
   expect(calls).toBe(1);
 });
@@ -285,7 +291,8 @@ test("shows the unlocks affordance and a meaningful confidence gap when known", 
 
   expect(await screen.findByText("Known-confidence cluster")).toBeInTheDocument();
   expect(screen.getByText(/4 more evidence to high confidence/)).toBeInTheDocument();
-  expect(screen.getByText(/approving this also advances 3 similar decisions/)).toBeInTheDocument();
+  expect(screen.getByText(/unlocks 3/)).toBeInTheDocument();
+  expect(screen.getByTitle(/approving this also advances 3 similar decisions/)).toBeInTheDocument();
 });
 
 test("a known confidence_gap of 0 (already sufficient) renders no gap text", async () => {
@@ -314,7 +321,7 @@ test("a known confidence_gap of 0 (already sufficient) renders no gap text", asy
   expect(screen.queryByText(/more evidence to high confidence/)).not.toBeInTheDocument();
 });
 
-test("preserves the server's order within a tier instead of re-sorting by score", async () => {
+test("sorts by highest risk score by default", async () => {
   server.use(
     meHandler("admin"),
     emptySummaryHandler,
@@ -333,12 +340,10 @@ test("preserves the server's order within a tier instead of re-sorting by score"
 
   const tier = await screen.findByText("Handle with care");
   const section = tier.closest("div")!.parentElement!;
-  const text = within(section).getByText("Low score first").compareDocumentPosition(
-    within(section).getByText("High score second"),
+  const text = within(section).getByText("High score second").compareDocumentPosition(
+    within(section).getByText("Low score first"),
   );
-  // Node.DOCUMENT_POSITION_FOLLOWING (4): "Low score first" comes before
-  // "High score second" in the DOM, matching server order — a worst-score
-  // sort would have put the 99-score item first.
+  // Default sort is Highest risk (worst_score desc), so 99 precedes 10 in the DOM.
   expect(text & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });
 
@@ -363,4 +368,42 @@ test("queueVerdicts agrees with the server's queue summary on the shared cases",
     const items = c.items.map((it, j) => item({ ...it, cluster_key: `k${i}-${j}` }));
     expect(queueVerdicts(items), c.name).toEqual({ verdicts: c.verdicts, proposals: c.items.length });
   });
+});
+
+test("PatternGroupCard renders RiskScoreBandBadge and Ask AI button calling openChat", async () => {
+  server.use(
+    meHandler("viewer"),
+    emptySummaryHandler,
+    http.get("/api/queue", () =>
+      HttpResponse.json({
+        items: [
+          item({ cluster_key: "p1", title: "IAM privilege escalation", check_id: "iam-privesc", action_class: "modify", worst_score: 85, worst_band: "page", count: 2, resources: 1, finding_ids: ["f1", "f2"] }),
+          item({ cluster_key: "p2", title: "IAM privilege escalation", check_id: "iam-privesc", action_class: "modify", worst_score: 75, worst_band: "high", count: 3, resources: 2, finding_ids: ["f3", "f4"] }),
+        ],
+      }),
+    ),
+  );
+
+  const spy = vi.fn();
+  window.addEventListener("graph:chat-open", spy);
+
+  renderApp("/decisions");
+  await openQueueTab();
+
+  // Pattern group badge shows max score across group: 85 · PAGE
+  expect(await screen.findByText("85 · PAGE")).toBeInTheDocument();
+  expect(screen.getByText("2× same pattern")).toBeInTheDocument();
+
+  // Ask AI button
+  const askBtn = screen.getByRole("button", { name: "Ask AI" });
+  fireEvent.click(askBtn);
+
+  expect(spy).toHaveBeenCalled();
+  const detail = (spy.mock.calls[0][0] as CustomEvent).detail;
+  expect(detail.context).toContain("pattern:iam-privesc::modify");
+  expect(detail.message).toContain("Review this decision cluster and tell me whether I should approve, accept risk, or suppress it.");
+  expect(detail.message).toContain("worst score: 85 (PAGE)");
+  expect(detail.message).toContain("findings: 5");
+
+  window.removeEventListener("graph:chat-open", spy);
 });

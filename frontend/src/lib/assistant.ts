@@ -32,3 +32,6 @@ export function openAssistant(opts: {
     }),
   );
 }
+
+// openChat is an alias for openAssistant
+export const openChat = openAssistant;

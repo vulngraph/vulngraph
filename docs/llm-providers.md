@@ -97,8 +97,7 @@ LLM_BASE_URL=http://localhost:11434/v1 LLM_MODEL=qwen3:32b \
 
 Every model call is recorded in the `llm_usage` ledger with its purpose (`chat`,
 `nl_query`, `refine`, `reason`, `adjudicate`, `ct_triage`, `drift_analysis`), model, token
-counts and an estimated cost from `LLM_PRICES`. Admins see the month in Settings > LLM
-Usage (`GET /api/llm/usage`).
+counts and an estimated cost from `LLM_PRICES`. Admins see the month in Settings → Policy & Budgets → LLM Usage (`GET /api/llm/usage`).
 
 - Anthropic reports usage on every reply. On the `openai` backend, streamed calls send
   `stream_options: {"include_usage": true}` to get the final usage chunk; a server that
@@ -159,7 +158,7 @@ and query translation as well as features without overrides.
 
 For a low-cost deployment, start without a model or use an external agent with deterministic
 tools. Enable individual built-in features as needed. Set interactive and background budgets
-and inspect Settings → LLM Usage by purpose before selecting a cheaper model. The
+and inspect Settings → Policy & Budgets → LLM Usage by purpose before selecting a cheaper model. The
 `CHAT_MAX_TOKENS_PER_TURN`, `CHAT_MAX_TOOL_CALLS_PER_TURN`, history and timeout limits bound repeated
 tool-loop work ([configuration](configuration.md#llm-provider)); smaller values may end an
 investigation earlier, so test that tradeoff. A background agent should investigate relevant

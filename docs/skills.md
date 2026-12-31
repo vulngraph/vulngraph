@@ -76,7 +76,7 @@ choosing a side, abstain when `known` is false, rely only on claims labelled `an
 
 ## Install, update and pin
 
-In **Settings, Agent skills** an admin pastes a `SKILL.md` and presses **Review**. The server
+In **Settings → Knowledge & Skills → Skills** an admin pastes a `SKILL.md` and presses **Review**. The server
 validates it and shows the parsed fields, the body as text, the full digest and whether it is a new
 skill, an update or already installed. Nothing is stored yet. **Install** stores it.
 

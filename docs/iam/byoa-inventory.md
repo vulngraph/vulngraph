@@ -12,7 +12,7 @@ decides for itself whether the list is believed. Submit packages via `PUT /api/a
 
 ## Create the key
 
-Only an admin can create an `inventory` key, from **Settings → API keys** (scope `inventory`) or
+Only an admin can create an `inventory` key, from **Settings → Access → API Keys** (scope `inventory`) or
 `POST /api/keys` from a session. The key:
 
 - may call the two inventory routes and the MCP tool `submit_package_inventory`, and nothing else:

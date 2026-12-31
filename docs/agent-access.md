@@ -701,7 +701,7 @@ credential cannot read is refused with the same invalid-params error as one that
 A proposal is a **lead until a person accepts it**. It is stored `proposed`, expires within 30 days, and only the
 credential that made it reads it back (in `knowledge`, `fix_location`'s declared fields, `search_knowledge` and the
 ground-rules resource), as `use: lead` with `status: proposed`. No other agent or credential ever sees it, so do not
-treat a proposal as established or act on it as if accepted. A person reviews it in Settings → Agent knowledge and
+treat a proposal as established or act on it as if accepted. A person reviews it in Settings → Knowledge & Skills → Proposals & Leads and
 accepts it with the claim's `content_hash` ([Notes](notes.md#agent-proposals-agents-learn-people-accept)); the admin
 who owns the key that proposed it cannot accept it. Until then an agent cannot decide anything about it: the review is
 not the proposal queue and cannot be routed to another agent. Each principal (a key, a federated identity or an OAuth grant: every token of one identity counts as one) may hold 200

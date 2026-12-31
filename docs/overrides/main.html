@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+
+{% block extrahead %}
+  {{ super() }}
+  <link rel="preload" href="{{ 'stylesheets/fonts/instrument-sans.woff2' | url }}" as="font" type="font/woff2" crossorigin>
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="{{ (page.title ~ ' · ' ~ config.site_name) | e if page and page.title else config.site_name | e }}">
+  <meta property="og:description" content="{{ (page.meta.description or config.site_description) | e if page and page.meta else config.site_description | e }}">
+  {% if page and page.canonical_url %}
+  <meta property="og:url" content="{{ page.canonical_url | e }}">
+  {% endif %}
+  <meta property="og:image" content="https://docs.vulngraph.ai/images/social-preview.png">
+  <meta name="twitter:card" content="summary_large_image">
+{% endblock %}

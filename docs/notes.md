@@ -35,7 +35,7 @@ when, and what the graph says now). Only a person on a signed-in admin session c
 API key or an agent gets 403 and can only [propose one](#agent-proposals-agents-learn-people-accept). Claims are context like notes: they never change a score or a
 decision, and `accountable_team` does not feed ownership routing.
 
-**In the UI.** Settings → Agent knowledge lists every declared claim (any signed-in user can read
+**In the UI.** Settings → Knowledge & Skills lists every declared claim (any signed-in user can read
 it) and, for an admin, a form to declare one and a delete button on each row. The form changes its
 fields with the relation, checks the same rules as the server before sending, and previews who will
 see the claim. The asset page shows that asset's claims read-only, with their `use` label and the
@@ -141,7 +141,7 @@ resources ("412 of 470 resources", also for a team) and up to 5 resources that d
 suggested only when it holds 80% of all of them. A value the account already declares with that relation is left out. A call
 reads at most `limit` accounts (1 to 50, default 20, in account order) and returns `next_cursor` for the
 following page; accounts whose evidence could not be read come back in `unread_accounts`, never as
-"nothing to suggest". In Settings → Agent knowledge, an admin presses "Find suggestions" (nothing is
+"nothing to suggest". In Settings → Knowledge & Skills → Proposals & Leads, an admin presses "Find suggestions" (nothing is
 read before that), then Accept posts an ordinary claim through `POST /api/notes`, so the person's
 session attests it, visible to unscoped callers only until they widen the audience; Dismiss hides a
 suggestion on that page.
@@ -179,7 +179,7 @@ formatting characters) and **evidence**.
   A *principal* is the key, the registered federated agent identity or the OAuth grant behind the credential: every
   token of one identity is one principal, so exchanging for a new token resets no quota, citation or count of distinct
   credentials, and the principal that proposed a claim keeps reading its own lead.
-- **Only a person accepts.** In Settings → Agent knowledge, "Proposed by agents" (admin only) shows each proposal's
+- **Only a person accepts.** In Settings → Knowledge & Skills → Proposals & Leads, "Proposed by agents" (admin only) shows each proposal's
   value, its evidence as links, the proposing key's name and owner, what the graph says now, and any declared claim
   it contradicts. **Accept** is `POST /api/notes/{id}/confirm` with `{"if_hash": "<content_hash>"}`: without the hash
   the request is a 400, with another it is a 409 (the claim is not the one reviewed). It records `confirmed_by` and
@@ -267,7 +267,7 @@ that merely appears among an asset's candidates cannot put rules or a runbook in
 another repo deploys an account; those entries have no place in the schema, and the sync stores nothing else even if the
 stored metadata held it (`TestSyncedClaim_RefusesWhatAFileMayNotDeclare`). Anything about an account is a `lead`: a
 low-trust repo must never declare itself the owner of production. A `deploys` lead becomes an `answer` only when a person
-accepts it in the review queue (Settings → Agent knowledge → Proposed by agents; the reviewer chooses its audience), or when
+accepts it in the review queue (Settings → Knowledge & Skills → Proposals & Leads → Leads from repo files; the reviewer chooses its audience), or when
 the graph agrees: the hourly recheck compares it with the account's IaC rollup, and a repo that leads the account with at least
 50% of its attributed resources reads `fresh` ([account claims](#declared-knowledge-claims)). A rollup that disagrees or cannot
 say leaves it a lead, and an agent's proposal is never lifted that way.
@@ -280,7 +280,7 @@ accept. A claim the sync cannot tie to a node id (a file read with no id) is unr
 **Saying no.** Deleting a claim a file declares writes a tombstone for that value at the file's blob SHA: the sync does not put
 it back while the file still holds it at that blob. At a new blob, or once the value has left the file and returned, it may
 come back, but as a lead for review, never as an answer. A tombstone is forgotten when the value leaves the file. To stop
-reading a repo's file altogether, an admin ignores the repo (Settings → Agent knowledge → Repo context files, or
+reading a repo's file altogether, an admin ignores the repo (Settings → Knowledge & Skills → Proposals & Leads → Repo context files, or
 `PUT /api/notes/context-repos` with `{"repo": "owner/name", "ignored": true}`): its claims are retired at once, nothing is
 derived from its file, and the choice is kept until it is turned off. Leads from files are listed apart from agents'
 proposals (`GET /api/notes?claims=proposed&origin=file`; `origin=agent` is the default) so they cannot push those out of the
@@ -317,7 +317,7 @@ from. Repo claims are context like every claim and never feed ownership routing 
 
 ## Export and import
 
-Settings → Agent knowledge has Export and Import buttons (admin, signed-in session only; not for a credential limited to
+Settings → Knowledge & Skills has Export and Import buttons (admin, signed-in session only; not for a credential limited to
 some accounts). `GET /api/notes/export` returns every claim a person declared or accepted, as YAML grouped by subject;
 plain notes, agents' proposals and claims read from repo files (their source is the file) are not in it.
 `POST /api/notes/import` takes that YAML (at most 2 MiB, one document, no anchors or aliases, at most 120,000 value-starting bytes counted before it is parsed, 500 claims read) and

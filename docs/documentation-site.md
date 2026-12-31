@@ -1,8 +1,9 @@
 # Documentation publishing
 
 The public documentation is a static Material for MkDocs site, built from the same
-Markdown files reviewed in this repository. It has local search, local assets and system
-fonts; it needs no running application, database, model API or analytics service.
+Markdown files reviewed in this repository. It has local search and assets, including
+self-hosted Instrument Sans Variable and JetBrains Mono Variable WOFF2 fonts, with no
+external font requests. It needs no running application, database, model API or analytics service.
 The theme also requests public repository metadata from GitHub for its repository link;
 no application inventory or connector credentials are involved.
 

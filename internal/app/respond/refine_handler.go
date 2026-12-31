@@ -151,6 +151,18 @@ func (h *RefineHandler) Refine(w http.ResponseWriter, r *http.Request) {
 		errs.WriteHTTPError(w, errs.InvalidInput("invalid request body"))
 		return
 	}
+	if len(req.Messages) > 30 {
+		errs.WriteHTTPError(w, errs.InvalidInput("messages must not exceed 30 entries"))
+		return
+	}
+	contentBytes := len(req.Message)
+	for _, m := range req.Messages {
+		contentBytes += len(m.Content)
+	}
+	if contentBytes > 32*1024 {
+		errs.WriteHTTPError(w, errs.InvalidInput("message content must not exceed 32 KiB"))
+		return
+	}
 	history := make([]llm.Message, 0, len(req.Messages)+1)
 	for _, m := range req.Messages {
 		if strings.TrimSpace(m.Content) == "" {
@@ -171,6 +183,11 @@ func (h *RefineHandler) Refine(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(history) == 0 {
 		errs.WriteHTTPError(w, errs.InvalidInput("message is required"))
+		return
+	}
+
+	if history[0].Role != llm.RoleUser {
+		errs.WriteHTTPError(w, errs.InvalidInput("conversation must start with a user message"))
 		return
 	}
 

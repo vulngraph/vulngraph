@@ -10,7 +10,7 @@ import { SafetyBadge, FixLocationLine, type FixLocation } from "../components/Sa
 import {
   ACTION_CLASSES,
   ActionClassLegend,
-  ActionIcon, PatternGroupCard, QueueCard, TIER_META, TONE_CLASSES, actionTone, labelAction, queueVerdicts, tierQueue,
+  ActionIcon, PatternGroupCard, QueueCard, TONE_CLASSES, actionTone, labelAction, queueVerdicts, tierQueue,
   getRiskBand, type RiskFilterBand,
 } from "../components/queue";
 import { timeAgo as timeAgoBase, shortenId } from "../lib/format";
@@ -63,7 +63,7 @@ function parse(details?: string): DecisionDetail {
 export function Decisions() {
   const navigate = useNavigate();
   const search = useRouterState({ select: (s) => s.location.search as Record<string, unknown> });
-  const [outcome, setOutcome] = useState("");
+  const [outcome, setOutcome] = useState(() => typeof search.outcome === "string" ? search.outcome : "");
   const queueView = search.tab === "queue" || (!search.tab && !outcome && !search.outcome);
   const setView = (queue: boolean) => void navigate({
     to: "/decisions", search: { ...search, tab: queue ? "queue" : "log" } as Record<string, string>, replace: true,
@@ -91,7 +91,7 @@ export function Decisions() {
   const pendingProposalsCount = agentProposals.data?.items.length ?? 0;
   const agentQueueCount = (agentWorkItems.data?.items ?? []).filter((w) => w.kind !== "proposal_decided").length;
   const hasAgentItems = pendingProposalsCount > 0 || agentQueueCount > 0;
-  const showAgentWork = hasAgentItems || agentWorkExpanded;
+  const showAgentWork = hasAgentItems || agentWorkExpanded || agentProposals.isLoading || agentWorkItems.isLoading || agentProposals.isError || agentWorkItems.isError;
 
   const [riskBand, setRiskBand] = useState<RiskFilterBand>("all");
   const [sortBy, setSortBy] = useState<"risk" | "findings" | "unlocks" | "newest">("risk");
@@ -194,28 +194,21 @@ export function Decisions() {
     });
   }
 
-  const sortedQueue = [...filteredQueue].sort((a, b) => {
-    if (sortBy === "risk") {
-      if (b.worst_score !== a.worst_score) return b.worst_score - a.worst_score;
-      return b.count - a.count;
-    }
-    if (sortBy === "findings") {
-      if (b.count !== a.count) return b.count - a.count;
-      return b.worst_score - a.worst_score;
-    }
-    if (sortBy === "unlocks") {
-      const uA = a.unlocks ?? 0;
-      const uB = b.unlocks ?? 0;
-      if (uB !== uA) return uB - uA;
-      return b.worst_score - a.worst_score;
-    }
-    if (sortBy === "newest") {
-      const tA = new Date(a.decided_at).getTime();
-      const tB = new Date(b.decided_at).getTime();
-      if (tB !== tA) return tB - tA;
-      return b.worst_score - a.worst_score;
-    }
-    return 0;
+  const scanWindowIncomplete = scanCursors.length > 1 || Boolean(queue.data?.truncated || queue.data?.total_lower_bound || queue.data?.next_scan_cursor) || (queue.data?.decisions_read ?? 0) < (queue.data?.decisions_total ?? 0);
+  // Keep pattern members in the same safety tier, but rank groups and individual
+  // clusters together across tiers according to the selected metric.
+  const sortedQueue = tierQueue(filteredQueue).flatMap(({ grouped, singles }) => [
+    ...grouped.map((group) => ({ group, isGroup: true })),
+    ...singles.map((item) => ({ group: [item], isGroup: false })),
+  ]).sort((a, b) => {
+    const stats = (group: typeof filteredQueue) => ({
+      risk: Math.max(...group.map((q) => q.worst_score)),
+      findings: group.reduce((n, q) => n + q.count, 0),
+      unlocks: group.reduce((n, q) => n + (q.unlocks ?? 0), 0),
+      newest: Math.max(...group.map((q) => new Date(q.decided_at).getTime() || 0)),
+    });
+    const x = stats(a.group), y = stats(b.group);
+    return y[sortBy] - x[sortBy] || y.risk - x.risk || y.findings - x.findings;
   });
 
   return (
@@ -266,7 +259,7 @@ export function Decisions() {
           {/* Agent proposals & agent queue */}
           {showAgentWork ? (
             <div className="mb-4">
-              {!hasAgentItems && (
+              {!hasAgentItems && !agentProposals.isLoading && !agentWorkItems.isLoading && !agentProposals.isError && !agentWorkItems.isError && (
                 <div className="mb-2 flex justify-end">
                   <button
                     type="button"
@@ -277,8 +270,8 @@ export function Decisions() {
                   </button>
                 </div>
               )}
-              <AgentProposals />
-              <AgentQueue />
+              {agentProposals.isError ? <ErrorNote message={(agentProposals.error as Error).message} /> : <AgentProposals />}
+              {agentWorkItems.isError ? <ErrorNote message={(agentWorkItems.error as Error).message} /> : <AgentQueue />}
             </div>
           ) : (
             <div className="mb-4 flex items-center justify-between rounded-lg border border-border-subtle bg-surface-2 px-3 py-2 text-xs text-text-3">
@@ -340,7 +333,7 @@ export function Decisions() {
             <div className="flex flex-wrap items-center justify-between gap-y-2 gap-x-4 border-t border-border-subtle/40 pt-2.5">
               {/* Risk-band pills */}
               <div className="flex flex-wrap items-center gap-1">
-                <span className="text-[11px] text-text-3 mr-1">Risk:</span>
+                <span className="text-[11px] text-text-3 mr-1">Risk{scanWindowIncomplete ? " (in this scan window)" : ""}:</span>
                 {(
                   [
                     { id: "all", label: "All", count: riskBandCounts.all },
@@ -381,7 +374,6 @@ export function Decisions() {
                   Any action
                 </button>
                 {ACTION_CLASSES.map((a) => {
-                  const n = actionClassCounts[a.value] ?? 0;
                   const active = actionClass === a.value;
                   const t = TONE_CLASSES[a.tone];
                   return (
@@ -394,7 +386,7 @@ export function Decisions() {
                         active ? `${t.accent} border` : "text-text-3 hover:text-text-2"
                       }`}
                     >
-                      {a.label} {n > 0 && <span className="tabular-nums opacity-70">{n}</span>}
+                      {a.label}
                     </button>
                   );
                 })}
@@ -440,14 +432,14 @@ export function Decisions() {
             )}
             {queueItems.length === 0 && !queue.isLoading && !queue.isError && (
               <div className="rounded-lg border border-border-subtle bg-surface p-6 text-center text-xs text-text-3">
-                {queue.data?.truncated || scanCursors.length > 1
+                {scanWindowIncomplete
                   ? "No decisions waiting for action in this scanned window; others may still be waiting."
                   : "No decisions waiting for action. Nothing runs without an approval, so anything proposed will appear here."}
               </div>
             )}
             {queueItems.length > 0 && sortedQueue.length === 0 && !queue.isLoading && !queue.isError && (
               <div className="rounded-lg border border-border-subtle bg-surface p-6 text-center text-xs text-text-3 space-y-2">
-                <p>No decisions match the current risk band or search query.</p>
+                <p>No decisions match the current risk band or search query{scanWindowIncomplete ? " in this scan window" : ""}.</p>
                 <button
                   type="button"
                   onClick={() => { setRiskBand("all"); setSearchQuery(""); }}
@@ -459,30 +451,11 @@ export function Decisions() {
             )}
             {sortedQueue.length > 0 && (
               <div className="space-y-5">
-                {tierQueue(sortedQueue).map(({ tier, grouped, singles }) => {
-                  const meta = TIER_META[tier];
-                  const n = grouped.reduce((s, g) => s + g.length, 0) + singles.length;
-                  return (
-                    <div key={tier}>
-                      <div className="mb-2 flex flex-wrap items-baseline gap-x-2 border-b border-border-subtle pb-2">
-                        <span className={`inline-flex items-center gap-1.5 text-[12px] font-medium ${meta.text}`}>
-                          <span className={`h-1.5 w-1.5 rounded-full ${meta.dot}`} />
-                          {meta.label}
-                          <span className="tabular-nums text-text-3">({n})</span>
-                        </span>
-                        <span className="text-[11px] text-text-3">{meta.sub}</span>
-                      </div>
-                      <div className="space-y-2">
-                        {grouped.map((g) => (
-                          <PatternGroupCard key={`${g[0].check_id || g[0].title}::${g[0].action_class}`} group={g} isAdmin={isAdmin} />
-                        ))}
-                        {singles.map((q) => (
-                          <QueueCard key={q.cluster_key} item={q} isAdmin={isAdmin} />
-                        ))}
-                      </div>
-                    </div>
-                  );
-                })}
+                {sortedQueue.map(({ group, isGroup }) => isGroup ? (
+                  <PatternGroupCard key={group.map((q) => q.cluster_key).join("::")} group={group} isAdmin={isAdmin} />
+                ) : (
+                  <QueueCard key={group[0].cluster_key} item={group[0]} isAdmin={isAdmin} />
+                ))}
               </div>
             )}
             {(scanCursors.length > 1 || queue.data?.next_scan_cursor) && (

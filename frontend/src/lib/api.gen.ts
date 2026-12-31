@@ -5988,7 +5988,7 @@ export interface components {
             /** @description Findings escalated three or more times in the last 30 days, each time on new evidence or a new conclusion (action class, confidence and safety bands, guardrails). count is the number of changes of evidence or conclusion among the finding's escalations in time order: consecutive rows that repeat one, such as those logged once per sweep before repeats were deduplicated, count once, and a finding that changes back to an earlier footing counts every change. */
             hotspots: components["schemas"]["EscalationHotspot"][];
         };
-        /** @description Supply message, messages, or both; message is appended to history. */
+        /** @description Supply message, messages, or both; message is appended to history. Total content is limited to 32 KiB, and the first nonblank message must be from the user. */
         RefineRequest: {
             message?: string;
             messages?: {

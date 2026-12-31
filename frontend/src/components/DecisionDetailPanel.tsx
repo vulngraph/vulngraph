@@ -6,7 +6,7 @@ import { useFinding, useIsAdmin, useResolveDecision } from "../lib/queries";
 import { type FixLocation } from "./SafetyBadge";
 import { ProposedFix } from "./ProposedFix";
 import { ApproveAndRun } from "./ApproveAndRun";
-import { openAssistant } from "../lib/assistant";
+import { openAssistant, truncateChatText } from "../lib/assistant";
 import { SlideOver } from "./SlideOver";
 import { CONFIDENCE_REASON_META, OUTCOME_META, TONE_CLASSES, actionTone, describeAction, labelAction } from "../lib/actions";
 import { timeAgo as timeAgoBase, shortenId } from "../lib/format";
@@ -181,7 +181,7 @@ export function DecisionDetailPanel({ decision, onClose }: DecisionDetailPanelPr
     </div>
   ) : historic ? (
     <div className="shrink-0 border-t border-border-subtle px-4 py-3 text-[11px] text-text-3" data-testid="historic-decision">
-      This decision has no current plan digest, so it cannot be approved here.{" "}
+      This is an earlier decision on this finding, not the plan pending now.{" "}
       <Link to="/decisions" className="text-teal underline">Review the current plan in the queue</Link>.{decision.target_type === "finding" && decision.target_id && <> <Link to="/investigate/findings/$id" params={{ id: decision.target_id }} onClick={onClose} className="text-teal underline">Open finding</Link>.</>}
     </div>
   ) : null;
@@ -400,7 +400,30 @@ export function DecisionDetailPanel({ decision, onClose }: DecisionDetailPanelPr
           <section>
             <button className="w-full rounded border border-teal/30 bg-teal/10 px-3 py-2 text-left text-[13px] font-medium text-teal hover:bg-teal/20" onClick={() => {
               const action = detail.action_class ?? decision.action;
-              const context = JSON.stringify({ decision_id: decision.id, finding_id: decision.target_id, title: decision.target_title, resource: decision.target_resource, severity: finding?.severity, score: finding?.score, score_band: finding?.score_band, known_exploited: finding?.known_exploited, evidence: decision.target_must_fix_reason, action_class: action, cluster_key: `${decision.target_id ?? decision.target_resource ?? ""}:${action}`, plan_digest: decision.plan_digest, details: detail, summary: displayedSummary });
+              // Keep identifiers exact or omit them: a truncated identifier or digest could
+              // point a draft verdict at a different target. JSON escaping is counted too.
+              const fields: Record<string, unknown> = {};
+              const add = (key: string, value: unknown) => {
+                if (value === undefined || value === "") return;
+                const candidate = { ...fields, [key]: value };
+                if (new TextEncoder().encode(JSON.stringify(candidate)).length < 6500) fields[key] = value;
+              };
+              add("decision_id", decision.id);
+              if ((!decision.target_type || decision.target_type === "finding") && decision.target_id) add("finding_id", decision.target_id);
+              add("action_class", action);
+              add("cluster_key", `${decision.target_id ?? decision.target_resource ?? ""}:${action}`);
+              add("plan_digest", decision.plan_digest);
+              add("title", truncateChatText(decision.target_title, 500));
+              add("resource", truncateChatText(decision.target_resource, 500));
+              add("severity", finding?.severity);
+              add("score", finding?.score);
+              add("score_band", finding?.score_band);
+              add("known_exploited", finding?.known_exploited);
+              add("evidence", truncateChatText(decision.target_must_fix_reason, 700));
+              add("summary", truncateChatText(displayedSummary, 1200));
+              add("rationale", truncateChatText(detail.rationale, 700));
+              add("outcome", detail.outcome);
+              const context = JSON.stringify(fields);
               onClose();
               openAssistant({ subject: "Decision investigation", context, wide: true, question: "Review this decision and verify its evidence. I may ask you to draft a risk acceptance or suppression for me to confirm." });
             }}>Refine / Risk-accept with AI →</button>

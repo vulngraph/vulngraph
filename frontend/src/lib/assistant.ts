@@ -35,3 +35,19 @@ export function openAssistant(opts: {
 
 // openChat is an alias for openAssistant
 export const openChat = openAssistant;
+
+// Truncate by UTF-8 bytes, without splitting a Unicode code point.
+export function truncateChatText(value: string | undefined, maxBytes: number): string {
+  if (!value) return "";
+  const encoder = new TextEncoder();
+  if (encoder.encode(value).length <= maxBytes) return value;
+  let result = "";
+  let bytes = 0;
+  for (const char of value) {
+    const size = encoder.encode(char).length;
+    if (bytes + size > maxBytes - 3) break;
+    result += char;
+    bytes += size;
+  }
+  return `${result}...`;
+}

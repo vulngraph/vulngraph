@@ -1,5 +1,5 @@
 import { http, HttpResponse } from "msw";
-import { fireEvent, screen, within } from "@testing-library/react";
+import { fireEvent, screen } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 import { server } from "../test/setup";
 import { meHandler } from "../test/handlers";
@@ -338,10 +338,9 @@ test("sorts by highest risk score by default", async () => {
   renderApp("/decisions");
   await openQueueTab();
 
-  const tier = await screen.findByText("Handle with care");
-  const section = tier.closest("div")!.parentElement!;
-  const text = within(section).getByText("High score second").compareDocumentPosition(
-    within(section).getByText("Low score first"),
+  const high = await screen.findByText("High score second");
+  const text = high.compareDocumentPosition(
+    screen.getByText("Low score first"),
   );
   // Default sort is Highest risk (worst_score desc), so 99 precedes 10 in the DOM.
   expect(text & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -401,8 +400,10 @@ test("PatternGroupCard renders RiskScoreBandBadge and Ask AI button calling open
   expect(spy).toHaveBeenCalled();
   const detail = (spy.mock.calls[0][0] as CustomEvent).detail;
   expect(detail.context).toContain("pattern:iam-privesc::modify");
-  expect(detail.message).toContain("Review this decision cluster and tell me whether I should approve, accept risk, or suppress it.");
-  expect(detail.message).toContain("worst score: 85 (PAGE)");
+  expect(detail.message).toContain("verdicts apply per cluster");
+  expect(detail.message).toContain("p1");
+  expect(detail.message).toContain("p2");
+  expect(detail.message).not.toContain("plan digest:");
   expect(detail.message).toContain("findings: 5");
 
   window.removeEventListener("graph:chat-open", spy);

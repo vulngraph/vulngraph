@@ -26,6 +26,20 @@ test("opens wide AI with decision and finding context; historic rows link to fin
   expect(onClose).toHaveBeenCalled();
   const detail = (opened.mock.calls[0][0] as CustomEvent).detail;
   expect(detail.wide).toBe(true);
-  expect(JSON.parse(detail.context)).toMatchObject({ finding_id: "f-1", resource: "resource", severity: "high", score: 80, known_exploited: true, details: { cove_concerns: ["concern"] } });
+  expect(JSON.parse(detail.context)).toMatchObject({ finding_id: "f-1", resource: "resource", severity: "high", score: 80, known_exploited: true, summary: "summary" });
+  window.removeEventListener("graph:chat-open", opened);
+});
+
+
+test("large asset decision context is bounded and never calls the asset a finding", () => {
+  const decision: Decision = { id: "d", ts: "2026-01-01T00:00:00Z", actor: "agent", action: "observe", target_type: "asset", target_id: "asset-1", target_title: "🐈".repeat(5000), confidence_reason: "unknown", details: JSON.stringify({ action_class: "observe", summary: '"🐈'.repeat(10000), rationale: "x".repeat(10000), extra: "x".repeat(10000) }) };
+  const opened = vi.fn();
+  window.addEventListener("graph:chat-open", opened);
+  render(<QueryClientProvider client={createQueryClient()}><DecisionDetailPanel decision={decision} onClose={() => {}} /></QueryClientProvider>);
+  fireEvent.click(screen.getByRole("button", { name: /Refine \/ Risk-accept with AI/ }));
+  const context = opened.mock.calls[0][0].detail.context as string;
+  expect(new TextEncoder().encode(context).length).toBeLessThan(6500);
+  expect(JSON.parse(context)).not.toHaveProperty("finding_id");
+  expect(JSON.parse(context)).not.toHaveProperty("details");
   window.removeEventListener("graph:chat-open", opened);
 });

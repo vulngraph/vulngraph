@@ -94,11 +94,12 @@ components:
   schemas:
     RefineRequest:
       type: object
-      description: Supply message, messages, or both; message is appended to history.
+      description: Supply message, messages, or both; message is appended to history. Total content is limited to 32 KiB, and the first nonblank message must be from the user.
       properties:
-        message: { type: string, minLength: 1 }
+        message: { type: string }
         messages:
           type: array
+          maxItems: 30
           items:
             type: object
             required: [role, content]

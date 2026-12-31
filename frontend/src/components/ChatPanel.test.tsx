@@ -326,3 +326,18 @@ test("width choice is per-user and survives remount", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Open AI assistant" }));
   expect(screen.getByRole("button", { name: "Cycle chat width" })).toHaveTextContent("Wide");
 });
+
+test.each(["pointerup", "pointercancel"])("resize captures the pointer and releases on %s", async (end) => {
+  render(<ChatPanel userId="u1" />);
+  openChat("investigate", "asset:a");
+  const handle = await screen.findByRole("separator", { name: "Resize chat" });
+  const capture = vi.fn();
+  const release = vi.fn();
+  Object.assign(handle, { setPointerCapture: capture, hasPointerCapture: () => true, releasePointerCapture: release });
+  const down = new Event("pointerdown", { bubbles: true });
+  Object.defineProperty(down, "pointerId", { value: 42 });
+  fireEvent(handle, down);
+  expect(capture).toHaveBeenCalledWith(42);
+  fireEvent(window, new Event(end, { bubbles: true }));
+  expect(release).toHaveBeenCalledWith(42);
+});

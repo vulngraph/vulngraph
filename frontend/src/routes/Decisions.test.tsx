@@ -429,7 +429,7 @@ test("scans subsequent queue windows, goes back, and resets the cursor when the 
   expect(requests).toContainEqual({ cls: null, cursor: "second" });
   fireEvent.click(screen.getByRole("button", { name: "Previous scan window" }));
   expect(await screen.findByText("Later pending decision")).toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: /Remediate 3/ }));
+  fireEvent.click(screen.getByRole("button", { name: /^Remediate$/ }));
   expect(await screen.findByText(/No decisions waiting for action\. Nothing runs/)).toBeInTheDocument();
   expect(requests).toContainEqual({ cls: "remediate", cursor: null });
   expect(requests).not.toContainEqual({ cls: "remediate", cursor: "first +/" });
@@ -454,7 +454,7 @@ test("a filtered scan keeps its action class with its cursor and can return afte
     }),
   );
   renderApp("/decisions");
-  fireEvent.click(await screen.findByRole("button", { name: /Remediate 3/ }));
+  fireEvent.click(await screen.findByRole("button", { name: /^Remediate$/ }));
   await waitFor(() => expect(requests).toContainEqual({ cls: "remediate", cursor: null }));
   fireEvent.click(await screen.findByRole("button", { name: "Next scan window" }));
   expect(await screen.findByText(/Could not load the decision queue/)).toBeInTheDocument();
@@ -839,4 +839,63 @@ test("Ask AI button on QueueCard dispatches graph:chat-open with pre-seeded stru
   expect(detail.message).toContain("f-page-1");
 
   window.removeEventListener("graph:chat-open", spy);
+});
+
+test("deep linked outcome is sent to the decision log on load", async () => {
+  server.use(meHandler("viewer"), decisionsHandler());
+  renderApp("/decisions?outcome=escalated");
+  expect(await screen.findByText("Escalated remediate")).toBeInTheDocument();
+  expect(screen.getByLabelText("Show:")).toHaveValue("escalated");
+  expect(screen.queryByText("Parked isolate")).not.toBeInTheDocument();
+});
+
+test.each(["/api/agent/proposals", "/api/agent/work-items"])("agent errors from %s do not become a zero bar", async (path) => {
+  server.use(meHandler("viewer"), http.get(path, () => HttpResponse.json({ detail: "agent request failed" }, { status: 500 })));
+  renderApp("/decisions");
+  expect(await screen.findByText(/agent request failed/i)).toBeInTheDocument();
+  expect(screen.queryByText("Agent proposals: 0 · Agent queue: 0")).not.toBeInTheDocument();
+});
+
+test("queue counts and empty search identify an incomplete scan window, not historical totals", async () => {
+  server.use(meHandler("viewer"),
+    http.get("/api/queue", () => HttpResponse.json({ items: triageItems, total_lower_bound: true, decisions_read: 2, decisions_total: 4 })),
+    http.get("/api/decisions/summary", () => HttpResponse.json({ total: 28907, action_classes: { isolate: 28907 } })),
+  );
+  renderApp("/decisions");
+  await screen.findByText("Ransomware activity");
+  expect(screen.getByText(/Risk \(in this scan window\)/)).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Isolate" })).toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText("Search queue"), { target: { value: "not found" } });
+  expect(screen.getByText(/No decisions match.*in this scan window/)).toBeInTheDocument();
+});
+
+test("unscored clusters are not counted as monitor and grouped maximum is qualified", async () => {
+  const unscored = { ...triageItems[0], cluster_key: "u", title: "Same pattern", check_id: "same", worst_score: 0, worst_band: "", safety_band: "safe" };
+  const scored = { ...unscored, cluster_key: "s", worst_score: 55, worst_band: "pipeline" };
+  const single = { ...unscored, cluster_key: "solo", check_id: "solo", title: "No score" };
+  server.use(meHandler("viewer"), http.get("/api/queue", () => HttpResponse.json({ items: [unscored, scored, single] })));
+  renderApp("/decisions");
+  expect(await screen.findByText("Unscored")).toBeInTheDocument();
+  expect(screen.getByText(/Some clusters are unscored/)).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Low / Monitor (0)" })).toBeInTheDocument();
+});
+
+test("sort ranks grouped and singleton cards together across safety tiers", async () => {
+  const group = [
+    { ...triageItems[2], cluster_key: "group-a", title: "Grouped", check_id: "same", worst_score: 50, count: 20, unlocks: 3, decided_at: "2026-01-01T00:00:00Z" },
+    { ...triageItems[2], cluster_key: "group-b", title: "Grouped", check_id: "same", worst_score: 40, count: 20, unlocks: 3, decided_at: "2026-01-01T00:00:00Z" },
+  ];
+  const solo = { ...triageItems[0], title: "Singleton", worst_score: 90, count: 2, unlocks: 10, decided_at: "2026-02-01T00:00:00Z" };
+  server.use(meHandler("viewer"), http.get("/api/queue", () => HttpResponse.json({ items: [...group, solo] })));
+  renderApp("/decisions");
+  const singleton = await screen.findByText("Singleton");
+  const grouped = screen.getByText("Grouped");
+  const before = (a: Element, b: Element) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+  expect(before(singleton, grouped)).toBe(true);
+  fireEvent.change(screen.getByLabelText("Sort queue"), { target: { value: "findings" } });
+  expect(before(grouped, singleton)).toBe(true);
+  fireEvent.change(screen.getByLabelText("Sort queue"), { target: { value: "unlocks" } });
+  expect(before(singleton, grouped)).toBe(true);
+  fireEvent.change(screen.getByLabelText("Sort queue"), { target: { value: "newest" } });
+  expect(before(singleton, grouped)).toBe(true);
 });

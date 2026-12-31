@@ -533,7 +533,10 @@ export function ChatPanel({ userId }: { userId: string }) {
             e.preventDefault();
             const move = (ev: PointerEvent) => setCustomWidth(Math.max(Math.min(400, window.innerWidth * .85), Math.min(window.innerWidth * .85, window.innerWidth - ev.clientX)));
             stopResizeRef.current?.();
-            const up = () => { window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); window.removeEventListener("pointercancel", up); stopResizeRef.current = null; };
+            const handle = e.currentTarget;
+            const pointerId = e.pointerId;
+            handle.setPointerCapture?.(pointerId);
+            const up = () => { if (handle.hasPointerCapture?.(pointerId)) handle.releasePointerCapture?.(pointerId); window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); window.removeEventListener("pointercancel", up); stopResizeRef.current = null; };
             stopResizeRef.current = up;
             window.addEventListener("pointermove", move); window.addEventListener("pointerup", up); window.addEventListener("pointercancel", up);
           }} style={{ position: "absolute", left: -5, top: 0, bottom: 0, width: 10, cursor: "col-resize", touchAction: "none" }} />

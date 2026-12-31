@@ -24,6 +24,7 @@ export function isDisposition(value: unknown): value is Disposition {
   const d = value as Record<string, unknown>;
   const nonempty = (v: unknown) => typeof v === "string" && !!v.trim();
   if (!nonempty(d.reason) || !Number.isInteger(d.days) || (d.days as number) < 1 || (d.days as number) > 90) return false;
+  if ((d.title !== undefined && typeof d.title !== "string") || (d.applied !== undefined && typeof d.applied !== "boolean")) return false;
   if (d.kind === "suppress") return nonempty(d.finding_id);
   if (d.kind === "accept_risk") return Array.isArray(d.finding_ids) && d.finding_ids.length > 0 && d.finding_ids.every(nonempty) && nonempty(d.cluster_key) && nonempty(d.action_class) && nonempty(d.plan_digest);
   return d.kind === "compliance_exception" && nonempty(d.control_id) && nonempty(d.check_id) && nonempty(d.resource_id);

@@ -2,6 +2,7 @@ package respond
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -184,4 +185,44 @@ func TestRefineHistoryAndTokenLimit(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code)
 	require.Equal(t, int64(4096), client.req.MaxTokens)
 	require.Equal(t, []llm.Message{llm.UserText("first"), llm.AssistantText("answer"), llm.UserText("follow-up")}, client.req.Messages)
+}
+
+func TestRefineRejectsInvalidHistory(t *testing.T) {
+	cases := []struct {
+		name string
+		body any
+	}{
+		{"leading assistant after blank", map[string]any{"messages": []map[string]string{{"role": "user", "content": "  "}, {"role": "assistant", "content": "hello"}}, "message": "question"}},
+		{"too many entries", map[string]any{"messages": make([]map[string]string, 31), "message": "question"}},
+		{"too many content bytes", map[string]any{"messages": []map[string]string{{"role": "user", "content": strings.Repeat("é", 16384)}}, "message": "x"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			body, err := json.Marshal(tc.body)
+			require.NoError(t, err)
+			h := NewRefineHandler(fakeDecisionGetter{}, nil, &captureRefineLLM{})
+			req := httptest.NewRequest(http.MethodPost, "/api/decisions/d-1/refine", strings.NewReader(string(body)))
+			req.SetPathValue("id", "d-1")
+			rec := httptest.NewRecorder()
+			h.Refine(rec, req)
+			require.Equal(t, http.StatusBadRequest, rec.Code)
+			require.Equal(t, "application/problem+json", rec.Header().Get("Content-Type"))
+		})
+	}
+}
+
+func TestRefineAcceptsHistoryAtLimits(t *testing.T) {
+	messages := make([]map[string]string, 30)
+	for i := range messages {
+		messages[i] = map[string]string{"role": "user", "content": "x"}
+	}
+	messages[0]["content"] = strings.Repeat("x", 32*1024-29)
+	body, err := json.Marshal(map[string]any{"messages": messages})
+	require.NoError(t, err)
+	h := NewRefineHandler(fakeDecisionGetter{}, nil, &captureRefineLLM{})
+	req := httptest.NewRequest(http.MethodPost, "/api/decisions/d-1/refine", strings.NewReader(string(body)))
+	req.SetPathValue("id", "d-1")
+	rec := httptest.NewRecorder()
+	h.Refine(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code)
 }

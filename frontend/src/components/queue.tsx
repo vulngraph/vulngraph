@@ -6,7 +6,7 @@ import { errorMessage, isUnauthorized, notifyUnauthorized, type QueueItem } from
 import { invalidateQueue, resolveDecision, useResolveDecision } from "../lib/queries";
 import { SafetyBadge } from "./SafetyBadge";
 import { scoreToBand, timeAgo as timeAgoBase } from "../lib/format";
-import { openChat } from "../lib/assistant";
+import { openChat, truncateChatText } from "../lib/assistant";
 import { clusterFindingsSearch } from "../lib/findingLinks";
 import { BLAST_ZERO_FLOOR } from "../lib/blastFloor";
 import {
@@ -206,7 +206,8 @@ type Verdict = "approved" | "risk_accepted" | "denied";
 
 export type RiskFilterBand = "all" | "page" | "high" | "pipeline" | "monitor";
 
-export function getRiskBand(q: { worst_band?: string; worst_score: number }): "page" | "high" | "pipeline" | "monitor" {
+export function getRiskBand(q: { worst_band?: string; worst_score: number }): "page" | "high" | "pipeline" | "monitor" | "unscored" {
+  if (q.worst_score === 0 && !q.worst_band) return "unscored";
   if (q.worst_band === "page" || q.worst_score >= 81) return "page";
   if (q.worst_band === "high" || (q.worst_score >= 61 && q.worst_score <= 80)) return "high";
   if (q.worst_band === "pipeline" || (q.worst_score >= 41 && q.worst_score <= 60)) return "pipeline";
@@ -214,7 +215,8 @@ export function getRiskBand(q: { worst_band?: string; worst_score: number }): "p
 }
 
 export function RiskScoreBandBadge({ score, band }: { score: number; band?: string }) {
-  const resolvedBand = (band || scoreToBand(score)).toLowerCase();
+  const unscored = score === 0 && !band;
+  const resolvedBand = unscored ? "unscored" : (band || scoreToBand(score)).toLowerCase();
   const colorMap: Record<string, string> = {
     page: "border-red/40 bg-red/10 text-red",
     high: "border-orange/40 bg-orange/10 text-orange",
@@ -227,9 +229,9 @@ export function RiskScoreBandBadge({ score, band }: { score: number; band?: stri
   return (
     <span
       className={`inline-flex shrink-0 items-center justify-center rounded border px-2 py-0.5 font-mono text-[11px] font-bold tabular-nums tracking-wide ${cls}`}
-      title={`Risk score ${score} (${label})`}
+      title={unscored ? "Risk score unavailable" : `Risk score ${score} (${label})`}
     >
-      {score} · {label}
+      {unscored ? "Unscored" : `${score} · ${label}`}
     </span>
   );
 }
@@ -257,34 +259,27 @@ export function PatternGroupCard({ group, isAdmin }: { group: QueueItem[]; isAdm
   const findings = group.reduce((n, q) => n + q.count, 0);
   const resources = group.reduce((n, q) => n + q.resources, 0);
   const worst = Math.max(...group.map((q) => q.worst_score));
-  const worstBand = group.find((q) => q.worst_score === worst)?.worst_band || scoreToBand(worst);
+  const hasUnscored = group.some((q) => getRiskBand(q) === "unscored");
+  const worstBand = group.find((q) => q.worst_score === worst && q.worst_band)?.worst_band || (worst ? scoreToBand(worst) : undefined);
   const unused = group.reduce((n, q) => n + (q.unused_count ?? 0), 0);
   // Family groups hold distinct techniques — title by the family, not one member.
   const sameCheck = group.every((q) => (q.check_id || q.title) === (head.check_id || head.title));
   const groupTitle = sameCheck ? head.title : `${family(head.title)} — ${group.length} techniques`;
 
   function handleAskAI() {
-    const allFindingIds = Array.from(new Set(group.flatMap((q) => q.finding_ids)));
-    const allConcerns = Array.from(new Set(group.flatMap((q) => q.cove_concerns ?? [])));
-    const band = (worstBand || scoreToBand(worst)).toUpperCase();
-    const facts: string[] = [
-      `pattern: ${groupTitle}`,
-      `clusters: ${group.length}`,
-      head.check_id ? `check: ${head.check_id}` : "",
-      `action: ${head.action_class}`,
-      `worst score: ${worst} (${band})`,
+    const facts = [
+      `Multi-cluster group: ${group.length} clusters; verdicts apply separately to each cluster.`,
+      `pattern: ${truncateChatText(groupTitle, 300)}`,
+      `action: ${truncateChatText(head.action_class, 100)}`,
       `findings: ${findings}`,
-      allFindingIds.length ? `finding IDs: ${allFindingIds.slice(0, 20).join(", ")}` : "",
-      head.plan_digest ? `plan digest: ${head.plan_digest}` : "",
-      head.summary ? `summary: ${head.summary}` : "",
-      allConcerns.length ? `cove concerns: ${allConcerns.join("; ")}` : "",
+      `cluster keys and titles: ${truncateChatText(group.map((q) => `${q.cluster_key}: ${q.title}`).join("; "), 2000)}`,
+      head.summary ? `summary: ${truncateChatText(head.summary, 700)}` : "",
     ].filter(Boolean);
-
     openChat({
-      subject: `Pattern group: ${groupTitle}`,
+      subject: `Pattern group: ${truncateChatText(groupTitle, 300)}`,
       facts,
-      question: "Review this decision cluster and tell me whether I should approve, accept risk, or suppress it.",
-      context: `pattern:${head.check_id || head.title}::${head.action_class}`,
+      question: "Review this multi-cluster group; verdicts apply per cluster, not to the group as one plan.",
+      context: `pattern:${truncateChatText(head.check_id || head.title, 300)}::${truncateChatText(head.action_class, 100)}`,
     });
   }
 
@@ -364,6 +359,7 @@ export function PatternGroupCard({ group, isAdmin }: { group: QueueItem[]; isAdm
           </div>
           <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-text-3">
             <span>{group.length} clusters · {findings} findings · {resources} resources</span>
+            {hasUnscored && <span>Some clusters are unscored; the maximum is incomplete.</span>}
             {unused > 0 && (
               <span className="rounded border border-emerald/30 bg-emerald/10 px-1.5 py-0.5 font-medium text-emerald">
                 {unused} of {findings} targets unused
@@ -454,24 +450,27 @@ export function QueueCard({ item: q, isAdmin }: { item: QueueItem; isAdmin: bool
   const hasSampleTargets = (q.sample_targets?.length ?? 0) > 0;
 
   function handleAskAI() {
-    const band = (q.worst_band || scoreToBand(q.worst_score)).toUpperCase();
-    const facts: string[] = [
-      `cluster: ${q.cluster_key}`,
-      q.check_id ? `check: ${q.check_id}` : "",
-      `action: ${q.action_class}`,
-      `worst score: ${q.worst_score} (${band})`,
+    const band = getRiskBand(q);
+    const ids = q.finding_ids.join(", ");
+    const encoder = new TextEncoder();
+    const tooLarge = encoder.encode(ids).length > 4500 || encoder.encode(q.cluster_key).length > 250 || encoder.encode(q.plan_digest ?? "").length > 250 || encoder.encode(q.action_class).length > 80;
+    const facts = [
+      `cluster: ${truncateChatText(q.cluster_key, 250)}`,
+      q.check_id ? `check: ${truncateChatText(q.check_id, 100)}` : "",
+      `action: ${truncateChatText(q.action_class, 80)}`,
+      band === "unscored" ? "risk: unscored" : `worst score: ${q.worst_score} (${band.toUpperCase()})`,
       `findings: ${q.count}`,
-      q.finding_ids?.length ? `finding IDs: ${q.finding_ids.slice(0, 20).join(", ")}` : "",
-      q.plan_digest ? `plan digest: ${q.plan_digest}` : "",
-      q.summary ? `summary: ${q.summary}` : "",
-      q.cove_concerns?.length ? `cove concerns: ${q.cove_concerns.join("; ")}` : "",
+      !tooLarge && ids ? `finding IDs: ${ids}` : "",
+      !tooLarge && q.plan_digest ? `plan digest: ${q.plan_digest}` : "",
+      tooLarge ? "This cluster has too many findings for a single chat-drafted verdict. Use the card's Accept risk button instead." : "",
+      q.summary ? `summary: ${truncateChatText(q.summary, 300)}` : "",
+      q.cove_concerns?.length ? `cove concerns: ${truncateChatText(q.cove_concerns.join("; "), 200)}` : "",
     ].filter(Boolean);
-
     openChat({
-      subject: `Decision cluster: ${q.title}`,
+      subject: `Decision cluster: ${truncateChatText(q.title, 150)}`,
       facts,
       question: "Review this decision cluster and tell me whether I should approve, accept risk, or suppress it.",
-      context: `cluster:${q.cluster_key}`,
+      context: `cluster:${truncateChatText(q.cluster_key, 250)}`,
     });
   }
 

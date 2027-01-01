@@ -20,9 +20,11 @@ async function mainNav() {
   return screen.getByRole("navigation", { name: "Main" });
 }
 
-// The sidebar's outer element: the drawer on a phone, the column on desktop.
-async function sidebar() {
+// Wait for QUIET_PAGE and return the sidebar (drawer on a phone, column on desktop).
+async function quietSidebar() {
   await mainNav();
+  // The shell can render before the lazy Appearance route finishes loading.
+  await screen.findByRole("region", { name: "Appearance" });
   return document.getElementById("app-sidebar")!;
 }
 
@@ -30,7 +32,7 @@ describe("mobile drawer", () => {
   test("the menu button opens the drawer; the close button, Escape and navigating close it", async () => {
     server.use(meHandler("viewer"));
     const { router } = renderApp(QUIET_PAGE);
-    const drawer = await sidebar();
+    const drawer = await quietSidebar();
     const open = screen.getByRole("button", { name: "Open navigation" });
     expect(drawer).toHaveAttribute("data-open", "false");
     expect(open).toHaveAttribute("aria-expanded", "false");
@@ -64,7 +66,7 @@ describe("mobile drawer", () => {
   test("Tab stays inside the open drawer", async () => {
     server.use(meHandler("viewer"));
     renderApp(QUIET_PAGE);
-    const drawer = await sidebar();
+    const drawer = await quietSidebar();
     // jsdom has no layout, so give every control an offsetParent.
     Object.defineProperty(HTMLElement.prototype, "offsetParent", { configurable: true, get() { return document.body; } });
     try {
@@ -86,7 +88,7 @@ describe("desktop sidebar", () => {
   test("collapses to an icon rail and remembers it", async () => {
     server.use(meHandler("viewer"));
     const first = renderApp(QUIET_PAGE);
-    const side = await sidebar();
+    const side = await quietSidebar();
     fireEvent.click(within(side).getByRole("button", { name: "Collapse sidebar" }));
     expect(side).toHaveAttribute("data-rail", "true");
     // Labels stay in the accessibility tree, and each icon gets a tooltip.
@@ -94,11 +96,11 @@ describe("desktop sidebar", () => {
     first.unmount();
 
     renderApp(QUIET_PAGE);
-    expect(await sidebar()).toHaveAttribute("data-rail", "true");
+    expect(await quietSidebar()).toHaveAttribute("data-rail", "true");
     act(() => {
       fireEvent.keyDown(window, { key: "[" });
     });
-    expect(await sidebar()).toHaveAttribute("data-rail", "false");
+    expect(await quietSidebar()).toHaveAttribute("data-rail", "false");
   });
 
   test("a group folds away and stays folded, but the current page's group can't be folded", async () => {
@@ -125,12 +127,12 @@ describe("theme switcher", () => {
   test("the top bar switcher applies and stores the theme, and Settings → Appearance shows the same choice", async () => {
     server.use(meHandler("viewer"));
     renderApp(QUIET_PAGE);
+    const appearance = await screen.findByRole("region", { name: "Appearance" });
     const topBar = await screen.findByRole("banner");
     fireEvent.click(within(topBar).getByRole("button", { name: "Light · Neutral theme" }));
     expect(document.documentElement.dataset).toMatchObject({ theme: "light", light: "neutral" });
     expect(localStorage.getItem("graph-theme")).toBe("light-neutral");
 
-    const appearance = screen.getByRole("region", { name: "Appearance" });
     expect(within(appearance).getByRole("button", { name: "Light · Neutral" })).toHaveAttribute("aria-pressed", "true");
 
     fireEvent.click(within(appearance).getByRole("button", { name: "Dark" }));

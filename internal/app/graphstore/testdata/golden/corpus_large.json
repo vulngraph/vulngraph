@@ -126,6 +126,7 @@
   "frontend.cypher frontend/src/routes/DomainMonitor.tsx#exposed": "ok [\"a\",\"r\",\"i\"] rows=250 sha=8912060e4a55857e",
   "frontend.cypher frontend/src/routes/DomainMonitor.tsx#exposed-findings": "ok [\"a\",\"r\",\"i\"] rows=50 sha=dc1ad473b4cebb10",
   "frontend.cypher frontend/src/routes/Explore.tsx#Explore": "ok [\"n\",\"r\",\"m\"] rows=0 sha=e3b0c44298fc1c14",
+  "frontend.cypher frontend/src/routes/FindingDetail.tsx#FindingDetail": "failed: Conversion exception: Cast failed. Could not convert \"ec2_instance-0\" to INT64.",
   "frontend.cypher frontend/src/routes/Identity.tsx#assume-chains": "ok [\"a\",\"r\",\"b\"] rows=50 sha=f80792e5ac26c71e",
   "frontend.cypher frontend/src/routes/Identity.tsx#attack-chain": "ok [\"entry\",\"r1\",\"role\",\"r2\",\"target\"] rows=25 sha=201c1609dcf80c79",
   "frontend.cypher frontend/src/routes/Identity.tsx#cross-account": "ok [\"a\",\"r\",\"b\"] rows=50 sha=64574a7ee7247845",

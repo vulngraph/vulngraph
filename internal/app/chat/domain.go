@@ -12,12 +12,14 @@ package chat
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/compliance"
 	"github.com/vulngraph/vulngraph/internal/app/explore"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
+	"github.com/vulngraph/vulngraph/internal/llm"
 )
 
 // Message is one turn in a conversation.
@@ -33,6 +35,16 @@ type Action struct {
 	Path   string            `json:"path"`
 	Query  string            `json:"query,omitempty"`
 	Params map[string]string `json:"params,omitempty"`
+}
+
+// ToolEvent is compact metadata about a tool call, never its raw result.
+type ToolEvent struct {
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	Target     string `json:"target,omitempty"`
+	OK         *bool  `json:"ok,omitempty"`
+	DurationMS int64  `json:"duration_ms,omitempty"`
+	Summary    string `json:"summary,omitempty"`
 }
 
 // ChatRequest is the JSON body accepted by POST /api/chat.
@@ -101,4 +113,10 @@ type ConnInfo struct {
 // connector.Service implements this via an adapter in serve.go.
 type ConnectorLister interface {
 	ListForChat(ctx context.Context) ([]ConnInfo, error)
+}
+
+// TriageReader offers account-scoped, read-only triage tools.
+type TriageReader interface {
+	ChatReadTools(context.Context) []llm.Tool
+	ChatRead(context.Context, string, json.RawMessage) (string, string, bool)
 }

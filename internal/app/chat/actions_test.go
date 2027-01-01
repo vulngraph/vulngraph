@@ -121,8 +121,9 @@ func TestActionDoesNotStartStreamBeforeIterationError(t *testing.T) {
 
 	rec = httptest.NewRecorder()
 	NewHandler(NewService(newClient(), deps, deps, deps)).Stream(rec, httptest.NewRequest(http.MethodPost, "/api/chat", strings.NewReader(oneQuestion)))
-	require.Equal(t, http.StatusServiceUnavailable, rec.Code)
-	require.Contains(t, rec.Header().Get("Content-Type"), "application/problem+json")
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Contains(t, rec.Body.String(), "event: tool_start")
+	require.Contains(t, rec.Body.String(), `"type":"error"`)
 	require.NotContains(t, rec.Body.String(), "event: action")
 }
 
@@ -157,7 +158,8 @@ func TestDispositionDraftEvents(t *testing.T) {
 				require.NotContains(t, rec.Body.String(), "event: disposition")
 			}
 			if tc.fail {
-				require.Equal(t, http.StatusServiceUnavailable, rec.Code)
+				require.Equal(t, http.StatusOK, rec.Code)
+				require.Contains(t, rec.Body.String(), `"type":"error"`)
 			}
 		})
 	}

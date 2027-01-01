@@ -8590,7 +8590,7 @@ var mutations = []Mutation{
 	},
 	{
 		Guard: "TestChatStream_OversizedPageContextIs400", Pkg: "./internal/app/chat",
-		File: "internal/app/chat/service.go",
+		File: "internal/app/chat/stream.go",
 		Old:  "\tif len(pageContext) > s.limits.MaxContextBytes {\n",
 		New:  "\tif false {\n",
 		Why:  "the page context bypasses every history cap and reaches the model at any size",

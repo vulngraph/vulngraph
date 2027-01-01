@@ -37,6 +37,13 @@ test("an uncovered cluster's banner says its workloads were not read, why, and w
   expect(note).toHaveTextContent("in-cluster reach is unknown, not 0");
   expect(note).toHaveTextContent("Connect a Kubernetes connector for this cluster");
   expect(note).toHaveTextContent("config.mode eks");
+  for (const hash of ["remote-eks-clusters", "kubernetes"]) {
+    const url = `https://docs.vulngraph.ai/connecting/#${hash}`;
+    const link = screen.getByRole("link", { name: url });
+    expect(link).toHaveAttribute("href", url);
+    expect(link).toHaveAttribute("target", "_blank");
+    expect(link).toHaveAttribute("rel", "noopener noreferrer");
+  }
 });
 
 test("a failed listing and a disabled connector name their reason", async () => {

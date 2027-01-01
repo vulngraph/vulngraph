@@ -3,7 +3,8 @@ import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import { ChevronDown, ChevronRight, Download } from "lucide-react";
 import { fetchAssetsForExport, useAssetFacets, useAssetList } from "../lib/queries";
 import type { AssetRow } from "../lib/api";
-import { Button, Empty, ErrorNote, KevBadge, Loading, PageHeader, ScoreBadge } from "../components/ui";
+import { Button, Empty, ErrorNote, KevBadge, Skeleton, PageHeader, ScoreBadge } from "../components/ui";
+import { useKeyboardListNav } from "../lib/useKeyboardListNav";
 import { providerClass, providerLabel, providerTitle, typeMetaFor } from "../lib/assetMeta";
 import { timeAgo as timeAgoBase, stripVersionSuffix } from "../lib/format";
 import { assetTypeLabel } from "../lib/labels";
@@ -60,6 +61,7 @@ export function Assets() {
   // the ranking, newest first: the unscored assets come last, never hidden.
   const withTail = rankedOrder && !findingSelection;
   const [selected, setSelected] = useState<string | null>(null);
+  const keyboard = useKeyboardListNav(items.map((a) => a.id), setSelected, !selected);
   const [exporting, setExporting] = useState(false);
   const [exportNote, setExportNote] = useState("");
 
@@ -132,7 +134,7 @@ export function Assets() {
         </p>
       )}
 
-      {list.isLoading && <Loading />}
+      {list.isLoading && <div aria-busy="true" aria-label="Loading assets" className="vg-table-wrap space-y-3 p-4"><span className="sr-only">Loading…</span>{Array.from({ length: 6 }, (_, i) => <Skeleton key={i} className="h-12 w-full" />)}</div>}
       {list.isError && <ErrorNote message={(list.error as Error).message} />}
       {!list.isLoading && !list.isError && items.length === 0 && (
         <Empty message={
@@ -144,6 +146,8 @@ export function Assets() {
         } />
       )}
       {items.length > 0 && (
+        <>
+        <p className="mb-2 hidden text-[11px] text-text-3 md:block">j/k to move · Enter to open</p>
         <div className="vg-table-wrap">
           {/* Fixed column widths keep every row where the header put it. Below
               the minimum width the table scrolls inside its frame; on a phone
@@ -169,11 +173,12 @@ export function Assets() {
             </thead>
             <tbody>
               {items.map((a) => (
-                <AssetRowView key={a.id} a={a} accountNames={accountNames} onOpen={setSelected} />
+                <AssetRowView key={a.id} a={a} accountNames={accountNames} onOpen={setSelected} active={keyboard.activeId === a.id} rowRef={keyboard.activeId === a.id ? keyboard.rowRef : undefined} />
               ))}
             </tbody>
           </table>
         </div>
+        </>
       )}
       {list.hasNextPage && (
         <div className="mt-4 flex flex-col items-center gap-1">
@@ -192,15 +197,16 @@ export function Assets() {
   );
 }
 
-function AssetRowView({ a, accountNames, onOpen, member = false }: {
-  a: AssetRow; accountNames: Map<string, string>; onOpen: (id: string) => void; member?: boolean;
+function AssetRowView({ a, accountNames, onOpen, member = false, active = false, rowRef }: {
+  a: AssetRow; accountNames: Map<string, string>; onOpen: (id: string) => void; member?: boolean; active?: boolean; rowRef?: React.Ref<HTMLTableRowElement>;
 }) {
   const [open, setOpen] = useState(false);
   const members = a.members ?? [];
   return (
     <Fragment>
       <tr
-        className={`group card-hover cursor-pointer border-b border-border-subtle/40 last:border-0 ${member ? "bg-surface/40" : ""}`}
+        ref={rowRef}
+        className={`group card-hover cursor-pointer border-b border-border-subtle/40 last:border-0 ${member ? "bg-surface/40" : ""} ${active ? "ring-1 ring-teal/40 bg-surface-2" : ""}`}
         onClick={() => onOpen(a.id)}
         title="Open asset detail"
       >

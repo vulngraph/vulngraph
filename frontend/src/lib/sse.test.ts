@@ -56,3 +56,12 @@ test("an empty named event does not name the following data event", async () => 
   expect(text).toBe("hello");
   expect(events).toEqual([]);
 });
+
+
+test("forwards tool events without treating their payload as response text", async () => {
+  const events: Array<[string, unknown]> = [];
+  let text = "";
+  await readEventStream(streamOf('event: tool_start\ndata: {"id":"1","name":"lookup"}\n\nevent: tool_done\ndata: {"id":"1","name":"lookup","ok":true}\n\ndata: {"type":"done"}\n\n'), (delta) => { text += delta; }, (name, data) => events.push([name, data]));
+  expect(text).toBe("");
+  expect(events).toEqual([["tool_start", { id: "1", name: "lookup" }], ["tool_done", { id: "1", name: "lookup", ok: true }]]);
+});

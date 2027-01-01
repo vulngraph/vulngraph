@@ -3,7 +3,7 @@ import { X } from "lucide-react";
 import type { CostOpportunities } from "../../lib/api";
 import { errorMessage } from "../../lib/api";
 import { downloadCSV, toCSV } from "../../lib/csv";
-import { fetchAllSavings, useCostSavingsPages, type SavingsFilter } from "../../lib/queries";
+import { fetchAllSavings, useCostSavingsPages, DEFAULT_SAVINGS_FILTER, type SavingsFilter } from "../../lib/queries";
 import { card, OpportunityRow, REASON_LABEL, usd } from "./CostSpend";
 
 // The "what you could save" list at any size: grouped totals first (computed
@@ -83,7 +83,7 @@ function notesFor(s: CostOpportunities): string[] {
 }
 
 export function SavingsExplorer({ onSelect }: { onSelect: (id: string) => void }) {
-  const [filter, setFilter] = useState<SavingsFilter>({ group_by: "category", sort: "saving_desc" });
+  const [filter, setFilter] = useState<SavingsFilter>(DEFAULT_SAVINGS_FILTER);
   const [exportError, setExportError] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
   const q = useCostSavingsPages(filter);

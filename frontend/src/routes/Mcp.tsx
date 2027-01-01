@@ -162,9 +162,6 @@ export function MCPSection() {
 
   return (
     <div>
-      <h2 className="mb-3 font-display text-sm text-text">
-        MCP — connect LLMs to your data
-      </h2>
       <Card>
         <p className="mb-3 text-[11px] leading-relaxed text-text-2">
           Vulngraph exposes a{" "}

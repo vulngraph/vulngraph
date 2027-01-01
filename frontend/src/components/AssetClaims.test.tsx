@@ -35,5 +35,5 @@ test("asset page shows its claims with use and check state", async () => {
   expect(screen.getByText(/verified 2h ago/)).toBeInTheDocument();
   expect(screen.getByText(/cannot be verified/)).toBeInTheDocument();
   expect(screen.getByText(/use: verify first/)).toBeInTheDocument();
-  expect(screen.getByRole("link", { name: /Agent knowledge settings/ })).toHaveAttribute("href", "/settings?sub=knowledge");
+  expect(screen.getByRole("link", { name: /Knowledge & Skills settings/ })).toHaveAttribute("href", "/settings?sub=knowledge");
 });

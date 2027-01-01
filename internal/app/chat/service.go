@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/auth"
@@ -17,7 +16,6 @@ import (
 	"github.com/vulngraph/vulngraph/internal/llm/toolloop"
 	"github.com/vulngraph/vulngraph/internal/reason"
 	"github.com/vulngraph/vulngraph/pkg/log"
-	"github.com/vulngraph/vulngraph/pkg/querybudget"
 )
 
 // readOnlyTools is the allowlist of every tool the chat agent is permitted to
@@ -43,6 +41,11 @@ var readOnlyTools = map[string]bool{
 	"search_assets":         true, // asset inventory search
 	"get_finding_context":   true, // one finding's context, read-only
 	"draft_disposition":     true, // validates and returns a draft; no writes
+	"get_review_queue":      true,
+	"get_finding_belief":    true,
+	"list_notes":            true,
+	"search_knowledge":      true,
+	"list_drift_events":     true,
 }
 
 const (
@@ -76,6 +79,9 @@ var systemPrompt = "You are a cloud security analyst for a single-tenant securit
 	"6. Conclude with a clear risk assessment and specific remediation steps.\n" +
 	"7. When an estate overview is provided, use it for orientation only: it is a snapshot, so still verify specifics with tools.\n\n" +
 	"When asked to suppress, accept risk, or add a compliance exception, verify evidence using read-only tools first, including blast radius, exposure and KEV where available. Then call draft_disposition to present an editable card for a person to confirm. Never claim a draft was applied.\n\n" +
+	"For an accept-risk draft, get the cluster_key, action_class, plan_digest and finding_ids from get_review_queue. " +
+	"Use get_finding_belief for the adjudicator's current judgement and list_drift_events for recent changes. " +
+	"Use search_knowledge and list_notes for declared context; rely only on claims marked answer, verify verify_first claims, and never present a lead as fact.\n\n" +
 	"Suppression: a finding with is_suppressed true was silenced by a person for a stated reason until a stated date — " +
 	"do not present it as an open problem. exception_expired true means the exception lapsed and the finding is open again. " +
 	"suppression_known false means the standing was not measured: say so, never read it as not suppressed.\n\n" +
@@ -156,6 +162,7 @@ type Service struct {
 	limits     Limits          // per-turn caps (limits.go)
 	assetTools assetTools      // optional asset-context tools (tools_assetctx.go)
 	overview   OverviewReader  // optional; nil omits the estate overview block (overview.go)
+	triage     TriageReader
 }
 
 // NewService constructs a Service on the configured LLM client.
@@ -168,6 +175,12 @@ func NewService(client llm.Client, findings FindingLister, assets AssetReader, c
 		liveRole:   auth.RoleAdmin,
 		limits:     DefaultLimits,
 	}
+}
+
+// WithTriageReader adds the account-aware read-only triage tools.
+func (s *Service) WithTriageReader(r TriageReader) *Service {
+	s.triage = r
+	return s
 }
 
 // WithCypher enables Cypher graph query tools in the chat.
@@ -371,117 +384,6 @@ func pageContextBlock(pageContext string) llm.SystemBlock {
 // tests pin the exact function the loop runs.
 var fencedToolResult = toolloop.FenceResult
 
-// Stream runs a multi-turn LLM conversation with tool calling, passing every
-// piece of visible reply text to emit. It returns nil only for a turn that
-// completed; the caller owns the terminal done/error signal.
-func (s *Service) Stream(ctx context.Context, msgs []Message, pageContext string, emit func(string)) error {
-	return s.StreamWithActions(ctx, msgs, pageContext, emit, nil)
-}
-
-// StreamWithActions additionally emits navigation actions derived from successful tools.
-func (s *Service) StreamWithActions(ctx context.Context, msgs []Message, pageContext string, emit func(string), emitAction func(Action)) error {
-	return s.streamWithDispositions(ctx, msgs, pageContext, emit, emitAction, nil)
-}
-
-func (s *Service) streamWithDispositions(ctx context.Context, msgs []Message, pageContext string, emit func(string), emitAction func(Action), emitDisposition func(Disposition)) error {
-	logger := log.FromContext(ctx)
-	if len(pageContext) > s.limits.MaxContextBytes {
-		return ErrContextTooLarge
-	}
-
-	history := toHistory(msgs)
-	if len(history) == 0 {
-		return ErrEmptyMessages
-	}
-	history, trimmed, err := trimHistory(history, s.limits)
-	if err != nil {
-		return fmt.Errorf("Stream: %w", err)
-	}
-	if trimmed {
-		logger.Info().Int("sent", len(history)).Int("received", len(msgs)).Msg("chat: older turns dropped to fit the history caps")
-	}
-
-	// System blocks, built after validation so a rejected request reads no
-	// overview: the shared prompt (cached, stable across every request) first,
-	// then an optional per-request context block describing what the user is
-	// looking at. The context block is NOT cached — it varies per request —
-	// so keeping it separate preserves the prompt-cache hit on the first block.
-	// Caching the first block also caches the tool schemas ahead of it: identical
-	// across every turn of every request for a deploy, saving ~1k input tokens per
-	// iteration on providers that cache. The estate overview, read once per turn,
-	// follows it uncached, then the page context.
-	system := []llm.SystemBlock{{Text: systemPrompt, Cache: true}}
-	if block, ok := s.turnOverview(ctx); ok {
-		system = append(system, block)
-	}
-	if pageContext != "" {
-		system = append(system, pageContextBlock(pageContext))
-	}
-
-	emitted := false
-	var pendingActions []Action
-	var pendingDispositions []Disposition
-	actions := newActionCollector(func(a Action) { pendingActions = append(pendingActions, a) })
-	tr, err := toolloop.Run(ctx, s.client,
-		llm.Request{System: system, Messages: history, MaxTokens: maxTokens},
-		chatTools{s: s, tools: s.toolsFor(ctx)},
-		s.limits.loopLimits(time.Now()),
-		toolloop.Observer{Text: func(text string) {
-			emitted = true
-			emit(text)
-		}, Tool: func(step toolloop.Step) {
-			actions.observe(step)
-			if step.Call.Name == "draft_disposition" && !step.IsError {
-				var d Disposition
-				if json.Unmarshal([]byte(step.Result), &d) == nil {
-					pendingDispositions = append(pendingDispositions, d)
-				}
-			}
-		}})
-	if err != nil {
-		return fmt.Errorf("Stream: %w", err)
-	}
-	switch tr.Stop {
-	case toolloop.StopIterations, toolloop.StopToolCalls, toolloop.StopTokens, toolloop.StopDeadline:
-		logger.Warn().Str("stop", string(tr.Stop)).Int("iterations", tr.Iterations).Int("tool_calls", tr.ToolCalls).
-			Int64("tokens", tr.Usage.Total()).Msg("chat: turn hit a cap")
-		emit(limitNote(tr.Stop))
-	case toolloop.StopDone:
-		if note := stopNote(tr.Last, emitted); note != "" {
-			logger.Warn().Str("stop_reason", string(tr.Last.StopReason)).Str("refusal_category", tr.Last.Refusal.Category).Msg("chat: turn ended abnormally")
-			emit(note)
-		}
-	}
-	if emitDisposition != nil && tr.Stop == toolloop.StopDone && tr.Last.StopReason == llm.StopEnd && emitted {
-		for _, disposition := range pendingDispositions {
-			emitDisposition(disposition)
-		}
-	}
-	if emitAction != nil {
-		for _, action := range pendingActions {
-			emitAction(action)
-		}
-	}
-	return nil
-}
-
-// chatTools is one turn's Dispatcher: the tools this user may be offered
-// (toolsFor), dispatched through callTool's allowlist and live gate.
-type chatTools struct {
-	s     *Service
-	tools []llm.Tool
-}
-
-func (c chatTools) Tools() []llm.Tool { return c.tools }
-
-func (c chatTools) Call(ctx context.Context, name string, input json.RawMessage) (string, bool) {
-	return c.s.callTool(querybudget.With(ctx, toolQueryBudget), name, string(input))
-}
-
-// Serial keeps live tools out of parallel batches: each passes the live gate
-// and writes its audit row in the order the model asked.
-func (c chatTools) Serial(name string) bool { return liveTools[name] }
-
 // toHistory converts client-held history to LLM turns, dropping blank ones:
 // a turn that failed or was stopped before any text leaves an empty assistant
 // message behind, and the client resends it with every later turn.
@@ -540,6 +442,12 @@ func (s *Service) callTool(ctx context.Context, name, inputJSON string) (string,
 	}
 
 	switch name {
+	case "get_review_queue", "get_finding_belief", "list_notes", "search_knowledge", "list_drift_events":
+		if s.triage == nil {
+			return "triage tool unavailable", true
+		}
+		result, _, isErr := s.triage.ChatRead(ctx, name, json.RawMessage(inputJSON))
+		return result, isErr
 	case "draft_disposition":
 		return draftDisposition(inputJSON)
 	case "list_findings":

@@ -29,6 +29,7 @@ import { EnvironmentBadge, ExportFindingsButton, OwnerBadge, OwnerEnvFilters } f
 import { clusterFixText } from "../lib/findingLinks";
 import { canAssumeText, detectionRows } from "../lib/findingSignals";
 import { foldSourceSiblings, siblingNote } from "../lib/findingSiblings";
+import { useKeyboardListNav } from "../lib/useKeyboardListNav";
 
 function capitalize(s: string): string {
   return s.charAt(0).toUpperCase() + s.slice(1);
@@ -947,6 +948,7 @@ function InstanceView({ band, source, provider, category, owner, environment, mu
 
   const items = data?.pages.flatMap((p) => p.items) ?? [];
   const rows = foldSourceSiblings(items);
+  const keyboard = useKeyboardListNav(rows.map((row) => row.head.id), setSelectedFindingId, !selectedFindingId);
   const groupsUnread = data?.pages.some((p) => p.source_groups_known === false) ?? false;
   const clusterPartial = data?.pages.some((p) => p.cluster_complete === false) ?? false;
 
@@ -999,6 +1001,7 @@ function InstanceView({ band, source, provider, category, owner, environment, mu
       {!isLoading && items.length === 0 && <Empty message="No findings match these filters." />}
       {items.length > 0 && (
         <>
+          <p className="mb-2 hidden text-[11px] text-text-3 md:block">j/k to move · Enter to open</p>
           <table className="w-full border-collapse text-sm">
             <thead>
               <tr className="border-b border-border-subtle text-left text-[11px] uppercase text-text-3">
@@ -1028,6 +1031,8 @@ function InstanceView({ band, source, provider, category, owner, environment, mu
                     selected={ids.every((id) => selected.has(id))}
                     onToggleSelect={() => toggle(ids)}
                     onOpenPanel={setSelectedFindingId}
+                    active={keyboard.activeId === row.head.id}
+                    rowRef={keyboard.activeId === row.head.id ? keyboard.rowRef : undefined}
                   />
                 );
               })}
@@ -1078,7 +1083,7 @@ function ToggleBtn({ label, active, onClick }: { label: string; active: boolean;
   );
 }
 
-function FindingRow({ finding: f, siblingNote = "", isAdmin, compact, preview, selectable, selected, onToggleSelect, onOpenPanel }: { finding: Finding; siblingNote?: string; isAdmin: boolean; compact?: boolean; preview?: boolean; selectable?: boolean; selected?: boolean; onToggleSelect?: () => void; onOpenPanel?: (id: string) => void }) {
+function FindingRow({ finding: f, siblingNote = "", isAdmin, compact, preview, selectable, selected, onToggleSelect, onOpenPanel, active = false, rowRef }: { finding: Finding; siblingNote?: string; isAdmin: boolean; compact?: boolean; preview?: boolean; selectable?: boolean; selected?: boolean; onToggleSelect?: () => void; onOpenPanel?: (id: string) => void; active?: boolean; rowRef?: React.Ref<HTMLTableRowElement> }) {
   const suppress = useSuppressFinding();
   const unsuppress = useUnsuppressFinding();
   const [open, setOpen] = useState(false);
@@ -1104,11 +1109,12 @@ function FindingRow({ finding: f, siblingNote = "", isAdmin, compact, preview, s
   return (
     <>
       <tr
+        ref={rowRef}
         // Primary click opens the slide-over — the house convention for a
         // single-entity row. The chevron in the title cell still toggles the
         // inline detail, which the suppress form and the mini-preview hang off.
         onClick={() => (onOpenPanel ? onOpenPanel(f.id) : setOpen(v => !v))}
-        className={`group border-b border-border-subtle/50 hover:bg-surface cursor-pointer ${f.is_suppressed ? "opacity-50" : ""} ${open ? "bg-surface" : ""}`}
+        className={`group border-b border-border-subtle/50 hover:bg-surface cursor-pointer ${f.is_suppressed ? "opacity-50" : ""} ${open ? "bg-surface" : ""} ${active ? "ring-1 ring-teal/40 bg-surface-2" : ""}`}
       >
         {/* Selection checkbox — suppressed rows aren't selectable */}
         {selectable && (

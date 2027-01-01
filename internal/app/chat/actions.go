@@ -38,9 +38,11 @@ func (c *actionCollector) observe(step toolloop.Step) {
 }
 
 func actionFromTool(step toolloop.Step) (Action, bool) {
-	var input map[string]any
-	if json.Unmarshal(step.Call.Input, &input) != nil {
-		return Action{}, false
+	input := map[string]any{}
+	if len(strings.TrimSpace(string(step.Call.Input))) > 0 {
+		if json.Unmarshal(step.Call.Input, &input) != nil {
+			return Action{}, false
+		}
 	}
 	var result map[string]any
 	if step.Call.Name == "list_findings" {
@@ -58,6 +60,12 @@ func actionFromTool(step toolloop.Step) (Action, bool) {
 			ids = append(ids, row.ID)
 		}
 		return Action{Kind: "findings_filter", Label: fmt.Sprintf("Open Findings (%d)", len(rows)), Path: "/investigate/findings", Params: map[string]string{"view": "all", "ids": strings.Join(ids, ",")}}, true
+	}
+	switch step.Call.Name {
+	case "get_review_queue":
+		return Action{Kind: "review_queue", Label: "Open Decisions", Path: "/decisions"}, true
+	case "list_drift_events":
+		return Action{Kind: "drift", Label: "Open Drift", Path: "/investigate/drift"}, true
 	}
 	if json.Unmarshal([]byte(step.Result), &result) != nil {
 		return Action{}, false

@@ -65,7 +65,7 @@ function outcomeCopy(outcome: string, requiredPermission: string): string {
   }
 }
 
-const COST_DOCS_URL = "https://github.com/vulngraph/vulngraph/blob/main/docs/iam/cost-explorer-permission.md";
+const COST_DOCS_URL = "https://docs.vulngraph.ai/iam/cost-explorer-permission/";
 
 // sharedOutcome is the one failure outcome every failing connector shares,
 // "mixed" when they differ, or null when no failure is recorded. The headline

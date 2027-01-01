@@ -29,6 +29,11 @@ type Dispatcher interface {
 	Call(ctx context.Context, name string, input json.RawMessage) (result string, isError bool)
 }
 
+// WithNotice optionally returns trusted metadata separately from the untrusted result.
+type WithNotice interface {
+	CallWithNotice(context.Context, string, json.RawMessage) (result, notice string, isError bool)
+}
+
 // Serial is optionally implemented by a Dispatcher whose tools must not run
 // concurrently with others (a tool that passes a live gate and writes an audit
 // row in order). Tools it reports serial run alone, in their requested place.
@@ -75,6 +80,7 @@ const (
 type Step struct {
 	Call     llm.ToolCall
 	Result   string
+	Notice   string
 	IsError  bool
 	Duration time.Duration
 }
@@ -87,6 +93,10 @@ type Observer struct {
 	Turn func(*llm.Response)
 	// Tool gets each executed tool call.
 	Tool func(Step)
+	// ToolStart and ToolDone run as calls begin and finish, including in parallel batches.
+	// Their invocations are serialized; Tool still receives steps in request order.
+	ToolStart func(llm.ToolCall)
+	ToolDone  func(Step)
 }
 
 // Stop is why a run ended without error.
@@ -209,12 +219,16 @@ func Run(ctx context.Context, client llm.Client, req llm.Request, d Dispatcher, 
 			}
 			batch := nextBatch(pending, serial, lim.batchSize(tr.ToolCalls))
 			pending = pending[len(batch):]
-			for _, step := range runBatch(runCtx, d, offered, batch) {
+			for _, step := range runBatchObserved(runCtx, d, offered, batch, obs) {
 				tr.ToolCalls++
 				if obs.Tool != nil {
 					obs.Tool(step)
 				}
-				results = append(results, FenceResult(step.Call.ID, step.Result, step.IsError))
+				result := FenceResult(step.Call.ID, step.Result, step.IsError)
+				if step.Notice != "" {
+					result.Content += "\n" + step.Notice
+				}
+				results = append(results, result)
 			}
 		}
 		tr.appendResults(results)
@@ -279,11 +293,30 @@ func nextBatch(pending []llm.ToolCall, serial Serial, size int) []llm.ToolCall {
 	return pending[:n]
 }
 
-// runBatch executes calls concurrently and returns their steps in order.
-func runBatch(ctx context.Context, d Dispatcher, offered map[string]bool, batch []llm.ToolCall) []Step {
+// runBatchObserved executes calls concurrently and returns their steps in order.
+func runBatchObserved(ctx context.Context, d Dispatcher, offered map[string]bool, batch []llm.ToolCall, obs Observer) []Step {
 	steps := make([]Step, len(batch))
+	var mu sync.Mutex
+	run := func(tc llm.ToolCall) Step {
+		if obs.ToolStart != nil {
+			func() {
+				mu.Lock()
+				defer mu.Unlock()
+				obs.ToolStart(tc)
+			}()
+		}
+		step := runOne(ctx, d, offered, tc)
+		if obs.ToolDone != nil {
+			func() {
+				mu.Lock()
+				defer mu.Unlock()
+				obs.ToolDone(step)
+			}()
+		}
+		return step
+	}
 	if len(batch) == 1 {
-		steps[0] = runOne(ctx, d, offered, batch[0])
+		steps[0] = run(batch[0])
 		return steps
 	}
 	var wg sync.WaitGroup
@@ -292,7 +325,7 @@ func runBatch(ctx context.Context, d Dispatcher, offered map[string]bool, batch 
 		go func() {
 			defer wg.Done()
 			defer recoverStep(ctx, tc, &steps[i])
-			steps[i] = runOne(ctx, d, offered, tc)
+			steps[i] = run(tc)
 		}()
 	}
 	wg.Wait()
@@ -305,7 +338,11 @@ func runOne(ctx context.Context, d Dispatcher, offered map[string]bool, tc llm.T
 	defer func() { step.Duration = time.Since(start) }()
 	defer recoverStep(ctx, tc, &step)
 	if offered[tc.Name] {
-		step.Result, step.IsError = d.Call(ctx, tc.Name, tc.Input)
+		if detailed, ok := d.(WithNotice); ok {
+			step.Result, step.Notice, step.IsError = detailed.CallWithNotice(ctx, tc.Name, tc.Input)
+		} else {
+			step.Result, step.IsError = d.Call(ctx, tc.Name, tc.Input)
+		}
 	} else {
 		// A name the run never offered is refused before dispatch: the model
 		// cannot widen its own tool set by guessing names.

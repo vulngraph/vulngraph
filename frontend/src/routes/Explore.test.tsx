@@ -7,6 +7,28 @@ import { renderApp } from "../test/render";
 import { buildSuggestions, mergeGraph, STARTER_IDS } from "./Explore";
 import { CYPHER_EXAMPLES } from "../lib/queryLibrary";
 
+test("filters the query library instantly and reports empty matches", async () => {
+  server.use(meHandler("viewer"));
+  renderApp("/investigate/graph");
+  fireEvent.click(await screen.findByRole("button", { name: /Browse all .* queries/ }));
+  const input = screen.getByRole("textbox", { name: "Filter graph queries" });
+  fireEvent.change(input, { target: { value: "privesc" } });
+  const example = CYPHER_EXAMPLES.find((q) => q.id === "privesc-chains")!;
+  expect(screen.getAllByRole("button", { name: new RegExp(example.label) }).length).toBeGreaterThan(0);
+  expect(screen.getByRole("status", { name: "" })).toHaveTextContent(/of \d+ queries/);
+  fireEvent.change(input, { target: { value: "no-such-query-xyz" } });
+  expect(screen.getByText("No queries match.")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Clear query filter" }));
+  expect(input).toHaveValue("");
+  fireEvent.change(input, { target: { value: "privesc" } });
+  fireEvent.keyDown(input, { key: "Escape" });
+  expect(input).toHaveValue("");
+  fireEvent.change(input, { target: { value: "privesc" } });
+  fireEvent.click(screen.getByRole("button", { name: /Hide library/ }));
+  fireEvent.click(screen.getByRole("button", { name: /Browse all .* queries/ }));
+  expect(screen.getByRole("textbox", { name: "Filter graph queries" })).toHaveValue("");
+});
+
 // The Graph page is now a single Cypher workbench — no tabs.
 
 test("cypher console runs a query and renders grouped results", async () => {

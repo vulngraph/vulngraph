@@ -19,11 +19,15 @@ const MAX_PER_SESSION = 100;
 type Role = "user" | "assistant";
 
 interface ChatAction {
-  kind: "graph_query" | "findings_filter" | "finding" | "asset" | "compliance";
+  kind: "graph_query" | "findings_filter" | "finding" | "asset" | "compliance" | "review_queue" | "drift";
   label: string;
   path: string;
   query?: string;
   params?: Record<string, string>;
+}
+
+interface ChatToolStep {
+  id: string; name: string; target?: string; ok?: boolean; duration_ms?: number; summary?: string;
 }
 
 interface Message {
@@ -36,6 +40,7 @@ interface Message {
   error?: string;
   actions?: ChatAction[];
   dispositions?: Disposition[];
+  tools?: ChatToolStep[];
 }
 
 interface Session {
@@ -46,6 +51,7 @@ interface Session {
   // context is the page/finding/asset the session is bound to (set when opened
   // from a detail view). Sent with every request so follow-ups keep it.
   context?: string;
+  general?: boolean;
 }
 
 // ── Persistence ───────────────────────────────────────────────────────────────
@@ -64,7 +70,7 @@ function saveSessions(store: ChatStore, sessions: Session[]) {
     messages: s.messages
       .filter((m) => !m.streaming)
       .slice(-MAX_PER_SESSION)
-      .map(({ id, role, content, error, actions, dispositions }) => ({ id, role, content, error, actions, dispositions })),
+      .map(({ id, role, content, error, actions, dispositions, tools }) => ({ id, role, content, error, actions, dispositions, tools: tools?.filter((t) => t.ok !== undefined) })),
   }));
   store.save("sessions", JSON.stringify(clean));
 }
@@ -128,6 +134,11 @@ function CopyButton({ text, title = "Copy response" }: { text: string; title?: s
 
 // ── Main component ────────────────────────────────────────────────────────────
 function suggestions(path: string): string[] {
+  if (path.startsWith("/decisions")) return ["Which proposals need approval?", "Summarize recent decisions"];
+  if (path.startsWith("/investigate/drift")) return ["What changed recently?", "Which drift needs attention?"];
+  if (path.startsWith("/investigate/cost")) return ["Where can I reduce costs?", "Which resources cost the most?"];
+  if (path.startsWith("/investigate/dspm")) return ["Where is sensitive data exposed?", "Summarize data risks"];
+  if (path.startsWith("/investigate/identity")) return ["Which identities need attention?", "Show privilege escalation paths"];
   if (path.startsWith("/investigate/graph")) return ["What attack paths should I investigate?", "Show internet-exposed assets"];
   if (/\/findings\/[^/]+/.test(path)) return ["Explain this finding", "What should I check first?"];
   if (path.includes("/findings")) return ["Which findings need attention first?", "Show critical findings"];
@@ -144,6 +155,8 @@ function isAction(value: unknown): value is ChatAction {
   if (a.kind === "findings_filter") return a.path === "/investigate/findings" && typeof a.params === "object" && a.params !== null && !Array.isArray(a.params) && Object.values(a.params).every((v) => typeof v === "string");
   if (a.kind === "finding") return /^\/investigate\/findings\/[^/#]+$/.test(a.path);
   if (a.kind === "asset") return /^\/investigate\/assets\/[^/#]+(?:#blast-radius)?$/.test(a.path);
+  if (a.kind === "review_queue") return a.path === "/decisions";
+  if (a.kind === "drift") return a.path === "/investigate/drift";
   return a.kind === "compliance" && a.path === "/compliance";
 }
 
@@ -169,6 +182,8 @@ export function ChatPanel({ userId }: { userId: string }) {
   useEffect(() => () => { stopResizeRef.current?.(); }, []);
 
   const bottomRef   = useRef<HTMLDivElement>(null);
+  const pinnedRef = useRef(true);
+  const [showJump, setShowJump] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const abortRef    = useRef<AbortController | null>(null);
   // Keep a ref to current messages to avoid stale closure in send()
@@ -189,8 +204,8 @@ export function ChatPanel({ userId }: { userId: string }) {
 
   // Scroll on new messages
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages]);
+    if (pinnedRef.current) bottomRef.current?.scrollIntoView?.({ behavior: "auto" });
+  }, [messages, open]);
 
   // Focus + clear unread on open; also fire any pending auto-send. Gated on
   // activeId so the send always has a session to write into — the session is
@@ -259,6 +274,10 @@ export function ChatPanel({ userId }: { userId: string }) {
         }
         pendingCtxRef.current = detail.context; // bind the (new or blank) session to this subject
       }
+      if (switched || detail?.message) {
+        pinnedRef.current = true;
+        setShowJump(false);
+      }
       if (detail?.message) {
         if (openRef.current && !switched) {
           // Panel already open on the right session — send immediately via current ref
@@ -289,8 +308,11 @@ export function ChatPanel({ userId }: { userId: string }) {
     }
   }, [open, activeId]);
 
-  function startNewSession() {
-    const s = newSession();
+  function startNewSession(general = false) {
+    pendingCtxRef.current = null;
+    pinnedRef.current = true;
+    setShowJump(false);
+    const s = { ...newSession(), general };
     setSessions((prev) => [...prev, s]);
     setActiveId(s.id);
     setShowSessions(false);
@@ -299,12 +321,16 @@ export function ChatPanel({ userId }: { userId: string }) {
   }
 
   function switchSession(id: string) {
+    pinnedRef.current = true;
+    setShowJump(false);
     setActiveId(id);
     setShowSessions(false);
   }
 
   function deleteSession(id: string, e: React.MouseEvent) {
     e.stopPropagation();
+    pinnedRef.current = true;
+    setShowJump(false);
     setSessions((prev) => {
       const next = prev.filter((s) => s.id !== id);
       if (activeId === id) {
@@ -317,8 +343,12 @@ export function ChatPanel({ userId }: { userId: string }) {
 
   // Build a brief page-context prefix for the first message in a new chat.
   function buildPageContext(): string {
-    const path = window.location.pathname;
+    const path = pathname;
     if (path.includes("/explore") || path.includes("/graph")) return "[User is on the Graph Explorer tab] ";
+    const finding = path.match(/^\/investigate\/findings\/([^/]+)\/?$/);
+    if (finding) {
+      try { return `[User is viewing finding: ${decodeURIComponent(finding[1])}] `; } catch { return "[User is on the Findings/Signals tab] "; }
+    }
     if (path.includes("/findings")) return "[User is on the Findings/Signals tab] ";
     if (path.includes("/assets"))   {
       const match = path.match(/\/assets\/(.+)/);
@@ -327,11 +357,15 @@ export function ChatPanel({ userId }: { userId: string }) {
     if (path.includes("/identity")) return "[User is on the Identity tab] ";
     if (path.includes("/dspm"))     return "[User is on the DSPM/Data tab] ";
     if (path.includes("/domains"))  return "[User is on the Domains/Attack Surface tab] ";
-    if (path.includes("/scans"))    return "[User is on the Scans tab] ";
+    if (path.startsWith("/decisions")) return "[User is on the Decisions tab] ";
+    if (path.startsWith("/compliance")) return "[User is on the Compliance tab] ";
+    if (path.startsWith("/investigate/drift")) return "[User is on the Drift tab] ";
+    if (path.startsWith("/investigate/cost")) return "[User is on the Cost tab] ";
+    if (path.startsWith("/settings")) return "[User is on the Settings tab] ";
     return "";
   }
 
-  const send = useCallback(async (text: string) => {
+  const send = useCallback(async (text: string, retryId?: string) => {
     const trimmed = text.trim();
     if (!trimmed || streaming) return;
 
@@ -354,10 +388,13 @@ export function ChatPanel({ userId }: { userId: string }) {
     // from graph:chat-open (a finding/asset) wins; otherwise the coarse route hint.
     // Sent as the request `context` on EVERY turn (below) so follow-ups keep it,
     // instead of being baked into just the first message.
-    const sessionContext = session.context ?? (pendingCtxRef.current || buildPageContext() || undefined);
+    const sessionContext = session.context ?? (pendingCtxRef.current || (!session.general ? buildPageContext() : "") || undefined);
     pendingCtxRef.current = null;
 
-    const userMsg: Message    = { id: uid(), role: "user",      content: trimmed };
+    const retryIndex = retryId ? session.messages.findIndex((m) => m.id === retryId && m.error) : -1;
+    if (retryId && (retryIndex < 1 || session.messages[retryIndex - 1]?.role !== "user")) return;
+    const baseMessages = retryId ? session.messages.slice(0, retryIndex) : session.messages;
+    const userMsg: Message = retryId ? baseMessages[baseMessages.length - 1] : { id: uid(), role: "user", content: trimmed };
     const assistantId = uid();
     const assistantMsg: Message = { id: assistantId, role: "assistant", content: "", streaming: true };
 
@@ -366,10 +403,14 @@ export function ChatPanel({ userId }: { userId: string }) {
 
     setSessions((prev) => prev.map((s) =>
       s.id === sid
-        ? { ...s, title, updatedAt: Date.now(), context: s.context ?? sessionContext, messages: [...s.messages, userMsg, assistantMsg] }
+        ? { ...s, title, updatedAt: Date.now(), context: s.context ?? sessionContext, messages: retryId ? [...s.messages.slice(0, retryIndex), assistantMsg, ...s.messages.slice(retryIndex + 1)] : [...s.messages, userMsg, assistantMsg] }
         : s
     ));
-    setInput("");
+    if (!retryId) {
+      pinnedRef.current = true;
+      setShowJump(false);
+      setInput("");
+    }
     setStreaming(true);
     if (!open) setUnread((n) => n + 1);
 
@@ -378,7 +419,7 @@ export function ChatPanel({ userId }: { userId: string }) {
 
     // History stays clean (no context baked into message content); the page/finding
     // context rides as a separate `context` field so it applies to every turn.
-    const history = toHistory([...session.messages, userMsg]);
+    const history = toHistory(retryId ? baseMessages : [...session.messages, userMsg]);
 
     // Applies fn to this turn's assistant message; returning null removes it.
     const updateAssistant = (fn: (m: Message) => Message | null) => {
@@ -409,6 +450,17 @@ export function ChatPanel({ userId }: { userId: string }) {
       await readEventStream(stream, (delta) => {
         updateAssistant((m) => ({ ...m, content: m.content + delta }));
       }, (name, data) => {
+        if ((name === "tool_start" || name === "tool_done") && data && typeof data === "object") {
+          const step = data as Record<string, unknown>;
+          if (typeof step.id === "string" && typeof step.name === "string" && (name !== "tool_done" || typeof step.ok === "boolean")) {
+            const clean: ChatToolStep = { id: step.id, name: step.name,
+              ...(typeof step.target === "string" ? { target: step.target } : {}),
+              ...(typeof step.ok === "boolean" ? { ok: step.ok } : {}),
+              ...(typeof step.duration_ms === "number" ? { duration_ms: step.duration_ms } : {}),
+              ...(typeof step.summary === "string" ? { summary: step.summary } : {}) };
+            updateAssistant((m) => ({ ...m, tools: [...(m.tools ?? []).filter((t) => t.id !== clean.id), { ...m.tools?.find((t) => t.id === clean.id), ...clean }] }));
+          }
+        }
         if (name === "disposition" && isDisposition(data)) drafts.push(data);
         if (name === "action" && isAction(data)) {
           updateAssistant((m) => ({ ...m, actions: [...(m.actions ?? []), data] }));
@@ -416,9 +468,8 @@ export function ChatPanel({ userId }: { userId: string }) {
       });
     } catch (err: unknown) {
       if ((err as { name?: string }).name === "AbortError") {
-        // Stopped by user: keep any partial text as the reply; a reply with no
-        // text yet is dropped rather than left as an empty bubble.
-        updateAssistant((m) => (m.content.trim() ? { ...m, streaming: false } : null));
+        // Keep partial text; a retry stopped before text remains retryable.
+        updateAssistant((m) => (m.content.trim() ? { ...m, streaming: false } : retryId ? { ...m, error: "Stopped", streaming: false } : null));
         setStreaming(false);
         return;
       }
@@ -430,7 +481,7 @@ export function ChatPanel({ userId }: { userId: string }) {
 
     updateAssistant((m) => ({ ...m, streaming: false, dispositions: drafts }));
     setStreaming(false);
-  }, [streaming, open, activeId]);
+  }, [streaming, open, activeId, pathname]);
 
   // Keep sendRef current so the chat-open/auto-send paths (which run from event
   // handlers and effects with stale closures) always call the latest send.
@@ -461,6 +512,10 @@ export function ChatPanel({ userId }: { userId: string }) {
       void navigate({ to: "/investigate/findings", search: action.params ?? {} });
     } else if (action.kind === "compliance") {
       void navigate({ to: "/compliance" });
+    } else if (action.kind === "review_queue") {
+      void navigate({ to: "/decisions" });
+    } else if (action.kind === "drift") {
+      void navigate({ to: "/investigate/drift" });
     } else {
       const asset = action.kind === "asset";
       const prefix = asset ? "/investigate/assets/" : "/investigate/findings/";
@@ -583,7 +638,7 @@ export function ChatPanel({ userId }: { userId: string }) {
               <button aria-label="Cycle chat width" title="Cycle chat width" onClick={() => { setCustomWidth(null); setWidthMode((v) => v === "normal" ? "wide" : v === "wide" ? "expanded" : "normal"); }} style={{ border: "1px solid var(--graph-border)", background: "transparent", color: "var(--graph-text-3)", borderRadius: 6, padding: "4px 7px", cursor: "pointer" }}>{customWidth !== null ? "Custom" : widthMode === "normal" ? "Normal" : widthMode === "wide" ? "Wide" : "Expanded"}</button>
               {/* New chat */}
               <button
-                onClick={startNewSession}
+                onClick={() => startNewSession()}
                 title="New chat"
                 style={{
                   display: "flex", alignItems: "center", justifyContent: "center",
@@ -614,6 +669,10 @@ export function ChatPanel({ userId }: { userId: string }) {
             </div>
           </div>
 
+          {activeSession?.context && <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "6px 14px", borderBottom: "1px solid var(--graph-border)", fontSize: 11 }}>
+            <span title={activeSession.context} style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: "var(--graph-text-3)", flex: 1 }}>Context: {activeSession.context.replace(/^\[|\]\s*$/g, "")}</span>
+            <button onClick={() => startNewSession(true)} style={{ color: "var(--graph-teal)", background: "transparent", border: 0, cursor: "pointer", whiteSpace: "nowrap" }}>New general chat</button>
+          </div>}
           {/* ── Session list (slide-down) ── */}
           {showSessions && (
             <div style={{
@@ -669,7 +728,11 @@ export function ChatPanel({ userId }: { userId: string }) {
           )}
 
           {/* ── Messages ── */}
-          <div style={{
+          <div aria-label="Chat messages" onScroll={(e) => {
+            const el = e.currentTarget;
+            pinnedRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+            setShowJump(!pinnedRef.current);
+          }} style={{
             flex: 1, overflowY: "auto", padding: "16px",
             display: "flex", flexDirection: "column", gap: "14px",
           }}>
@@ -717,8 +780,9 @@ export function ChatPanel({ userId }: { userId: string }) {
               </div>
             )}
 
-            {messages.map((msg) => {
+            {messages.map((msg, index) => {
               const isUser = msg.role === "user";
+              const doneTools = msg.tools?.filter((t) => t.ok !== undefined) ?? [];
               return (
                 <div key={msg.id} style={{ display: "flex", flexDirection: "column", alignItems: isUser ? "flex-end" : "flex-start", gap: "4px" }}>
                   <div style={{
@@ -755,6 +819,13 @@ export function ChatPanel({ userId }: { userId: string }) {
                       </>
                     )}
                   </div>
+                  {!isUser && msg.tools && msg.tools.length > 0 && <div style={{ width: "100%", fontSize: 11, color: "var(--graph-text-3)" }}>
+                    {msg.streaming && msg.tools.filter((t) => t.ok === undefined).map((t) => <div key={t.id} style={{ color: "var(--graph-teal)" }}><span style={{ animation: "chat-cursor-blink 1.2s ease-in-out infinite" }}>●</span> Checking <code>{t.name}</code>…{t.target && ` ${t.target}`}</div>)}
+                    {doneTools.length > 0 && <details><summary style={{ cursor: "pointer" }}>Checked {doneTools.length} {doneTools.length === 1 ? "source" : "sources"}</summary>
+                      {doneTools.map((t) => <div key={t.id} style={{ padding: "3px 0" }}><span aria-label={t.ok ? "Succeeded" : "Failed"} style={{ color: t.ok ? "var(--graph-teal)" : "var(--graph-red)" }}>●</span> {t.name.replace(/_/g, " ")}{t.target && ` · ${t.target}`}{t.duration_ms !== undefined && ` · ${t.duration_ms}ms`}{t.summary && <div>{t.summary}</div>}</div>)}
+                    </details>}
+                  </div>}
+                  {!isUser && msg.error && messages[index - 1]?.role === "user" && <button disabled={streaming} onClick={() => void send(messages[index - 1].content, msg.id)} style={{ color: "var(--graph-teal)", background: "transparent", border: "1px solid var(--graph-border)", borderRadius: 6, padding: "3px 8px", cursor: "pointer" }}>Retry</button>}
                   {!isUser && msg.actions && msg.actions.filter(isAction).map((action, i) => (
                     <div key={`${action.kind}-${action.path}-${i}`} style={{ display: "flex", alignItems: "center", gap: "4px" }}>
                       <button onClick={() => openAction(action)} style={{ display: "flex", alignItems: "center", gap: "5px", border: "1px solid var(--graph-teal-line)", borderRadius: "6px", background: "var(--graph-teal-tint)", color: "var(--graph-teal)", padding: "4px 8px", fontSize: "11px", cursor: "pointer" }}>
@@ -774,6 +845,7 @@ export function ChatPanel({ userId }: { userId: string }) {
             <div ref={bottomRef} />
           </div>
 
+          {showJump && <button onClick={() => { pinnedRef.current = true; setShowJump(false); bottomRef.current?.scrollIntoView?.({ behavior: "smooth" }); }} style={{ alignSelf: "center", margin: "-32px 0 6px", zIndex: 1, border: "1px solid var(--graph-border)", borderRadius: 16, padding: "4px 10px", background: "var(--graph-panel-bg)", color: "var(--graph-text)", cursor: "pointer", fontSize: 11 }}>Jump to bottom ↓</button>}
           {/* ── Input ── */}
           <div style={{
             padding: "11px 13px 13px",

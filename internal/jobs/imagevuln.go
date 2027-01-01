@@ -216,7 +216,8 @@ type ImageVulnWorker struct {
 	findings coverageFindingStore
 	// cursor orders the sweep oldest-scanned-first. Nil degrades to an
 	// uncursored sweep of the first imagesPerSweep images.
-	cursor ImageScanCursor
+	cursor       ImageScanCursor
+	extractCache imageExtractPruner
 	// edges keeps an unscanned running image's last-known package edges fresh
 	// (coverUnscanned). Nil leaves them to age out.
 	edges imageEdgeStore

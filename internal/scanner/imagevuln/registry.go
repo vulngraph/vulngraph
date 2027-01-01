@@ -187,7 +187,7 @@ func (s RegistryImageSource) Open(ctx context.Context, ref, digest string) (fs.F
 		}
 	}
 
-	annotations, manifestKeys := imageAnnotations(ctx, img)
+	annotations, manifestKeys, annotationsComplete := imageAnnotations(ctx, img)
 	if _, ok := manifestKeys[annotationRevision]; !ok && indexRevision != "" {
 		annotations[annotationRevision] = indexRevision
 		manifestKeys[annotationRevision] = true
@@ -217,7 +217,7 @@ func (s RegistryImageSource) Open(ctx context.Context, ref, digest string) (fs.F
 	// No cleanup: nothing was written to disk.
 	return manifestFS{
 		files: walk.files, packages: walk.packages, annotations: annotations, manifestKeys: manifestKeys,
-		incomplete: walk.incomplete, languageGap: walk.languageGap,
+		incomplete: walk.incomplete, languageGap: walk.languageGap, annotationsIncomplete: !annotationsComplete,
 		executables: walk.execs.result(walk.incomplete),
 		content:     walk.contentResult(),
 	}, func() {}, nil
@@ -289,24 +289,31 @@ func selectPlatform(manifests []v1.Descriptor) (v1.Descriptor, error) {
 // an annotation that was never read. manifestKeys names the keys the manifest
 // set: a config label may be inherited from the base image, an annotation is
 // this image's own.
-func imageAnnotations(ctx context.Context, img v1.Image) (out map[string]string, manifestKeys map[string]bool) {
+func imageAnnotations(ctx context.Context, img v1.Image) (out map[string]string, manifestKeys map[string]bool, complete bool) {
 	out, manifestKeys = map[string]string{}, map[string]bool{}
+	complete = true
 	if cf, err := img.ConfigFile(); err != nil {
+		complete = false
 		log.FromContext(ctx).Warn().Err(err).Msg("imagevuln: image config unreadable; base identity falls back to os-release")
 	} else if cf != nil {
 		for k, v := range cf.Config.Labels {
 			out[k] = v
 		}
+	} else {
+		complete = false
 	}
 	if m, err := img.Manifest(); err != nil {
+		complete = false
 		log.FromContext(ctx).Warn().Err(err).Msg("imagevuln: image manifest unreadable; base identity falls back to os-release")
 	} else if m != nil {
 		for k, v := range m.Annotations {
 			out[k] = v
 			manifestKeys[k] = true
 		}
+	} else {
+		complete = false
 	}
-	return out, manifestKeys
+	return out, manifestKeys, complete
 }
 
 // pullReference prefers the content digest so a scan is pinned to the exact
@@ -329,7 +336,10 @@ func pullReference(ref, digest string) (name.Reference, error) {
 	if isBareDigest(ref) {
 		return nil, fmt.Errorf("imagevuln: image reference %q is a bare digest with no registry/repo — cannot resolve a pull target", ref)
 	}
-	// A ref may already carry a digest (…@sha256:…); trust it and don't double-append.
+	if err := checkReferenceDigest(ref, digest); err != nil {
+		return nil, err
+	}
+	// A ref may already carry a digest (…@sha256:…); don't double-append.
 	if digest != "" && !strings.Contains(ref, "@") {
 		repo := ref
 		if i := strings.LastIndex(ref, ":"); i > strings.LastIndex(ref, "/") {
@@ -350,6 +360,14 @@ func pullReference(ref, digest string) (name.Reference, error) {
 	return r, nil
 }
 
+func checkReferenceDigest(ref, digest string) error {
+	_, embedded, hasDigest := strings.Cut(strings.TrimSpace(ref), "@")
+	if hasDigest && strings.TrimSpace(digest) != "" && embedded != strings.TrimSpace(digest) {
+		return fmt.Errorf("imagevuln: reference digest %q does not match requested digest %q", embedded, digest)
+	}
+	return nil
+}
+
 // isBareDigest reports whether ref is a content digest with no registry/repo
 // at all ("sha256:hex") — as opposed to a full reference ("repo@sha256:hex")
 // or a tagged reference ("repo:tag"). A bare digest has no "/" (no registry
@@ -368,11 +386,12 @@ type manifestFS struct {
 	packages    []pkginventory.InstalledPackage
 	annotations map[string]string
 	// manifestKeys are the annotations the manifest set, not a config label.
-	manifestKeys map[string]bool
-	incomplete   string
-	languageGap  string
-	executables  Executables
-	content      *contentscan.Result
+	manifestKeys          map[string]bool
+	annotationsIncomplete bool
+	incomplete            string
+	languageGap           string
+	executables           Executables
+	content               *contentscan.Result
 }
 
 func (m manifestFS) Open(name string) (fs.File, error) {
@@ -411,6 +430,8 @@ func (m manifestFS) ImageAnnotations() map[string]string { return m.annotations 
 
 // ManifestAnnotation satisfies ImageSourced.
 func (m manifestFS) ManifestAnnotation(key string) bool { return m.manifestKeys[key] }
+
+func (m manifestFS) CacheMetadataComplete() bool { return !m.annotationsIncomplete }
 
 // IncompleteReason satisfies PartialInventory.
 func (m manifestFS) IncompleteReason() string { return m.incomplete }

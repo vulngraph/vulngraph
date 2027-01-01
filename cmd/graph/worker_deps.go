@@ -254,7 +254,7 @@ func parseDuration(s string) time.Duration {
 // is SSRF-guarded (safenet.NewGuardedTransport); a private registry on
 // RFC-1918 space is reachable only once its prefix is listed in
 // IMAGE_REGISTRY_ALLOW_PRIVATE. An invalid list stops the worker.
-func imageVulnSource(ctx context.Context, getenv func(string) string, feeds jobs.Feeds, connectors connectorLister) (jobs.ImageVulnScanner, error) {
+func imageVulnSource(ctx context.Context, getenv func(string) string, feeds jobs.Feeds, connectors connectorLister, cache *jobs.PGImageExtractCache) (jobs.ImageVulnScanner, error) {
 	logger := log.FromContext(ctx)
 	imageScanOff, err := jobs.SwitchFromEnv(getenv, jobs.ImageScanDisabledEnv)
 	if err != nil {
@@ -285,18 +285,39 @@ func imageVulnSource(ctx context.Context, getenv func(string) string, feeds jobs
 	if err != nil {
 		return nil, fmt.Errorf("imageVulnSource: %w", err)
 	}
+	var fingerprintBefore string
+	var fingerprintErr error
+	if cache != nil {
+		fingerprintBefore, fingerprintErr = imageExtractFingerprint(getenv, maxStream)
+	}
 	content, err := imageContentScanner(ctx, getenv)
 	if err != nil {
 		return nil, fmt.Errorf("imageVulnSource: %w", err)
 	}
 	logger.Info().Int("private_prefixes_allowed", len(allow)).Bool("content_scan", content != nil).
 		Msg("worker: image-vuln scanner enabled (registry-pull source)")
-	return imagevuln.New(imagevuln.RegistryImageSource{
+	scanner := imagevuln.New(imagevuln.RegistryImageSource{
 		Keychain:       registryKeychain(getenv, connectors),
 		Transport:      safenet.NewGuardedTransport(registryDialTimeout, allow),
 		MaxStreamBytes: maxStream,
 		Content:        content,
-	}, osvAdapter).WithAdvisorySources(feeds.AdvisorySources()), nil
+	}, osvAdapter).WithAdvisorySources(feeds.AdvisorySources())
+	if cache != nil {
+		fingerprintAfter, afterErr := imageExtractFingerprint(getenv, maxStream)
+		if fingerprintErr != nil || afterErr != nil || fingerprintBefore != fingerprintAfter || !imageContentReadyForCache(content) {
+			if fingerprintErr == nil {
+				fingerprintErr = afterErr
+			}
+			logger.Warn().Err(fingerprintErr).Msg("worker: extraction cache disabled; content configuration is incomplete or inconsistent")
+		} else {
+			scanner.WithExtractCache(cache, fingerprintAfter)
+		}
+	}
+	return scanner, nil
+}
+
+func imageContentReadyForCache(content *contentscan.Scanner) bool {
+	return content == nil || content.Start().Result().Complete
 }
 
 // imageContentScanner reads IMAGE_CONTENT_SCAN (off by default; on searches

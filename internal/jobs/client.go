@@ -657,11 +657,12 @@ func registerRealWorkers(workers *river.Workers, pool *pgxpool.Pool, deps Deps) 
 	if deps.ImageVuln != nil {
 		river.AddWorker(workers, &ImageVulnWorker{
 			scanner: deps.ImageVuln, images: deps.Assets, assets: deps.Assets, findings: deps.Findings,
-			cursor: newImageScanCursor(pool), // per-image scan cursor (image_scan_state)
-			bases:  deps.Assets,
-			edges:  deps.Assets,
-			execs:  deps.ImageExecutables,
-			rekey:  rekeyCarryFor(deps),
+			cursor:       newImageScanCursor(pool), // per-image scan cursor (image_scan_state)
+			extractCache: newImageExtractPruner(pool),
+			bases:        deps.Assets,
+			edges:        deps.Assets,
+			execs:        deps.ImageExecutables,
+			rekey:        rekeyCarryFor(deps),
 		})
 	}
 	if deps.driftAnalysisOn() {

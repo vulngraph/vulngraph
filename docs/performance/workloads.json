@@ -4077,9 +4077,11 @@
       "status": "unmeasured",
       "entries": [
         "job:refresh_image_vuln",
+        "module:cmd/graph/worker_image_extract.go",
         "module:internal/jobs/imagevuln.go",
         "module:internal/jobs/imagevuln_coverage.go",
         "module:internal/jobs/imagevuln_cursor.go",
+        "module:internal/jobs/imagevuln_extract_cache.go",
         "module:internal/jobs/imagevuln_prune.go",
         "module:internal/scanner/contentscan/contentscan.go",
         "module:internal/scanner/contentscan/rules.go",
@@ -4092,6 +4094,7 @@
         "module:internal/scanner/imagevuln/commit.go",
         "module:internal/scanner/imagevuln/ecr.go",
         "module:internal/scanner/imagevuln/execset.go",
+        "module:internal/scanner/imagevuln/extract_cache.go",
         "module:internal/scanner/imagevuln/imagevuln.go",
         "module:internal/scanner/imagevuln/layerwalk.go",
         "module:internal/scanner/imagevuln/osv_adapter.go",
@@ -7124,7 +7127,8 @@
         "migration:migrations/postgres/00074_reasoning_cache_reuse_fingerprint.sql",
         "migration:migrations/postgres/00075_finding_supersessions.sql",
         "migration:migrations/postgres/00076_reasoning_cache_queue_priority.sql",
-        "migration:migrations/postgres/00077_intel_feed_state.sql"
+        "migration:migrations/postgres/00077_intel_feed_state.sql",
+        "migration:migrations/postgres/00078_image_extracted_inventories.sql"
       ],
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
     },

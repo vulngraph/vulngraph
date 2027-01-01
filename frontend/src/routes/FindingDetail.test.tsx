@@ -1,5 +1,5 @@
 import { http, HttpResponse } from "msw";
-import { screen, within } from "@testing-library/react";
+import { fireEvent, screen, within } from "@testing-library/react";
 import { expect, test } from "vitest";
 import { server } from "../test/setup";
 import { meHandler } from "../test/handlers";
@@ -373,4 +373,46 @@ test("a loading finding shows a detail skeleton under the back link", async () =
   renderApp("/investigate/findings/slow");
   expect(await screen.findByTestId("detail-skeleton")).toHaveAttribute("aria-busy", "true");
   expect(screen.getByRole("button", { name: /Findings/ })).toBeInTheDocument();
+});
+
+test("shared coverage clauses are available once and admin declarations sit beside unknown fields", async () => {
+  const caveat = "container runtimes have no workload inventory";
+  const known = (text: string) => ({ state: "known", text });
+  const unknown = (text: string) => ({ state: "unknown", text });
+  const where = {
+    kind: "cloud", what: known("affected host"), location: known("account"),
+    running: unknown(`running unknown (${caveat})`), exposure: unknown(`internet unknown (${caveat})`),
+    blast: unknown("blast unmeasured"), origin: unknown("repo unknown"), owner: unknown("owner unknown"),
+    environment: unknown("environment unknown"), fix: known("fix manually"),
+  };
+  server.use(meHandler("admin"), http.get("/api/findings/f1", () => HttpResponse.json({ ...context, where, remediation: "Apply a configuration change" })),
+    http.get("/api/beliefs/f1", () => new HttpResponse(null, { status: 404 })));
+  renderApp("/investigate/findings/f1");
+  expect(await screen.findByRole("heading", { name: "Action Plan" })).toBeInTheDocument();
+  const strip = screen.getByText("Coverage & assumptions (1)").parentElement!;
+  expect(within(strip).getByText(caveat)).toBeInTheDocument();
+  expect(screen.getAllByText(caveat)).toHaveLength(1);
+  expect(screen.getByTestId("where-running")).toHaveAttribute("data-state", "unknown");
+  expect(screen.getByTestId("where-exposure")).toHaveAttribute("data-state", "unknown");
+  expect(within(screen.getByTestId("where-owner")).getByRole("link", { name: "+ Declare owner" })).toHaveAttribute("href", "/settings?sub=ownership");
+  expect(within(screen.getByTestId("where-origin")).getByRole("link", { name: "+ Declare repo" })).toHaveAttribute("href", "/settings?sub=knowledge");
+  expect(within(screen.getByTestId("where-environment")).getByRole("link", { name: "+ Declare env" })).toHaveAttribute("href", "/settings?sub=connectors");
+  fireEvent.click(screen.getByText("Coverage & assumptions (1)"));
+  expect(strip).toHaveAttribute("open");
+  expect(screen.getByRole("link", { name: "Open in Graph →" }).getAttribute("href")).toContain("i-123");
+});
+
+test("a repeated live blast limitation remains accessible once without turning unknown into no", async () => {
+  const reason = "identity policy data-plane access is not modelled";
+  const known = { state: "known", text: "recorded" };
+  const where = { kind: "cloud", what: known, location: known, running: known, exposure: known,
+    blast: { state: "unknown", text: `unknown: ${reason}` }, origin: known, owner: known, environment: known, fix: known };
+  server.use(meHandler("viewer"), http.get("/api/findings/f1", () => HttpResponse.json({ ...context, where, blast: { count: 0, known: false, unmeasured_reason: reason } })),
+    http.get("/api/beliefs/f1", () => new HttpResponse(null, { status: 404 })));
+  renderApp("/investigate/findings/f1");
+  expect(await screen.findByText("Coverage & assumptions (1)")).toBeInTheDocument();
+  expect(screen.getAllByText(reason)).toHaveLength(1);
+  expect(screen.getByTestId("where-blast")).toHaveAttribute("data-state", "unknown");
+  expect(screen.getByText(/Blast radius unmeasured: see Coverage/)).toBeInTheDocument();
+  expect(screen.queryByRole("link", { name: /\+ Declare/ })).not.toBeInTheDocument();
 });

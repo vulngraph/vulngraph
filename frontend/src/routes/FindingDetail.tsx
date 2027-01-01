@@ -1,7 +1,7 @@
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import { ShieldCheck } from "lucide-react";
 import {
-  useAssetLocations, useBelief, useEscalationPaths, useFinding,
+  useAssetLocations, useBelief, useEscalationPaths, useFinding, useIsAdmin,
 } from "../lib/queries";
 import { canAssumeText, detectionRows, emptyBlastText, escalationAnswers, regionRows } from "../lib/findingSignals";
 import { BackLink, Card, DetailSkeleton, ErrorNote, KevBadge, ScoreBadge, SeverityBadge } from "../components/ui";
@@ -25,11 +25,13 @@ import { bandLabel, scoreToBand, shortenId } from "../lib/format";
 import { assetTypeLabel, sourceLabel } from "../lib/labels";
 import type { FindingContext } from "../lib/api";
 import { GraphRetrying } from "../components/GraphRetrying";
+import { FixLocationLine } from "../components/SafetyBadge";
 
 export function FindingDetail() {
   const { id } = useParams({ from: "/investigate/findings/$id" });
   const navigate = useNavigate();
   const q = useFinding(id);
+  const isAdmin = useIsAdmin();
 
   // Hooks must be called unconditionally — before any early return.
   const resourceId = q.data?.resource_id ?? undefined;
@@ -54,6 +56,9 @@ export function FindingDetail() {
   // max_score on the blast assets is the finding rollup; unread, it is not a 0.
   const blastRiskKnown = f.blast.risk_known === true;
   const blastEdges = f.blast.graph_edges ?? [];
+  const caveats = repeatedCoverage(f);
+  const fixLocation = f.impact?.fix_location;
+  const hasFixLocation = fixLocation?.kind === "cloud_console" || (fixLocation?.kind === "source_repo" && !!fixLocation.repo);
 
   return (
     <div>
@@ -63,7 +68,17 @@ export function FindingDetail() {
       <div className="mb-3">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <h1 className="min-w-0 flex-1 basis-64 break-words font-display text-xl text-text">{f.title}</h1>
-          <div className="flex flex-wrap items-center gap-2">
+        </div>
+        <div className="mt-1 text-[11px] text-text-3 wrap-anywhere">{sourceLabel(f.source)} · {f.check_id ?? f.type}</div>
+      </div>
+
+      <section aria-label="Action Plan" className="mb-3 rounded-lg border border-teal/20 bg-surface p-3">
+        <h2 className="mb-1 font-display text-sm text-text">Action Plan</h2>
+        {hasFixLocation && <FixLocationLine fix={fixLocation} className="mb-1" />}
+        {f.code_links_known && f.code_links?.filter((l) => l.source === "iac" && l.file && l.repo === f.impact?.fix_location?.repo).map((l) => <p key={l.finding_id} className="text-[11px] text-text-3">Linked IaC finding: <span className="font-mono text-text-2">{l.repo}/{l.file}{l.line ? `:${l.line}` : ""}</span>{l.resolved ? " (resolved)" : ""}</p>)}
+        {f.remediation && <p className="text-[12px] text-text-2 wrap-anywhere">{f.remediation}</p>}
+        {!f.remediation && !hasFixLocation && <p className="text-[12px] text-text-3">{f.where?.fix.text || "Fix guidance not available."}</p>}
+          <div className="mt-2 flex flex-wrap items-center gap-2">
             <SuppressControl finding={f} />
             <ResolveControl finding={f} />
             {f.resource_id && (
@@ -81,14 +96,15 @@ export function FindingDetail() {
             >
               Ask AI →
             </button>
+            {f.resource_id && <Link to="/investigate/graph" search={{ q: `MATCH (a {id: ${JSON.stringify(f.resource_id)}}) RETURN a`, autorun: "1" }} className="rounded-lg border border-border-subtle px-3 py-1.5 text-[11px] text-teal hover:underline">Open in Graph →</Link>}
           </div>
-        </div>
-        <div className="mt-1 text-[11px] text-text-3 wrap-anywhere">{sourceLabel(f.source)} · {f.check_id ?? f.type}</div>
-      </div>
+      </section>
+
+      {caveats.length > 0 && <details className="mb-3 rounded-lg border border-amber/30 bg-amber/5 px-3 py-2"><summary className="cursor-pointer text-xs text-amber">Coverage &amp; assumptions ({caveats.length})</summary><ul className="mt-2 space-y-1 text-xs text-text-2">{caveats.map((c) => <li key={c}>{c}</li>)}</ul></details>}
 
       {/* Where first: what is affected, where it is, whether it runs, what it
           reaches and where it came from, before any verdict. */}
-      <WhereCard finding={f} className="mb-3" anchors />
+      <WhereCard finding={f} className="mb-3" anchors isAdmin={isAdmin} sharedCaveats={caveats} />
 
       {/* Verdict — severity, KEV, must-fix class at a glance */}
       <div className="mb-4" data-testid="verdict">
@@ -290,10 +306,10 @@ export function FindingDetail() {
                 <div className="text-[11px] text-text-3 mt-1">
                   {empty.tone === "amber" ? (
                     <span className="text-amber" title="The blast-radius walk did not report a measurement — this is not evidence the resource is isolated.">
-                      {empty.text}
+                      {shortCoverage(empty.text, caveats)}
                     </span>
                   ) : (
-                    empty.text
+                    shortCoverage(empty.text, caveats)
                   )}
                 </div>
               );
@@ -333,7 +349,7 @@ export function FindingDetail() {
             </span>
           </div>
           {f.blast.lower_bound && (
-            <p className="mb-2 text-[11px] text-amber">A lower bound: {f.blast.lower_bound_reason}</p>
+            <p className="mb-2 text-[11px] text-amber">A lower bound: {shortCoverage(f.blast.lower_bound_reason ?? "", caveats)}</p>
           )}
           {/* When there are few assets, list them as clickable rows — clearer than a tiny graph */}
           {blastAssets.length > 0 && blastAssets.length <= 3 ? (
@@ -410,6 +426,30 @@ export function FindingDetail() {
       )}
     </div>
   );
+}
+
+// Move only verbatim repeated clauses, never infer that two limitations mean
+// the same thing. The surrounding row and its state stay visible.
+function repeatedCoverage(f: FindingContext): string[] {
+  if (!f.where) return [];
+  const lines = [f.where.location, f.where.running, f.where.exposure, f.where.blast, f.where.origin, f.where.owner, f.where.environment, f.where.fix].map((line) => line.text);
+  const candidates = new Set<string>();
+  for (const text of lines) {
+    if (text.startsWith("unknown: ") && text.length > 28) candidates.add(text.slice(9));
+    for (const match of text.matchAll(/\(([^()]{20,})\)/g)) candidates.add(match[1]);
+    const dash = text.lastIndexOf(" — ");
+    if (dash >= 0 && text.length - dash > 24) candidates.add(text.slice(dash + 3));
+  }
+  const blastReason = f.blast.known === false ? f.blast.unmeasured_reason : f.blast.lower_bound ? f.blast.lower_bound_reason : undefined;
+  if (blastReason && blastReason.length >= 20) candidates.add(blastReason);
+  const occurrences = [...lines, ...(blastReason ? [blastReason] : [])];
+  return [...candidates].filter((c) => occurrences.filter((text) => text.includes(c)).length > 1)
+    .sort((a, b) => b.length - a.length)
+    .filter((c, i, all) => !all.slice(0, i).some((longer) => longer.includes(c)));
+}
+
+function shortCoverage(text: string, caveats: string[]): string {
+  return caveats.reduce((s, caveat) => s.replace(caveat, "see Coverage & assumptions"), text);
 }
 
 // cleanResourceId makes resource IDs human-readable.

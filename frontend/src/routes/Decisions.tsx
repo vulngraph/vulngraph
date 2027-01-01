@@ -17,6 +17,7 @@ import { timeAgo as timeAgoBase, shortenId } from "../lib/format";
 import { findingsListSearch } from "../lib/findingLinks";
 import { BLAST_ZERO_FLOOR } from "../lib/blastFloor";
 import { CONFIDENCE_BAND_TITLE, CONFIDENCE_REASON_META, OUTCOME_META, confidenceText } from "../lib/actions";
+import { CampaignCards } from "../components/CampaignCards";
 
 const timeAgo = (iso?: string) => timeAgoBase(iso, "ago");
 
@@ -94,6 +95,8 @@ export function Decisions() {
   const showAgentWork = hasAgentItems || agentWorkExpanded || agentProposals.isLoading || agentWorkItems.isLoading || agentProposals.isError || agentWorkItems.isError;
 
   const [riskBand, setRiskBand] = useState<RiskFilterBand>("all");
+  const [actionable, setActionable] = useState(false);
+  const [queueViewMode, setQueueViewMode] = useState<"cluster" | "campaign">("cluster");
   const [sortBy, setSortBy] = useState<"risk" | "findings" | "unlocks" | "newest">("risk");
   const [searchQuery, setSearchQuery] = useState("");
 
@@ -180,6 +183,7 @@ export function Decisions() {
   };
 
   let filteredQueue = queueItems;
+  if (actionable) filteredQueue = filteredQueue.filter((q) => getRiskBand(q) === "unscored" || q.worst_score >= 61);
   if (riskBand !== "all") {
     filteredQueue = filteredQueue.filter((q) => getRiskBand(q) === riskBand);
   }
@@ -195,6 +199,8 @@ export function Decisions() {
   }
 
   const scanWindowIncomplete = scanCursors.length > 1 || Boolean(queue.data?.truncated || queue.data?.total_lower_bound || queue.data?.next_scan_cursor) || (queue.data?.decisions_read ?? 0) < (queue.data?.decisions_total ?? 0);
+  const highCount = queueItems.filter((q) => getRiskBand(q) !== "unscored" && q.worst_score >= 61).length;
+  const lowCount = queueItems.filter((q) => getRiskBand(q) !== "unscored" && q.worst_score < 61).length;
   // Keep pattern members in the same safety tier, but rank groups and individual
   // clusters together across tiers according to the selected metric.
   const sortedQueue = tierQueue(filteredQueue).flatMap(({ grouped, singles }) => [
@@ -287,6 +293,11 @@ export function Decisions() {
           )}
 
           {/* Triage toolbar */}
+          {!queue.isLoading && !queue.isError && !actionable && lowCount > 3 * highCount && lowCount > 0 && (
+            <button type="button" onClick={() => { setActionable(true); setRiskBand("all"); }} className="mb-3 w-full rounded-lg border border-teal/30 bg-teal/5 px-3 py-2 text-left text-xs text-teal">
+              Focus on {highCount} high-risk (61+) · hide {lowCount} medium/low{scanWindowIncomplete ? " in this scan window" : ""} →
+            </button>
+          )}
           <div className="mb-4 space-y-3 rounded-lg border border-border-subtle bg-surface-2 p-3">
             {/* Row 1: Instant search + Sort selector */}
             <div className="flex flex-wrap items-center justify-between gap-3">
@@ -348,17 +359,18 @@ export function Decisions() {
                     <button
                       key={b.id}
                       type="button"
-                      onClick={() => setRiskBand(b.id)}
+                      onClick={() => { setRiskBand(b.id); setActionable(false); }}
                       className={`rounded px-2 py-0.5 text-[11px] font-medium transition-colors ${
                         active
                           ? "bg-surface-3 text-text border border-border"
                           : "text-text-3 hover:text-text-2"
                       }`}
                     >
-                      {b.label} <span className="tabular-nums opacity-70">({b.count})</span>
+                      {b.label} <span className="tabular-nums opacity-70">({queue.isError ? "unread" : queue.isLoading ? "—" : b.count})</span>
                     </button>
                   );
                 })}
+                <button type="button" aria-pressed={actionable} onClick={() => { setActionable(!actionable); setRiskBand("all"); }} className="rounded border border-border-subtle px-2 py-0.5 text-[11px] text-teal hover:bg-surface-3">{actionable ? "Show all" : "Actionable (61+)"}</button>
               </div>
 
               {/* Action class pills alongside them */}
@@ -398,6 +410,13 @@ export function Decisions() {
                   {showLegend ? "hide" : "what do these mean?"}
                 </button>
               </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 text-[11px] text-text-3">
+              <span>View:</span>
+              <button type="button" aria-pressed={queueViewMode === "cluster"} onClick={() => setQueueViewMode("cluster")} className={queueViewMode === "cluster" ? "text-teal" : "hover:text-text"}>By cluster</button>
+              <button type="button" aria-pressed={queueViewMode === "campaign"} onClick={() => setQueueViewMode("campaign")} className={queueViewMode === "campaign" ? "text-teal" : "hover:text-text"}>By campaign</button>
+              {actionable && <span>Unscored clusters remain visible.</span>}
             </div>
 
             {showLegend && (
@@ -442,7 +461,7 @@ export function Decisions() {
                 <p>No decisions match the current risk band or search query{scanWindowIncomplete ? " in this scan window" : ""}.</p>
                 <button
                   type="button"
-                  onClick={() => { setRiskBand("all"); setSearchQuery(""); }}
+                  onClick={() => { setRiskBand("all"); setActionable(false); setSearchQuery(""); }}
                   className="text-[11px] text-teal hover:underline"
                 >
                   Clear filters
@@ -451,7 +470,7 @@ export function Decisions() {
             )}
             {sortedQueue.length > 0 && (
               <div className="space-y-5">
-                {sortedQueue.map(({ group, isGroup }) => isGroup ? (
+                {queueViewMode === "campaign" ? <CampaignCards items={sortedQueue.flatMap(({ group }) => group)} isAdmin={isAdmin} incomplete={scanWindowIncomplete} /> : sortedQueue.map(({ group, isGroup }) => isGroup ? (
                   <PatternGroupCard key={group.map((q) => q.cluster_key).join("::")} group={group} isAdmin={isAdmin} />
                 ) : (
                   <QueueCard key={group[0].cluster_key} item={group[0]} isAdmin={isAdmin} />

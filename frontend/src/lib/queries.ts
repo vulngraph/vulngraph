@@ -606,10 +606,11 @@ export function useImportClaims() {
 // Where agents keep asking for an asset's fix location and nothing answers. A
 // failed read is an error; suggestions_known false means a gap without a
 // suggestion says nothing.
-export function useKnowledgeGaps() {
+export function useKnowledgeGaps(enabled = true) {
   return useQuery({
     queryKey: ["notes", "gaps"],
     queryFn: () => api.get<NoteGaps>("/api/notes/gaps"),
+    enabled,
   });
 }
 
@@ -622,10 +623,11 @@ export function useOwnerSettings() {
   return useQuery({ queryKey: ["owner-settings"], queryFn: () => api.get<OwnerSettings>("/api/settings/ownership") });
 }
 
-export function useOwnerKeySuggestions() {
+export function useOwnerKeySuggestions(enabled = true) {
   return useQuery({
     queryKey: ["owner-settings", "suggestions"],
     queryFn: () => api.get<OwnerKeySuggestions>("/api/settings/ownership/suggestions"),
+    enabled,
   });
 }
 

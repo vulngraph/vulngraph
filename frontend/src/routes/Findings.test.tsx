@@ -43,6 +43,20 @@ const sampleFinding = {
   detected_at: "2026-06-10T00:00:00Z",
 };
 
+test("keyboard navigation opens the active flat finding without intercepting search", async () => {
+  server.use(meHandler("viewer"), http.get("/api/findings/summary", () => HttpResponse.json(emptySummary)),
+    http.get("/api/findings", () => HttpResponse.json({ items: [sampleFinding], next_cursor: "" })));
+  renderApp("/investigate/findings?view=all&grouped=false");
+  const row = (await screen.findByText(sampleFinding.title)).closest("tr")!;
+  const search = screen.getByPlaceholderText("search findings…");
+  fireEvent.keyDown(search, { key: "j" });
+  expect(row).not.toHaveClass("ring-1");
+  fireEvent.keyDown(document.body, { key: "j" });
+  expect(row).toHaveClass("ring-1");
+  fireEvent.keyDown(document.body, { key: "Enter" });
+  expect(await screen.findByRole("dialog")).toBeInTheDocument();
+});
+
 const sampleCluster = {
   check_id: "aws-public-ip",
   title: "EC2 instance has a public IP",

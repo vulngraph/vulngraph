@@ -1,6 +1,7 @@
 import { http, HttpResponse } from "msw";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
+import { CYPHER_EXAMPLES } from "../../lib/queryLibrary";
 import { server } from "../../test/setup";
 import { meHandler } from "../../test/handlers";
 import { renderApp } from "../../test/render";
@@ -102,4 +103,35 @@ test("? lists the shortcuts, and page keys do nothing while it is open", async (
   expect(screen.queryByRole("dialog", { name: "Keyboard shortcuts" })).not.toBeInTheDocument();
   fireEvent.keyDown(document.body, { key: "h" });
   await waitFor(() => expect(router.state.location.pathname).toBe("/home"));
+});
+
+test("asks the assistant with the trimmed text", async () => {
+  server.use(...searchHandlers([]));
+  renderApp(QUIET_PAGE);
+  await signedIn();
+  const listener = vi.fn();
+  window.addEventListener("graph:chat-open", listener);
+  fireEvent.keyDown(window, { key: "k", metaKey: true });
+  const dialog = await screen.findByRole("dialog", { name: "Search" });
+  fireEvent.change(within(dialog).getByRole("textbox"), { target: { value: "  investigate this  " } });
+  fireEvent.click(within(dialog).getByRole("option", { name: "Ask Vulngraph AI: investigate this" }));
+  expect(screen.queryByRole("dialog", { name: "Search" })).not.toBeInTheDocument();
+  expect(listener).toHaveBeenCalledOnce();
+  expect((listener.mock.calls[0][0] as CustomEvent).detail).toEqual({ message: "investigate this", wide: true });
+  window.removeEventListener("graph:chat-open", listener);
+});
+
+test("opens a matching built-in graph query with autorun", async () => {
+  server.use(...searchHandlers([]));
+  const { router } = renderApp(QUIET_PAGE);
+  await signedIn();
+  fireEvent.keyDown(window, { key: "k", metaKey: true });
+  const dialog = await screen.findByRole("dialog", { name: "Search" });
+  const example = CYPHER_EXAMPLES.find((q) => q.id === "privesc-chains")!;
+  fireEvent.change(within(dialog).getByRole("textbox"), { target: { value: "privesc" } });
+  const group = within(dialog).getByRole("group", { name: "Graph Queries" });
+  expect((await within(group).findAllByRole("option")).length).toBeLessThanOrEqual(4);
+  fireEvent.click(within(group).getByRole("option", { name: new RegExp(example.label) }));
+  await waitFor(() => expect(router.state.location.pathname).toBe("/investigate/graph"));
+  expect(router.state.location.search).toMatchObject({ q: example.cypher, autorun: "1" });
 });

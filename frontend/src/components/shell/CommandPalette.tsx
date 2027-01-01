@@ -4,6 +4,7 @@ import { Search } from "lucide-react";
 import { MIN_FINDING_SEARCH, useSearchAssets, useSearchFindings } from "../../lib/queries";
 import { ScoreBadge, Skeleton } from "../ui";
 import { NAV_GROUPS, type NavItem } from "./navItems";
+import type { CypherExample } from "../../lib/queryLibrary";
 
 // One row the palette can open.
 type Hit = {
@@ -49,9 +50,22 @@ export function CommandPalette({ isAdmin, onClose }: { isAdmin: boolean; onClose
   const navigate = useNavigate();
   const [text, setText] = useState("");
   const [active, setActive] = useState(0);
+  const [graphMatches, setGraphMatches] = useState<{ term: string; items: CypherExample[]; failed?: boolean }>({ term: "", items: [] });
   const inputRef = useRef<HTMLInputElement>(null);
   const term = useDebounced(text.trim(), 180);
   const searching = [...term].length >= MIN_FINDING_SEARCH;
+
+  // Keep the Cypher catalogue out of the shell's initial bundle. Load it only
+  // when the palette has enough text to offer graph queries.
+  useEffect(() => {
+    const query = text.trim();
+    if ([...query].length < 3) return;
+    let cancelled = false;
+    void import("../../lib/searchQueryLibrary").then(({ searchQueryLibrary }) => {
+      if (!cancelled) setGraphMatches({ term: query, items: searchQueryLibrary(query).slice(0, 4) });
+    }).catch(() => { if (!cancelled) setGraphMatches({ term: query, items: [], failed: true }); });
+    return () => { cancelled = true; };
+  }, [text]);
 
   const findings = useSearchFindings(searching ? term : "");
   const resources = useSearchAssets(searching ? term : "", "resource");
@@ -78,7 +92,8 @@ export function CommandPalette({ isAdmin, onClose }: { isAdmin: boolean; onClose
         ),
       },
     ];
-    if (!searching) return out;
+    const trimmed = text.trim();
+    if (searching) {
     out.push({
       title: "Findings",
       pending: findings.isFetching && !findings.data,
@@ -104,12 +119,23 @@ export function CommandPalette({ isAdmin, onClose }: { isAdmin: boolean; onClose
         })),
       });
     }
+    }
+    if ([...trimmed].length >= 3) {
+      out.push({ title: "Graph Queries", pending: graphMatches.term !== trimmed, failed: graphMatches.term === trimmed && graphMatches.failed, hits: (graphMatches.term === trimmed ? graphMatches.items : []).map((q) => ({
+        key: `query:${q.id}`, label: q.label, detail: q.category,
+        go: open(() => void navigate({ to: "/investigate/graph", search: { q: q.cypher, autorun: "1" } })),
+      })) });
+      out.push({ title: "Assistant", hits: [{
+        key: "ask-ai", label: `Ask Vulngraph AI: ${trimmed}`,
+        go: open(() => window.dispatchEvent(new CustomEvent("graph:chat-open", { detail: { message: trimmed, wide: true } }))),
+      }] });
+    }
     return out;
-  }, [text, isAdmin, searching, findings, resources, repos, navigate, onClose]);
+  }, [text, isAdmin, searching, findings, resources, repos, navigate, onClose, graphMatches]);
 
   const flat = sections.flatMap((s) => s.hits);
   const current = Math.min(active, Math.max(flat.length - 1, 0));
-  useEffect(() => setActive(0), [term]);
+  useEffect(() => setActive(0), [text]);
 
   function onKeyDown(e: React.KeyboardEvent) {
     if (e.key === "Escape") {

@@ -10,6 +10,9 @@ import {
 } from "@tanstack/react-router";
 import { AppShell } from "./components/AppShell";
 import { prefetchAsset, prefetchFinding } from "./lib/queries";
+import { api, type AssetPage } from "./lib/api";
+import { assetViewQuery, parseAssetView } from "./lib/assetListParams";
+import { graphReadRetry } from "./lib/queryClient";
 import { NotFound } from "./routes/NotFound";
 
 // Every page is its own chunk, so the first load fetches the shell and the
@@ -49,7 +52,50 @@ function route<const P extends string>(
   component: RouteComponent,
   parent: { id: string } = rootRoute,
 ) {
-  return createRoute({ getParentRoute: () => parent as typeof rootRoute, path, component });
+  return createRoute({ getParentRoute: () => parent as typeof rootRoute, path, component, loader: ({ context, location, preload }) => {
+    if (!preload) return;
+    warmRoute(context.queryClient, path, location.search as Record<string, unknown>);
+  } });
+}
+
+// These keys and endpoints mirror the page hooks. Warm only the default read;
+// filtered pages retain their own cache keys and fetch their own data.
+const ROUTE_READS: Record<string, { key: unknown[]; url: string; staleTime?: number }> = {
+  "/home": { key: ["finding-summary"], url: "/api/findings/summary" },
+  "/findings": { key: ["finding-summary"], url: "/api/findings/summary" },
+  "/decisions": { key: ["queue", "list", "", ""], url: "/api/queue" },
+  "/compliance": { key: ["compliance"], url: "/api/compliance", staleTime: 120_000 },
+  "/drift": { key: ["drift-view", "/api/drift/view?since=24h&limit=50"], url: "/api/drift/view?since=24h&limit=50", staleTime: 60_000 },
+  "/identity": { key: ["identity-census"], url: "/api/identity/summary" },
+  "/dspm": { key: ["dspm-summary"], url: "/api/dspm/summary", staleTime: 120_000 },
+  "/cost": { key: ["cost-summary"], url: "/api/cost/summary", staleTime: 300_000 },
+};
+
+function warmRoute(client: QueryClient, path: string, search: Record<string, unknown>) {
+  if (path === "/drift" && Object.keys(search).length) return;
+  const view = path === "/assets" ? parseAssetView(search) : undefined;
+  const read = view ? {
+    key: ["asset-facets", view.kind],
+    url: view.kind ? `/api/assets/facets?kind=${encodeURIComponent(view.kind)}` : "/api/assets/facets",
+    staleTime: 60_000,
+  } : ROUTE_READS[path];
+  if (!read) return;
+  const staleTime = read.staleTime ?? 30_000;
+  client.setQueryDefaults(read.key, { staleTime });
+  void client.prefetchQuery({ queryKey: read.key, queryFn: () => api.get(read.url), staleTime, ...(path === "/dspm" ? graphReadRetry : {}) });
+  if (view) {
+    const base = assetViewQuery(view).toString();
+    client.setQueryDefaults(["asset-list", base], { staleTime: 30_000 });
+    void client.prefetchInfiniteQuery({
+      queryKey: ["asset-list", base], initialPageParam: "", staleTime: 30_000,
+      queryFn: ({ pageParam }) => {
+        const params = new URLSearchParams(base);
+        if (pageParam) params.set("cursor", pageParam);
+        return api.get<AssetPage>(`/api/assets?${params}`);
+      },
+      getNextPageParam: (last) => last.next_cursor || undefined,
+    });
+  }
 }
 
 // Redirect bare "/" to "/home".
@@ -148,7 +194,10 @@ const investigateRoute = createRoute({
 });
 
 function investigateChild<const P extends string>(path: P, component: RouteComponent) {
-  return createRoute({ getParentRoute: () => investigateRoute, path, component });
+  return createRoute({ getParentRoute: () => investigateRoute, path, component, loader: ({ context, location, preload }) => {
+    if (!preload) return;
+    warmRoute(context.queryClient, path, location.search as Record<string, unknown>);
+  } });
 }
 
 // Hovering or focusing a link to a detail page (defaultPreload "intent")

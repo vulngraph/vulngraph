@@ -387,8 +387,9 @@ func newMuxWithReadCaches(h Handlers, caches *readCaches) *http.ServeMux {
 		mux.HandleFunc("POST /api/decisions/{id}/refine", authH.RequireAuth(auth.RequireRole(auth.RoleAdmin, llm(h.Refine.Refine))))
 	}
 
-	mux.HandleFunc("GET /api/queue", authH.RequireAuth(cachedRead(caches.queue, h.Govern.Queue)))
-	mux.HandleFunc("GET /api/queue/summary", authH.RequireAuth(cachedRead(caches.queue, h.Govern.QueueSummary)))
+	// Queue reads must reflect out-of-band worker writes immediately (no TTL cache).
+	mux.HandleFunc("GET /api/queue", authH.RequireAuth(h.Govern.Queue))
+	mux.HandleFunc("GET /api/queue/summary", authH.RequireAuth(h.Govern.QueueSummary))
 	mux.HandleFunc("POST /api/queue/resolve", authH.RequireAuth(authH.RequireSession(auth.RequireRole(auth.RoleAdmin, invalidateAfter(h.Govern.Resolve, caches.queue, caches.findings)))))
 	// JIT email-link endpoints — NOT session-authed; the HMAC token is the credential.
 	// GET renders a confirmation page only (safe against link prefetch); the POST

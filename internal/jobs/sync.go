@@ -254,6 +254,7 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 	if deferral := syncDeferral(ctx, runErr); deferral != nil {
 		return deferredSync(ctx, c.ID, deferral)
 	}
+	collectionPartial := res.Partial
 	// What was read is written in a window of its own (sync_window.go).
 	ctx, window := openWriteWindow(ctx, time.Now())
 	defer window.close()
@@ -687,6 +688,9 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 	runErr = window.name(ctx, syncOutcome(ctx, runErr))
 	if deferral := syncDeferral(ctx, runErr); deferral != nil {
 		return deferredSync(ctx, c.ID, deferral)
+	}
+	if runErr == nil {
+		w.reconcileEKSChildren(ctx, logger, c, res, collectionPartial)
 	}
 	// Only a sync whose writes all landed moves its scopes' read times: one
 	// that failed reads the same scopes first again (sweepOrder).

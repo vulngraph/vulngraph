@@ -48,6 +48,9 @@ func validateOptionalExternalID(ext string) error {
 // validateOrgConfig checks an aws_org config beyond key presence: a value
 // AWS would reject fails here, at create, instead of on every discovery.
 func validateOrgConfig(cfg map[string]string) error {
+	if err := validateEKSDiscoveryConfig(cfg); err != nil {
+		return err
+	}
 	hasKeys := cfg["aws_access_key_id"] != "" || cfg["aws_secret_access_key"] != ""
 	switch cfg[OrgKeyHubAuth] {
 	case "", HubAuthAmbient:
@@ -139,6 +142,11 @@ func childConfig(org Connector, accountID string) map[string]string {
 		"role_arn":             roleARNIn(org.Config[OrgKeyManagementRoleARN], accountID, memberRoleName(org.Config)),
 		"region":               orgRegion(org.Config),
 		"aws_account_id":       accountID,
+	}
+	for _, k := range []string{ConfigKeyDiscoverEKS, ConfigKeyEKSEndpointAllowCIDRs} {
+		if v := org.Config[k]; v != "" {
+			cfg[k] = v
+		}
 	}
 	if r := org.Config[OrgKeyRegions]; r != "" {
 		cfg["regions"] = r

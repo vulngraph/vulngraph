@@ -434,6 +434,8 @@ key and the route:
   snapshots of, VM disks.
 - `PUT /api/connectors/{id}/environment`: a key cannot declare a production account
   non-production, which would lift production caution from its assets.
+- `PUT /api/connectors/{id}/eks-discovery`: a key cannot enable or change EKS cluster
+  discovery or private API-endpoint CIDR allowlists on an AWS connector.
 - `PUT /api/policy`: a key cannot loosen the approval policy.
 - `PUT /api/settings/ownership`: a key cannot change the owner tag keys or the owner alias groups,
   which rename the owner every finding is routed and alerted to.
@@ -1007,6 +1009,7 @@ command) logs `AUDIT WRITE FAILED` at error level: alert on that line. The
 | `connector.mode_change` | `connector` | every `PUT /api/connectors/{id}/mode` that finds the connector, including a set to the mode it already had | `before`, `after` (`read_only` / `read_write`), read under the row lock of the update |
 | `connector.disk_scan_change` | `connector` | every `PUT /api/connectors/{id}/disk-scan` that changes the mode | `before`, `after` (`off` / `existing_snapshots` / `create_snapshots`), `role` (the disk-scan principal's identifier), `actor`, `at` |
 | `connector.environment_change` | `connector` | every `PUT /api/connectors/{id}/environment` that finds the connector | `before`, `after` (each `environment` and `accounts`), read under the row lock of the update |
+| `connector.eks_discovery_change` | `connector` | every `PUT /api/connectors/{id}/eks-discovery` that updates an AWS connector | `before`, `after` (each `enabled` and `allow_cidrs`), `by`, `at` |
 | `connector.delete` | `connector` | `DELETE /api/connectors/{id}` | `type`, `name`, `mode`, `children_disabled` (an `aws_org` connector's children) |
 | `connector.purge` | `connector` | `POST /api/connectors/{id}/purge` finished | `type`, `name`, `accounts`, `assets_deleted`, `findings_resolved`, `edges_deleted` |
 | `connector.purge_failed` | `connector` | a purge stopped part way | the same, counting what it had already removed, plus `error` |

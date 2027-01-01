@@ -162,6 +162,36 @@ components:
           '403': { $ref: '../openapi.yaml#/components/responses/Forbidden' }
           '404': { $ref: '../openapi.yaml#/components/responses/NotFound' }
 
+    setConnectorEKSDiscovery:
+      put:
+        operationId: setConnectorEKSDiscovery
+        tags: [connectors]
+        summary: Enable or disable automatic EKS discovery on an existing AWS connector (admin only)
+        description: >
+          Updates discover_eks and eks_endpoint_allow_cidrs on an AWS connector without modifying
+          credentials or other config keys. Session-only: a request authenticated with an API key
+          is refused (403) before the body is read.
+        parameters: [ { $ref: '../openapi.yaml#/components/parameters/IdPath' } ]
+        requestBody:
+          required: true
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [enabled]
+                properties:
+                  enabled: { type: boolean }
+                  eks_endpoint_allow_cidrs:
+                    type: string
+                    description: Comma-separated CIDR prefixes or IPs allowed for private EKS API endpoints; empty clears the allowlist.
+        responses:
+          '204': { description: EKS discovery settings stored. }
+          '400': { $ref: '../openapi.yaml#/components/responses/BadRequest' }
+          '401': { $ref: '../openapi.yaml#/components/responses/Unauthorized' }
+          '403': { $ref: '../openapi.yaml#/components/responses/Forbidden' }
+          '404': { $ref: '../openapi.yaml#/components/responses/NotFound' }
+
     orgAccounts:
       get:
         operationId: listOrgAccounts
@@ -392,6 +422,9 @@ components:
         scope_reads_total: { type: integer, description: 'How many scopes have been read in full; scope_reads lists the oldest of them.' }
         scope_reads_unknown: { type: boolean, description: 'The scope reads could not be read; not the same as none.' }
         account_id: { type: string, description: 'On the list, the AWS account an enabled AWS connector reads. Absent for other connectors.' }
+        aws_connector_id: { type: string, description: 'AWS connector that manages this EKS child, on the list.' }
+        discover_eks: { type: boolean, description: 'Whether automatic EKS cluster discovery is enabled for this AWS connector.' }
+        eks_endpoint_allow_cidrs: { type: string, description: 'Comma-separated CIDR prefixes allowed for private EKS API endpoints on discovered EKS children.' }
         account_unknown: { type: boolean, description: 'On the list, an enabled AWS connector whose account could not be resolved (the lookup failed or its config names none): unknown, not none.' }
         excluded_regions:
           type: array

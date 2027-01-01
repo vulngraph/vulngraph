@@ -508,6 +508,7 @@ func newMuxWithReadCaches(h Handlers, caches *readCaches) *http.ServeMux {
 	mux.HandleFunc("POST /api/connectors/{id}/sync", authH.RequireAuth(auth.RequireRole(auth.RoleAdmin, invalidateAfter(h.Connector.TriggerSync, caches.queue, caches.findings, caches.compliance, caches.cost))))
 	mux.HandleFunc("PUT /api/connectors/{id}/mode", authH.RequireAuth(authH.RequireSession(auth.RequireRole(auth.RoleAdmin, invalidateAfter(h.Connector.SetMode, caches.queue, caches.findings, caches.compliance, caches.cost)))))
 	mux.HandleFunc("PUT /api/connectors/{id}/environment", authH.RequireAuth(authH.RequireSession(auth.RequireRole(auth.RoleAdmin, invalidateAfter(h.Connector.SetEnvironment, caches.queue, caches.findings, caches.compliance, caches.cost)))))
+	mux.HandleFunc("PUT /api/connectors/{id}/eks-discovery", authH.RequireAuth(authH.RequireSession(auth.RequireRole(auth.RoleAdmin, invalidateAfter(h.Connector.SetEKSDiscovery, caches.queue, caches.findings, caches.compliance, caches.cost)))))
 	mux.HandleFunc("GET /api/connectors/{id}/org-accounts", authH.RequireAuth(h.Connector.OrgAccounts))
 	// Admin-only although it writes nothing: it makes live AWS calls with the
 	// org connector's credential.

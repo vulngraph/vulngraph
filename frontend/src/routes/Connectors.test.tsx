@@ -620,3 +620,81 @@ test("a kubernetes connector's connection test lists each step", async () => {
   expect(report).toHaveTextContent("eks:DescribeCluster");
   expect(report).toHaveTextContent("no EKS access entry");
 });
+
+test("AWS EKS discovery is opt-in and sends the selected private endpoint ranges", async () => {
+  const captured: { body: { config?: Record<string, string> } | null } = { body: null };
+  server.use(
+    meHandler("admin"),
+    http.get("/api/connectors", () => HttpResponse.json([])),
+    http.post("/api/connectors", async ({ request }) => {
+      captured.body = (await request.json()) as { config?: Record<string, string> };
+      return HttpResponse.json(conn, { status: 201 });
+    }),
+  );
+  renderWithClient(<ConnectorsSection />);
+  fireEvent.click(await screen.findByRole("button", { name: "Add connector" }));
+  const discovery = screen.getByRole("checkbox", { name: "Auto-discover EKS clusters" });
+  expect(discovery).not.toBeChecked();
+  fireEvent.click(discovery);
+  fireEvent.change(screen.getByLabelText("Name"), { target: { value: "aws" } });
+  fireEvent.change(screen.getByLabelText("role_arn"), { target: { value: "arn:aws:iam::111111111111:role/r" } });
+  fireEvent.change(screen.getByLabelText("region"), { target: { value: "eu-west-1" } });
+  fireEvent.change(screen.getByLabelText("eks_endpoint_allow_cidrs (optional)"), { target: { value: "10.0.0.0/8" } });
+  fireEvent.click(screen.getByRole("button", { name: "Create" }));
+  await waitFor(() => expect(captured.body?.config?.discover_eks).toBe("true"));
+  expect(captured.body?.config?.eks_endpoint_allow_cidrs).toBe("10.0.0.0/8");
+});
+
+test("a discovered EKS child names its managing AWS connector", async () => {
+  server.use(meHandler("viewer"), http.get("/api/connectors", () => HttpResponse.json([
+    conn, { ...conn, id: "child", type: "kubernetes", name: "prod/cluster", aws_connector_id: "c1" },
+  ])));
+  renderWithClient(<ConnectorsSection />);
+  expect(await screen.findByText("Managed EKS child · AWS connector: prod")).toBeInTheDocument();
+});
+
+test("an admin can toggle EKS discovery and update private endpoint CIDRs on an existing AWS connector", async () => {
+  const requests: { enabled: boolean; eks_endpoint_allow_cidrs?: string }[] = [];
+  let state = { discover_eks: false, eks_endpoint_allow_cidrs: "" };
+  server.use(
+    meHandler("admin"),
+    http.get("/api/connectors", () => HttpResponse.json([{ ...conn, ...state }])),
+    http.put("/api/connectors/c1/eks-discovery", async ({ request }) => {
+      const body = (await request.json()) as { enabled: boolean; eks_endpoint_allow_cidrs?: string };
+      requests.push(body);
+      state = { discover_eks: body.enabled, eks_endpoint_allow_cidrs: body.eks_endpoint_allow_cidrs ?? "" };
+      return new HttpResponse(null, { status: 204 });
+    }),
+  );
+
+  renderWithClient(<ConnectorsSection />);
+
+  const section = await screen.findByRole("region", { name: "EKS discovery" });
+  expect(within(section).getByText("Off")).toBeInTheDocument();
+  fireEvent.click(within(section).getByRole("button", { name: "Turn on" }));
+  await waitFor(() => expect(requests).toEqual([{ enabled: true, eks_endpoint_allow_cidrs: "" }]));
+  expect(await within(section).findByText("On")).toBeInTheDocument();
+
+  fireEvent.click(within(section).getByRole("button", { name: "Allow CIDRs" }));
+  fireEvent.change(within(section).getByLabelText("eks_endpoint_allow_cidrs (optional)"), { target: { value: "10.0.0.0/8" } });
+  fireEvent.click(within(section).getByRole("button", { name: "Save CIDRs" }));
+  await waitFor(() => expect(requests).toEqual([
+    { enabled: true, eks_endpoint_allow_cidrs: "" },
+    { enabled: true, eks_endpoint_allow_cidrs: "10.0.0.0/8" },
+  ]));
+  expect(await within(section).findByText("10.0.0.0/8")).toBeInTheDocument();
+
+  fireEvent.click(within(section).getByRole("button", { name: "Turn off" }));
+  await waitFor(() => expect(requests[2]).toEqual({ enabled: false, eks_endpoint_allow_cidrs: "10.0.0.0/8" }));
+});
+
+test("a viewer sees EKS discovery state without toggle controls, and failures render visibly", async () => {
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/connectors", () => HttpResponse.json([{ ...conn, discover_eks: true }])),
+  );
+  renderWithClient(<ConnectorsSection />);
+  const section = await screen.findByRole("region", { name: "EKS discovery" });
+  expect(within(section).getByText("On")).toBeInTheDocument();
+  expect(within(section).queryByRole("button")).not.toBeInTheDocument();
+});

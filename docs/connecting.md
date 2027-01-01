@@ -826,3 +826,7 @@ For GCP Pub/Sub, Azure Event Grid or another trusted event consumer, see the [co
 - A missing permission is reported as **unknown**, never as passing, so a thin result usually means a missing
   grant. Compare the connector's error against the permission reference for that provider.
 - To check an account from the command line before you install anything, use [quick scan](quick-scan.md).
+
+### Automatic EKS discovery
+
+An AWS connector can set `discover_eks` to `true` (default: `false`), or toggle it later from the connector card (`PUT /api/connectors/{id}/eks-discovery`). It creates read-only Kubernetes EKS child connectors for discovered clusters; existing Kubernetes connectors keep their scopes. The child stores an `aws_connector_id` reference and uses the AWS connector's credentials in memory, not a stored copy; discovery manages this reference. For private API endpoints, set `eks_endpoint_allow_cidrs` to the comma-separated CIDR prefixes the worker may reach. An EKS access entry (for example AmazonEKSAdminViewPolicy) and network access to the API server are required. A complete listing disables a child whose cluster disappeared; incomplete listings never do. AWS organization connectors accept the same settings and pass them to their account connectors.

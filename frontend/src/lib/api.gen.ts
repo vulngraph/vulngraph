@@ -2486,6 +2486,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/connectors/{id}/eks-discovery": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Enable or disable automatic EKS discovery on an existing AWS connector (admin only)
+         * @description Updates discover_eks and eks_endpoint_allow_cidrs on an AWS connector without modifying credentials or other config keys. Session-only: a request authenticated with an API key is refused (403) before the body is read.
+         */
+        put: operations["setConnectorEKSDiscovery"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/connectors/{id}/disk-scan": {
         parameters: {
             query?: never;
@@ -7096,6 +7116,12 @@ export interface components {
             scope_reads_unknown?: boolean;
             /** @description On the list, the AWS account an enabled AWS connector reads. Absent for other connectors. */
             account_id?: string;
+            /** @description AWS connector that manages this EKS child, on the list. */
+            aws_connector_id?: string;
+            /** @description Whether automatic EKS cluster discovery is enabled for this AWS connector. */
+            discover_eks?: boolean;
+            /** @description Comma-separated CIDR prefixes allowed for private EKS API endpoints on discovered EKS children. */
+            eks_endpoint_allow_cidrs?: string;
             /** @description On the list, an enabled AWS connector whose account could not be resolved (the lookup failed or its config names none): unknown, not none. */
             account_unknown?: boolean;
             /** @description AWS regions an admin excluded (the excluded_regions config key, a comma-separated list of region names, also accepted on an aws_org connector for its accounts): not collected, a known coverage gap Posture names. Inventory read there before stays as last known and is not retired, and its findings do not fail a control. */
@@ -12216,6 +12242,38 @@ export interface operations {
         };
         responses: {
             /** @description Declaration stored. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    setConnectorEKSDiscovery: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["IdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    enabled: boolean;
+                    /** @description Comma-separated CIDR prefixes or IPs allowed for private EKS API endpoints; empty clears the allowlist. */
+                    eks_endpoint_allow_cidrs?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description EKS discovery settings stored. */
             204: {
                 headers: {
                     [name: string]: unknown;

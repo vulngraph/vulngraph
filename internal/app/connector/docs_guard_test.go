@@ -75,3 +75,11 @@ func TestEveryConnectorTypeIsDocumented(t *testing.T) {
 		require.Truef(t, documented, "docs/connecting.md has no heading for %s (connector type %q)", name, typ)
 	}
 }
+
+func TestEKSDiscoveryKeysDocumented(t *testing.T) {
+	guide, err := os.ReadFile("../../../docs/connecting.md")
+	require.NoError(t, err)
+	for _, key := range []string{ConfigKeyDiscoverEKS, ConfigKeyEKSEndpointAllowCIDRs, ChildKeyAWSConnectorID} {
+		require.Contains(t, string(guide), key)
+	}
+}

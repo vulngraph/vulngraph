@@ -12,6 +12,7 @@ import {
   useCreateConnector,
   useDeleteConnector,
   useIsAdmin,
+  useSetConnectorEKSDiscovery,
   useSetConnectorMode,
   useSyncConnector,
 } from "../lib/queries";
@@ -94,7 +95,7 @@ export function ConnectorsSection() {
         <div className="max-h-[600px] overflow-y-auto rounded-lg pr-1 [scrollbar-width:thin]">
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
             {shown.map((c) => (
-              <ConnectorCard key={c.id} connector={c} isAdmin={isAdmin} />
+              <ConnectorCard key={c.id} connector={c} isAdmin={isAdmin} parentName={all.find((parent) => parent.id === c.aws_connector_id)?.name} />
             ))}
           </div>
         </div>
@@ -204,7 +205,7 @@ function fieldControlKind(key: string): "textarea" | "password" | "text" {
   return "text";
 }
 
-function ConnectorCard({ connector: c, isAdmin }: { connector: Connector; isAdmin: boolean }) {
+function ConnectorCard({ connector: c, isAdmin, parentName }: { connector: Connector; isAdmin: boolean; parentName?: string }) {
   const sync = useSyncConnector();
   const del = useDeleteConnector();
   const setMode = useSetConnectorMode();
@@ -242,6 +243,7 @@ function ConnectorCard({ connector: c, isAdmin }: { connector: Connector; isAdmi
           </span>
         </div>
       </div>
+      {c.aws_connector_id && <p className="mt-2 text-[11px] text-text-3">Managed EKS child · AWS connector: {parentName ?? c.aws_connector_id}</p>}
       <div className="mt-3 flex flex-wrap items-center justify-between gap-y-1">
         <div className="flex flex-wrap items-center gap-2">
           {/* The dot is the connector's health, not its raw sync_status: an ok
@@ -344,6 +346,7 @@ function ConnectorCard({ connector: c, isAdmin }: { connector: Connector; isAdmi
       )}
       {c.type === "aws_org" && <AwsOrgPanel connector={c} isAdmin={isAdmin} />}
       {c.type === "kubernetes" && isAdmin && <KubernetesTestPanel connector={c} />}
+      {c.type === "aws" && <ConnectorEKSDiscovery connector={c} isAdmin={isAdmin} />}
       <ConnectorDiskScan connector={c} isAdmin={isAdmin} />
       <ConnectorEnvironment connector={c} isAdmin={isAdmin} />
       {isAdmin && (
@@ -368,6 +371,77 @@ function ConnectorCard({ connector: c, isAdmin }: { connector: Connector; isAdmi
         </div>
       )}
     </div>
+  );
+}
+
+function ConnectorEKSDiscovery({ connector: c, isAdmin }: { connector: Connector; isAdmin: boolean }) {
+  const setEKS = useSetConnectorEKSDiscovery();
+  const [editingCIDRs, setEditingCIDRs] = useState(false);
+  const [cidrsInput, setCidrsInput] = useState(c.eks_endpoint_allow_cidrs ?? "");
+  const enabled = Boolean(c.discover_eks);
+  const allowCIDRs = c.eks_endpoint_allow_cidrs ?? "";
+
+  return (
+    <section aria-label="EKS discovery" className="mt-3 rounded border border-border-subtle bg-surface px-2.5 py-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="text-[11px] uppercase text-text-3">
+          EKS discovery:{" "}
+          <span className="ml-1 rounded border border-border-subtle px-1.5 py-0.5 normal-case text-text-2">
+            {enabled ? "On" : "Off"}
+          </span>
+        </span>
+        {isAdmin && (
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Button
+              aria-pressed={enabled}
+              disabled={setEKS.isPending}
+              onClick={() => setEKS.mutate({ id: c.id, enabled: !enabled, eks_endpoint_allow_cidrs: allowCIDRs })}
+            >
+              {setEKS.isPending ? "Updating…" : enabled ? "Turn off" : "Turn on"}
+            </Button>
+            <Button
+              aria-expanded={editingCIDRs}
+              onClick={() => {
+                if (!editingCIDRs) setCidrsInput(allowCIDRs);
+                setEditingCIDRs((v) => !v);
+                setEKS.reset();
+              }}
+            >
+              {editingCIDRs ? "Hide CIDRs" : "Allow CIDRs"}
+            </Button>
+          </div>
+        )}
+      </div>
+      {allowCIDRs && !editingCIDRs && (
+        <p className="mt-1 text-[11px] text-text-3">
+          Private endpoint CIDRs: <span className="font-mono text-text-2">{allowCIDRs}</span>
+        </p>
+      )}
+      {isAdmin && editingCIDRs && (
+        <div className="mt-2 space-y-2 text-xs">
+          <FormField
+            label="eks_endpoint_allow_cidrs (optional)"
+            value={cidrsInput}
+            placeholder="10.0.0.0/8, 172.16.0.0/12"
+            onChange={(e) => { setCidrsInput(e.target.value); setEKS.reset(); }}
+            help="Comma-separated CIDR prefixes or IPs allowed for private EKS API endpoints; leave empty to clear."
+          />
+          <Button
+            variant="primary"
+            disabled={setEKS.isPending}
+            onClick={() =>
+              setEKS.mutate(
+                { id: c.id, enabled, eks_endpoint_allow_cidrs: cidrsInput },
+                { onSuccess: () => setEditingCIDRs(false) },
+              )
+            }
+          >
+            {setEKS.isPending ? "Saving…" : "Save CIDRs"}
+          </Button>
+        </div>
+      )}
+      {setEKS.isError && <ErrorNote message={(setEKS.error as Error).message} />}
+    </section>
   );
 }
 
@@ -410,7 +484,7 @@ function CreateConnectorForm() {
     const optional = Object.fromEntries(
       optionalKeys.filter((k) => config[k]).map((k) => [k, config[k]]),
     );
-    const mode: Record<string, string> = eks ? { mode: "eks" } : {};
+    const mode: Record<string, string> = eks ? { mode: "eks" } : type === "aws" && config.discover_eks === "true" ? { discover_eks: "true" } : {};
     create.mutate({ type, name, config: { ...required, ...optional, ...mode } }, { onSuccess: reset });
   }
 
@@ -493,6 +567,15 @@ function CreateConnectorForm() {
             </FormField>
             {eks && <KubernetesAccessGuide />}
           </>
+        )}
+        {type === "aws" && (
+          <div>
+            <label className="flex items-center gap-2 text-sm text-text">
+              <input type="checkbox" checked={config.discover_eks === "true"} onChange={(e) => setConfig((prev) => ({ ...prev, discover_eks: e.target.checked ? "true" : "" }))} />
+              Auto-discover EKS clusters
+            </label>
+            <p className="mt-1 text-xs text-text-3">Creates a read-only Kubernetes (EKS) child connector for each EKS cluster discovered in this account using the same IAM role. Requires an EKS Access Entry (e.g. AmazonEKSAdminViewPolicy) and API-server network reachability.</p>
+          </div>
         )}
         {keys.map((k) => fieldControl(k, true))}
         {optionalKeys.map((k) => fieldControl(k, false))}

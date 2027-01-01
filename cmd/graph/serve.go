@@ -639,7 +639,12 @@ func serve(ctx context.Context, getenv func(string) string) error {
 		Auth:     authHandler,
 		Asset: asset.NewHandler(assetSvc, assetRisk).WithOwnerTagKeys(ownerTagKeys(getenv)).WithPackageRisk(httpsrv.AssetPackageRisk(packageRollupSvc)).WithAdvisoryChecks(advisoryChecks).
 			WithWorkloadReach(assetctx.NewWorkloadReach(assetSvc)).WithLister(assetList).WithInternetReach(assetReach),
-		Connector:       connector.NewHandler(connectorSvc, enqueuer),
+		Connector: connector.NewHandler(connectorSvc, enqueuer).WithActor(func(ctx context.Context) string {
+			if u, ok := auth.UserFromContext(ctx); ok {
+				return u.ID
+			}
+			return ""
+		}),
 		Finding:         finding.NewHandler(findingSvc, suppressSvc).WithQueueClusters(governSvc),
 		PackageFindings: finding.NewPackageRollupHandler(packageRollupSvc),
 		FindingCtx:      findingctx.NewHandler(findingCtxSvc),

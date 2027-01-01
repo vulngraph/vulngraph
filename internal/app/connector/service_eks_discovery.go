@@ -292,3 +292,18 @@ func (s *Service) EKSDiscoveryStates(ctx context.Context) (map[string]EKSDiscove
 	}
 	return out, nil
 }
+
+// resolveManagedChild merges parent credentials and inherited environment in
+// memory for org-managed AWS children and AWS-managed EKS children.
+func (s *Service) resolveManagedChild(ctx context.Context, c *Connector) error {
+	var err error
+	if c.Type == TypeAWS && c.Config[ChildKeyOrgConnectorID] != "" {
+		c.Config, c.InheritedEnvironment, err = s.resolveChild(ctx, c.Config)
+		return err
+	}
+	if c.Type == TypeKubernetes && c.Config[ChildKeyAWSConnectorID] != "" {
+		c.Config, c.InheritedEnvironment, err = s.resolveEKSChild(ctx, c.Config)
+		return err
+	}
+	return nil
+}

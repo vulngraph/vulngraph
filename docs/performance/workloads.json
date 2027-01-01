@@ -5505,6 +5505,7 @@
         "module:internal/jobs/security_group_event.go",
         "module:internal/jobs/security_group_queue.go",
         "module:internal/jobs/sync.go",
+        "module:internal/jobs/sync_eks_discovery.go",
         "module:internal/jobs/sync_account_owners.go",
         "module:internal/jobs/sync_dns_targets.go",
         "module:internal/jobs/sync_capabilities.go",

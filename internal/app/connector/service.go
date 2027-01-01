@@ -235,15 +235,8 @@ func (s *Service) Get(ctx context.Context, id string) (Connector, error) {
 	if err != nil {
 		return Connector{}, fmt.Errorf("Get: %w", err)
 	}
-	if c.Type == TypeAWS && c.Config[ChildKeyOrgConnectorID] != "" {
-		if c.Config, c.InheritedEnvironment, err = s.resolveChild(ctx, c.Config); err != nil {
-			return Connector{}, fmt.Errorf("Get: connector %s: %w", id, err)
-		}
-	}
-	if c.Type == TypeKubernetes && c.Config[ChildKeyAWSConnectorID] != "" {
-		if c.Config, c.InheritedEnvironment, err = s.resolveEKSChild(ctx, c.Config); err != nil {
-			return Connector{}, fmt.Errorf("Get: connector %s: %w", id, err)
-		}
+	if err := s.resolveManagedChild(ctx, &c); err != nil {
+		return Connector{}, fmt.Errorf("Get: connector %s: %w", id, err)
 	}
 	return c, nil
 }

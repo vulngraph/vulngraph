@@ -441,6 +441,14 @@ func (e *benchEstate) List(_ context.Context, f asset.Filter) ([]asset.Asset, er
 		add(a)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	if f.Cursor != "" {
+		for i, a := range out {
+			if asset.EncodeCursor(a) == f.Cursor {
+				out = out[i+1:]
+				break
+			}
+		}
+	}
 	if f.Limit > 0 && len(out) > f.Limit {
 		out = out[:f.Limit]
 	}
@@ -589,6 +597,7 @@ var (
 	reIDFilterB  = regexp.MustCompile(`\bb\.id\s*(?:=|IN)`)
 	reIDFilterN  = regexp.MustCompile(`\bn\.id\s*(?:=|IN)`)
 	reIDFilterR  = regexp.MustCompile(`\br\.id\s*(?:=|IN)`)
+	reAccount    = regexp.MustCompile(`\b[ar]\.account_id\s*=\s*'((?:\\.|[^'])*)'`)
 )
 
 func unescapeCypherLit(s string) string {
@@ -631,6 +640,7 @@ func (e *benchEstate) RunCypher(ctx context.Context, q string, _, _ int) (explor
 	}
 
 	lits := extractLiterals(q)
+	accountFilter := reAccount.FindStringSubmatch(q)
 	litSet := map[string]bool{}
 	for _, l := range lits {
 		litSet[l] = true
@@ -711,6 +721,8 @@ func (e *benchEstate) RunCypher(ctx context.Context, q string, _, _ int) (explor
 			}
 			matched := false
 			switch {
+			case len(accountFilter) == 2:
+				matched = src.Node.AccountID == unescapeCypherLit(accountFilter[1])
 			case len(filterRepo) == 2 && (srcLabel == graphschema.NodeRepo && litSet[src.Node.ID] || dstLabel == graphschema.NodeRepo && litSet[dst.Node.ID]):
 				matched = true
 			case reIDFilterA.MatchString(q) && reIDFilterR.MatchString(q):
@@ -753,7 +765,12 @@ func (e *benchEstate) RunCypher(ctx context.Context, q string, _, _ int) (explor
 			})
 			// For role-returning queries (r is dst), use dst.Node.ID as row["id"].
 			if strings.Contains(q, "RETURN r.id AS id") {
-				res.Rows[len(res.Rows)-1]["id"] = dst.Node.ID
+				if srcLabel == graphschema.NodeIamRole {
+					res.Rows[len(res.Rows)-1]["id"] = src.Node.ID
+					res.Rows[len(res.Rows)-1]["account_id"] = src.Node.AccountID
+				} else {
+					res.Rows[len(res.Rows)-1]["id"] = dst.Node.ID
+				}
 			}
 		}
 		n := len(res.Rows)
@@ -765,10 +782,14 @@ func (e *benchEstate) RunCypher(ctx context.Context, q string, _, _ int) (explor
 	}
 
 	// 3) Single-node lookup MATCH (n:Label)
-	if m := reNodeOnly.FindStringSubmatch(q); len(m) == 3 && (reIDFilterN.MatchString(q) || reIDFilterA.MatchString(q) || reIDFilterR.MatchString(q)) {
+	if m := reNodeOnly.FindStringSubmatch(q); len(m) == 3 && (len(accountFilter) == 2 || reIDFilterN.MatchString(q) || reIDFilterA.MatchString(q) || reIDFilterR.MatchString(q)) {
 		label := strings.Trim(m[2], "`")
 		for _, bn := range e.nodes {
-			if bn.Label != label || !litSet[bn.Node.ID] || !nodeVisible(bn) {
+			matched := litSet[bn.Node.ID]
+			if len(accountFilter) == 2 {
+				matched = bn.Node.AccountID == unescapeCypherLit(accountFilter[1])
+			}
+			if bn.Label != label || !matched || !nodeVisible(bn) {
 				continue
 			}
 			res.Nodes = append(res.Nodes, bn.Node)
@@ -1540,6 +1561,10 @@ func TestContextBenchmark_AllEmittedCypherPassesRealSchemaValidator(t *testing.T
 	}
 	_, err = h.checkAssertions(ctx, map[string]any{"assertions": assertions})
 	require.NoError(t, err)
+	for _, check := range []string{"not_admin", "no_privilege_escalation", "sensitive_stores_encrypted", "not_internet_exposed"} {
+		_, err = h.checkAssertions(ctx, map[string]any{"assertions": []any{map[string]any{"check": check, "scope": map[string]any{"account_id": "111111111111"}}}})
+		require.NoError(t, err)
+	}
 
 	// Validate every single intercepted Cypher query with explore.Handler.ValidateCypher + cypherlint.Validate.
 	eh := explore.NewHandler(nil, nil)
@@ -1563,4 +1588,56 @@ func TestContextBenchmark_AllEmittedCypherPassesRealSchemaValidator(t *testing.T
 		require.True(t, vresp.OK, "query %d failed explore.ValidateCypher: %s -> %+v", i, q, vresp.Errors)
 	}
 	t.Logf("Validated %d emitted Cypher queries against real explore.ValidateCypher / cypherlint.Validate: 0 errors", len(est.queries))
+}
+
+func TestContextBenchmark_LargeAccountAssertions(t *testing.T) {
+	const account = "account-large"
+	est := newBenchEstate(t)
+	for i := 0; i < 150; i++ {
+		id := fmt.Sprintf("large-%03d", i)
+		kind, label := "ec2_instance", graphschema.NodeAsset
+		if i == 0 {
+			kind, label = "iam_role", graphschema.NodeIamRole
+		}
+		est.addAsset(asset.Asset{ID: id, Name: id, Type: kind, AccountID: account}, asset.FixLocation{},
+			benchNode{Label: label, Node: explore.Node{ID: id, AccountID: account}, AdminKnown: 1})
+	}
+	h := est.handler()
+	run := func(check, acct string) assertionResult {
+		t.Helper()
+		v, err := h.checkAssertions(context.Background(), map[string]any{"assertions": []any{map[string]any{"check": check, "scope": map[string]any{"account_id": acct}}}})
+		require.NoError(t, err)
+		return v.(assertionsResult).Results[0]
+	}
+	checks := []string{"not_admin", "no_privilege_escalation", "sensitive_stores_encrypted", "not_internet_exposed", "no_kev_findings", "no_must_fix_findings"}
+	for _, check := range checks {
+		result := run(check, account)
+		require.Equal(t, "pass", result.Verdict, "%s: %+v", check, result)
+		require.Equal(t, "unknown", run(check, "missing-account").Verdict, check)
+	}
+	missing := est.nodes["large-149"]
+	delete(est.nodes, "large-149")
+	require.Equal(t, "unknown", run("not_internet_exposed", account).Verdict)
+	est.nodes["large-149"] = missing
+	a := est.assets["large-149"]
+	a.PublicIP = "203.0.113.1"
+	est.assets[a.ID] = a
+	require.Equal(t, "fail", run("not_internet_exposed", account).Verdict)
+	a.PublicIP = ""
+	est.assets[a.ID] = a
+	est.nodes["role-test"] = benchNode{Label: graphschema.NodeIamRole, Node: explore.Node{ID: "role-test", AccountID: account, PrivescCount: 1}, IsAdmin: 1, AdminKnown: 1}
+	require.Equal(t, "fail", run("not_admin", account).Verdict)
+	require.Equal(t, "fail", run("no_privilege_escalation", account).Verdict)
+	est.edges = append(est.edges, benchEdge{SrcID: "large-001", DstID: graphschema.DataClassIDPrefix + "pii", Rel: "ContainsData"})
+	require.Equal(t, "fail", run("sensitive_stores_encrypted", account).Verdict)
+	est.edges = append(est.edges, benchEdge{SrcID: "large-149", DstID: graphschema.InternetNodeID, Rel: "ExposedToInternet"})
+	require.Equal(t, "fail", run("not_internet_exposed", account).Verdict)
+	est.findings = append(est.findings, finding.Finding{ID: "large-finding", ResourceID: "large-149", KnownExploited: true, MustFixClass: "must_fix"})
+	require.Equal(t, "fail", run("no_kev_findings", account).Verdict)
+	require.Equal(t, "fail", run("no_must_fix_findings", account).Verdict)
+
+	est.clusters.Clusters = append(est.clusters.Clusters, asset.ClusterCoverage{ClusterID: "uncovered", AccountID: account, State: asset.ClusterNoConnector})
+	r := run("not_internet_exposed", account)
+	require.Equal(t, "fail", r.Verdict)
+	require.Contains(t, r.CoverageGaps, "uncovered Kubernetes cluster: uncovered")
 }

@@ -8,6 +8,7 @@
 version: 1
 reasons:
   probe: "A LIMIT n+1 read whose extra row only says there is more: the surface reports the page cut (a cursor, has_more or truncated), so the bound is a page, not a silent cut."
+  reported: "The response explicitly reports when this list is cut."
   unreviewed: "Not reviewed yet: it may cut a list or a count a surface reports as whole. Review it, then seed it in caps.yaml or give it another reason."
   work: "Bounds the work one call does (a batch, a page size, a concurrency, a retry, a byte or time budget), not the size of an answer a surface reports."
 sites:
@@ -129,6 +130,7 @@ sites:
   "internal/app/mcp/context_resolve.go slice Handler.resolveContextScope out.Assets[:maxAssets]": {reason: unreviewed, proposed: true}
   "internal/app/mcp/tools_context_bundle.go slice Handler.bundleFindings out.ActiveRisk.TopFindings[:max]": {reason: unreviewed, proposed: true}
   "internal/app/mcp/tools_context_bundle.go slice Handler.contextBundle candidates[:maxAssets]": {reason: unreviewed, proposed: true}
+  "internal/app/mcp/tools_context_coverage.go slice Handler.contextCoverage doc.Claims[:20]": {reason: reported}
   "internal/app/mcp/tools_finding_context.go slice boundBlastGraph b.GraphAssets[:maxContextGraphAssets]": {reason: unreviewed, proposed: true}
   "internal/app/mcp/tools_finding_context.go slice newFindingContextResult out.CodeLinks[:maxContextCodeLinks]": {reason: unreviewed, proposed: true}
   "internal/app/mcp/tools_finding_context.go slice newFindingContextResult out.Notes[:maxContextNotes]": {reason: unreviewed, proposed: true}

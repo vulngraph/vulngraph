@@ -3,21 +3,79 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/connector"
+	"github.com/vulngraph/vulngraph/internal/app/note"
 	"github.com/vulngraph/vulngraph/internal/estatescope"
 )
 
 type coverageConnectors struct{}
+
+type manyCoverageConnectors struct{ coverageConnectors }
+
+func (manyCoverageConnectors) List(context.Context, bool) ([]connector.Connector, error) {
+	rows := make([]connector.Connector, 25)
+	for i := range rows {
+		rows[i] = connector.Connector{ID: fmt.Sprintf("connector-%02d", i), Type: connector.Type("aws")}
+	}
+	return rows, nil
+}
+
+type manyCoverageClaims struct{ bundleTestKnowledge }
+
+func (manyCoverageClaims) GroundRules(context.Context) (*note.Knowledge, error) {
+	return &note.Knowledge{Known: true, Claims: make([]note.KnowledgeItem, 25)}, nil
+}
+
+func TestContextCoverageBoundsConnectorsAndKnowledge(t *testing.T) {
+	h := &Handler{connectors: manyCoverageConnectors{}, knowledge: manyCoverageClaims{}}
+	v, err := h.contextCoverage(context.Background(), map[string]any{})
+	require.NoError(t, err)
+	out := v.(contextCoverageResult)
+	connectors := out.Connectors.(map[string]any)
+	require.Len(t, connectors["connectors"], 20)
+	require.Equal(t, true, connectors["connectors_truncated"])
+	require.Equal(t, true, connectors["lower_bound"])
+	knowledge := out.Knowledge.(knowledgeList)
+	require.Len(t, knowledge.Claims, 20)
+	require.True(t, knowledge.Truncated)
+}
 
 func (coverageConnectors) List(context.Context, bool) ([]connector.Connector, error) {
 	return []connector.Connector{
 		{ID: "private-id", Name: "private-name", Type: connector.Type("aws"), Enabled: true},
 		{ID: "other-id", Name: "other-name", Type: connector.Type("aws"), Enabled: true},
 	}, nil
+}
+
+func TestContextCoverageManyUncoveredClustersFitsDefaultBudget(t *testing.T) {
+	est := newBenchEstate(t)
+	est.clusters = asset.ClusterCoverageReport{}
+	for i := 0; i < 25; i++ {
+		est.clusters.Clusters = append(est.clusters.Clusters, asset.ClusterCoverage{
+			ClusterID: fmt.Sprintf("cluster-%02d", i), Name: fmt.Sprintf("cluster-%02d", i), Type: "eks_cluster", AccountID: "111111111111",
+			State: asset.ClusterNoConnector, Reason: strings.Repeat("r", 500), Guidance: strings.Repeat("g", 500), Detail: strings.Repeat("d", 500),
+		})
+	}
+	resp, raw, doc := est.mcpCall(context.Background(), est.handler(), "context", "get_context_coverage", map[string]any{})
+	require.Nil(t, resp.Error)
+	require.Less(t, len(raw), 9500)
+	require.NotContains(t, doc, "response_truncated")
+	for _, section := range []string{"honesty", "environments", "ownership", "kubernetes", "connectors", "knowledge", "graph"} {
+		require.Contains(t, doc, section)
+	}
+	k := doc["kubernetes"].(map[string]any)
+	require.Len(t, k["clusters"], 20)
+	require.Equal(t, true, k["clusters_truncated"])
+	require.EqualValues(t, 25, k["clusters_uncovered"])
+	require.NotEmpty(t, k["guidance"])
+	require.NotContains(t, raw, strings.Repeat("r", 500))
+	require.NotContains(t, raw, strings.Repeat("g", 500))
 }
 func (coverageConnectors) AllScopeReads(context.Context) (map[string]connector.ScopeReads, error) {
 	return nil, nil

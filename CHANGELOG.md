@@ -8,6 +8,7 @@ contain breaking changes; they are called out in its entry.
 ## [Unreleased]
 
 ### Changed
+- **Breaking (MCP):** `get_context_coverage` returns compact Kubernetes cluster rows (without per-row connector details or guidance), capped at 20 with `clusters_truncated`; shared guidance is on the Kubernetes section. Connector and knowledge lists are also bounded and report truncation.
 - Admin API keys can create connectors, including connectors using cloud roles that trust the deployment's AWS identity; see [Security hardening](docs/security-hardening.md).
 - **Breaking (REST API & frontend clients):** `GET /api/connectors/{id}/org-accounts` now returns `{accounts, discovery_known, discovered_at, reason}` instead of a bare array; `GET /api/agent/proposals` and `GET /api/agent/work-items` return `{items, truncated, next_cursor}` instead of bare arrays (matching MCP, with proposal reviews loaded in `ListProposals`); `GET /api/notes` relation responses return `{items, truncated, next_cursor}`.
 

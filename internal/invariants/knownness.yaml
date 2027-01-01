@@ -761,6 +761,24 @@ surfaces:
     "$": {class: exact, dimension: "collection"}
   "GET /api/users":
     "items": {class: exact, dimension: "collection"}
+  "mcp check_assertions":
+    "honesty.evaluated": {class: exact, dimension: "collection"}
+    "honesty.warnings": {class: exact, dimension: "collection"}
+    "results": {class: exact, dimension: "collection"}
+    "results[*].coverage_gaps": {class: exact, dimension: "collection"}
+    "results[*].evidence": {class: exact, dimension: "collection"}
+    "summary.fail": {class: exact, dimension: "collection"}
+    "summary.pass": {class: exact, dimension: "collection"}
+    "summary.total": {class: exact, dimension: "collection"}
+    "summary.unknown": {class: exact, dimension: "collection"}
+  "mcp diff_scope":
+    "by_kind.changed": {class: flagged, companion: "honesty.drift_known", mode: "known", dimension: "collection", floor: "honesty.complete", floor_mode: "complete"}
+    "by_kind.new_exposure": {class: flagged, companion: "honesty.drift_known", mode: "known", dimension: "collection", floor: "honesty.complete", floor_mode: "complete"}
+    "deltas": {class: exempt, dimension: "collection", reason: "The page limit and incomplete source are separate bounds; the catalogue has only one floor companion"}
+    "deltas[*].findings_count": {class: flagged, companion: "deltas[*].findings_known", mode: "known", dimension: "collection"}
+    "deltas[*].max_score": {class: flagged, companion: "deltas[*].score_known", mode: "known", dimension: "collection"}
+    "honesty.filtered_noise_count": {class: flagged, companion: "honesty.drift_known", mode: "known", dimension: "collection", floor: "honesty.complete", floor_mode: "complete"}
+    "honesty.total_matched": {class: flagged, companion: "honesty.drift_known", mode: "known", dimension: "collection", floor: "honesty.complete", floor_mode: "complete"}
   "mcp get_agent_queue":
     "items": {class: flagged, companion: "truncated", mode: "lower_bound", dimension: "collection"}
     "returned": {class: flagged, companion: "truncated", mode: "lower_bound", dimension: "collection"}
@@ -914,6 +932,49 @@ surfaces:
     "partial": {class: exact, dimension: "collection"}
     "passing": {class: exact, dimension: "collection"}
     "total": {class: exact, dimension: "collection"}
+  "mcp get_context_bundle":
+    "active_risk.kev_count": {class: flagged, companion: "honesty.risk_known", mode: "known", dimension: "collection"}
+    "active_risk.must_fix_count": {class: flagged, companion: "honesty.risk_known", mode: "known", dimension: "collection"}
+    "active_risk.open_count": {class: flagged, companion: "honesty.risk_known", mode: "known", dimension: "collection"}
+    "active_risk.top_findings": {class: exempt, dimension: "collection", reason: "Top findings are a bounded ranked sample; open_count gives the observed total"}
+    "active_risk.top_findings[*].score": {class: flagged, companion: "honesty.risk_known", mode: "known", dimension: "collection"}
+    "data_and_blast.blast_lower_bound": {class: exempt, dimension: "graph", reason: "The value is always a bounded graph-walk lower bound, explicitly named and explained by blast_lower_bound_reasons"}
+    "data_and_blast.blast_lower_bound_reasons": {class: exact, dimension: "graph"}
+    "data_and_blast.reachable_secrets": {class: flagged, companion: "honesty.data_known", mode: "known", dimension: "graph"}
+    "data_and_blast.reachable_secrets[*].internet_hops": {class: exact, dimension: "graph"}
+    "data_and_blast.sensitive_stores": {class: flagged, companion: "honesty.data_known", mode: "known", dimension: "graph"}
+    "data_and_blast.sensitive_stores[*].data_classes": {class: flagged, companion: "honesty.data_known", mode: "known", dimension: "graph"}
+    "exposure_and_trust.ci_federation": {class: flagged, companion: "honesty.exposure_known", mode: "known", dimension: "graph"}
+    "exposure_and_trust.ci_federation[*].privesc_count": {class: exact, dimension: "collection"}
+    "exposure_and_trust.exposed_assets": {class: flagged, companion: "honesty.exposure_known", mode: "known", dimension: "graph"}
+    "exposure_and_trust.exposed_assets[*].internet_hops": {class: exact, dimension: "collection"}
+    "exposure_and_trust.exposed_assets[*].public_tier": {class: exact, dimension: "collection"}
+    "exposure_and_trust.exposed_keys": {class: flagged, companion: "honesty.exposure_known", mode: "known", dimension: "graph"}
+    "exposure_and_trust.iam_roles": {class: flagged, companion: "honesty.exposure_known", mode: "known", dimension: "graph"}
+    "exposure_and_trust.iam_roles[*].privesc_count": {class: exact, dimension: "collection"}
+    "honesty.conflicts": {class: exact, dimension: "collection"}
+    "honesty.coverage_gaps": {class: exact, dimension: "collection"}
+    "honesty.stale_connectors": {class: exact, dimension: "collection"}
+    "honesty.uncovered_clusters": {class: exact, dimension: "collection"}
+    "honesty.warnings": {class: exact, dimension: "collection"}
+    "human_intent.claims": {class: flagged, companion: "honesty.intent_known", mode: "known", dimension: "collection"}
+    "human_intent.ground_rules.claims": {class: flagged, companion: "human_intent.ground_rules.known", mode: "known", dimension: "collection"}
+    "identity_and_lineage.components": {class: flagged, companion: "identity_and_lineage.known", mode: "known", dimension: "collection"}
+    "scope.accounts": {class: flagged, companion: "honesty.scope_resolved", mode: "known", dimension: "collection", floor: "scope.truncated"}
+    "scope.environments": {class: flagged, companion: "honesty.scope_resolved", mode: "known", dimension: "collection", floor: "scope.truncated"}
+    "scope.matched_assets": {class: flagged, companion: "honesty.scope_resolved", mode: "known", dimension: "collection", floor: "scope.truncated"}
+    "scope.resolved_by": {class: exact, dimension: "collection"}
+  "mcp get_context_coverage":
+    "connectors.connectors": {class: flagged, companion: "connectors.known", mode: "known", dimension: "collection", floor: "connectors.lower_bound"}
+    "environments.counts.dev": {class: flagged, companion: "environments.known", mode: "known", dimension: "collection", floor: "environments.lower_bound"}
+    "environments.counts.prod": {class: flagged, companion: "environments.known", mode: "known", dimension: "collection", floor: "environments.lower_bound"}
+    "environments.counts.staging": {class: flagged, companion: "environments.known", mode: "known", dimension: "collection", floor: "environments.lower_bound"}
+    "graph.node_count": {class: flagged, companion: "graph.ready", mode: "known", dimension: "graph"}
+    "knowledge.claims": {class: flagged, companion: "knowledge.known", mode: "known", dimension: "collection"}
+    "kubernetes.clusters": {class: flagged, companion: "kubernetes.known", mode: "known", dimension: "collection", floor: "kubernetes.complete", floor_mode: "complete"}
+    "ownership.aliases": {class: flagged, companion: "honesty.ownership_known", mode: "known", dimension: "collection"}
+    "ownership.env_tag_keys": {class: flagged, companion: "honesty.ownership_known", mode: "known", dimension: "collection"}
+    "ownership.tag_keys": {class: flagged, companion: "honesty.ownership_known", mode: "known", dimension: "collection"}
   "mcp get_cost_security_anomalies":
     "accounts": {class: exact, dimension: "collection"}
     "accounts_evaluated": {class: exact, dimension: "collection"}
@@ -1394,5 +1455,11 @@ surfaces:
     "total": {class: flagged, companion: "complete", mode: "complete", dimension: "collection"}
     "unknown_account": {class: flagged, companion: "complete", mode: "complete", dimension: "collection"}
     "window_ceiling": {class: exact, dimension: "collection"}
+  "mcp trace_paths":
+    "honesty.lower_bound_reasons": {class: exact, dimension: "collection"}
+    "honesty.uncovered_clusters": {class: exact, dimension: "collection"}
+    "honesty.warnings": {class: exact, dimension: "collection"}
+    "paths": {class: flagged, companion: "honesty.paths_known", mode: "known", dimension: "graph", floor: "honesty.lower_bound"}
+    "paths[*].hops": {class: exact, dimension: "graph"}
   "mcp validate_cypher":
     "errors": {class: exact, dimension: "collection"}

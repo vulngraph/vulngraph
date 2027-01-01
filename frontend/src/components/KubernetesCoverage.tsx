@@ -22,6 +22,13 @@ const CLUSTER_KIND: Record<string, string> = {
   oci_oke_cluster: "OKE",
 };
 
+function Guidance({ text }: { text: string }) {
+  const parts = text.split(/(docs\/connecting\.md#(?:remote-eks-clusters|kubernetes))/g);
+  return <>{parts.map((part, i) => part.startsWith("docs/connecting.md#")
+    ? <a key={i} href={`https://docs.vulngraph.ai/connecting/#${part.split("#")[1]}`} target="_blank" rel="noopener noreferrer" className="underline">{`https://docs.vulngraph.ai/connecting/#${part.split("#")[1]}`}</a>
+    : part)}</>;
+}
+
 const noteClass = "mb-3 rounded border border-amber/30 bg-amber/5 px-3 py-2 text-[11px] text-amber";
 
 // ClusterCoverageBanner is the asset page's coverage statement for one
@@ -53,7 +60,7 @@ export function ClusterCoverageBanner({ assetId, assetType }: { assetId: string;
         <span className="font-medium">Workloads not read: {row.reason}.</span> {row.detail}. Its workloads, pods, RBAC and
         images are absent because nothing read them, so this cluster is not covered and its in-cluster reach is unknown, not 0.
       </p>
-      {row.guidance && <p className="mt-1 text-text-2">{row.guidance}</p>}
+      {row.guidance && <p className="mt-1 text-text-2"><Guidance text={row.guidance} /></p>}
     </div>
   );
 }
@@ -115,7 +122,7 @@ export function UncoveredClusters({ defaultCollapsed = false }: { defaultCollaps
       {!collapsed && groupByGuidance(rows).map((g) => (
         <div key={`${g.reason}\u0000${g.guidance}`} className="mt-2">
           <p>
-            {g.reason}. <span className="text-text-2">{g.guidance}</span>
+            {g.reason}. <span className="text-text-2"><Guidance text={g.guidance} /></span>
           </p>
           <ul className="mt-1 flex flex-wrap gap-x-3 gap-y-1">
             {g.rows.map((r) => (

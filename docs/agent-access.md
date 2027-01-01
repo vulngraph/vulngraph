@@ -51,6 +51,17 @@ You can also [limit a key or an agent identity](#limit-an-agent-to-some-tools-or
 some MCP tools, some cloud accounts, or both. Do not treat stored observations of cloud
 permissions as authorization for an agent to exercise them.
 
+### Tool profiles
+
+Select `?profile=context`, `?profile=triage`, or `?profile=full` on each MCP
+request, or send `X-Vulngraph-MCP-Profile` with the profile name. A query
+parameter takes precedence over the header. `full` is the default; `context`
+limits the tool list to read-only context tools; `triage` adds investigation,
+proposal and live-read tools. A profile only narrows access: credential tool
+and account limits, role gates, and optional service availability still apply.
+An unknown profile is rejected with HTTP 400. The profile does not change MCP
+resources or authorize a write.
+
 ## Connect a client with OAuth
 
 With `MCP_OAUTH_ISSUER` set to Vulngraph's external https URL ([configuration](configuration.md#auth-and-sessions)),
@@ -299,10 +310,20 @@ federation" is the opposite direction (an external token for an OCI session) and
 
 ## MCP tools
 
+`get_context_coverage` reports which sources have been read and lists Kubernetes
+coverage. Account-limited credentials receive no estate-wide ownership or graph
+counts, connector names, connector IDs or connector scope details. Account-filtered
+connector coverage is a lower bound because the mapping covers AWS only.
+
 Every tool the endpoint registers:
 
 | Tool | What it does |
 | --- | --- |
+| `get_context_bundle` | One-call 6-layer security context bundle for a scope (`threat_model`, `code_change` or `incident` lens): honesty/epistemic boundaries first, lineage, exposure and IAM/OIDC trust, sensitive data and blast lower bounds, top active risk, and applicable ground rules and declared claims. |
+| `trace_paths` | Deterministic graph path tracing (`inbound_exposure`, `outbound_privilege`, `data_and_secrets`, `federation_and_sso`, `point_to_point` or `all`) with explicit `paths_known`, `lower_bound_reasons` and `uncovered_clusters`. |
+| `check_assertions` | Deterministic zero-LLM evaluation of up to 20 security invariants (`not_internet_exposed`, `not_admin`, `no_privilege_escalation`, `sensitive_stores_encrypted`, `no_kev_findings`, `no_must_fix_findings`, `has_declared_owner`, `oidc_subject_constrained`) returning `pass`, `fail` or `unknown` (never `pass` on empty or unmeasured scopes). |
+| `get_context_coverage` | Reports which inventory, connector, ownership, Kubernetes, knowledge and graph sources were measured. Account-filtered connector coverage is a lower bound. |
+| `diff_scope` | Lists recent drift for scoped assets, including muted changes; reports incomplete scope and drift reads. Account-limited credentials receive no change values. |
 | `get_estate_overview` | A precomputed picture of the estate: open findings, graph readiness, connectors (one bucket per `health` of an enabled connector: `sync_ok` counts only connectors whose `health` is ok, and `partial`, `stale`, `pending` and `error` are counted apart, so the buckets sum to `enabled`; `never_succeeded` counts enabled connectors with no successful sync, whatever their health), recent changes and suppressions. Each change carries its `asset_id` beside the display name `asset`, so two images pulled by one tag stay apart, and, for a field edit, `field`, `old_value` and `new_value`; `field` is `image_tag` when a container image's tag reference moved (the image id is its digest, so its content did not change). Owners are counted as resolved, in one form (`asset.NormalizeOwner`): case differences fold together, and so do an email and the handle its local part spells (`jane.doe@example.com` and `jane.doe` are one owner); a short name such as `jane` stays separate, and the alias groups in Settings → Ownership merge the rest. A section that was not measured is reported as unknown, never zero. |
 | `graph_query` | Answers a natural-language question about the graph with matching assets and relationships, using the configured server-side model. Every answer says what ran: `translation_path` is `bfs_spec` (a traversal spec, in `spec`: it seeds by id, type and provider only and returns every seed it matched, up to `max_nodes`, with `truncated: true` when the seeds fill it; a traversal shows the internet node and the other sentinels it reaches but never expands through them), `blast_walk` (a blast-radius question about one asset, answered by the walk `get_asset_context` runs, with the same `blast_radius_*` summary in `blast`, so the two tools cannot disagree) or `nl_cypher` (model-written Cypher, in `cypher`, with `spec_skipped` saying why the spec path did not answer). A question that filters by a property (internet exposure, KEV, risk score, encryption) is sent to the Cypher path, and so is a relationship question the spec would seed by type ("which roles can escalate to another role"), because a type seed returns every asset of the type. Internet exposure means every exposure tier: `exposed = 1` is the confirmed tier only. `warnings` names a filter the question states (internet exposure, world-open ingress such as 0.0.0.0/0, KEV, encryption, admin) that the query does not apply, or an exposure question whose query filters on `exposed` and so keeps only confirmed exposure. World-open ingress is applied by an `ExposedToInternet` edge's `via` (`aws_sg_world_open`, `azure_nsg_world_open`, `gcp_firewall_open`, and `aws_lb_listener_world_open` for an AWS load balancer listener): no edge runs from a security group to the internet. Filters are judged by the graph's own identifiers: the `exposed`, `public` or `encrypted` property, `has_kev`, an `ExposedToInternet` rel or the `'internet'` node, `grants_admin` or a `GrantsAdmin` rel for a permission set, or `admin_known` and `is_admin` together for an IAM role or user (`is_admin` alone still warns: it reads an unknown principal as not admin), matched as whole identifiers in a `MATCH` pattern or `WHERE` condition (a name only in `RETURN`, `WITH` or `ORDER BY`, in a subquery block inside one of them, in a comment or in a string filters nothing; `exposed_secret` and `internet_gateway` are not exposure). The question's terms are word stems (internet…, expos…, public…, encrypt…, admin…, KEV, exploited), and "internet gateway", "exposed secrets" and "public repository" state no filter: the result then answers a broader question, so check `spec` or `cypher`, or write the query with `run_cypher`. Every returned relationship names both endpoints by asset id (`src_id`, `dst_id`), including an endpoint the query matched but did not return, such as the `'internet'` node of an `ExposedToInternet` rel. An answer about an asset type of which the graph holds fewer than the inventory (the spec's seed types, or a type the Cypher filters on) carries a warning with both counts, as `run_cypher` does. A node's `score_known` is true when its `score` is the graph risk; absent, the score is unknown, never 0. |
 | `get_graph_schema` | The graph schema to read before writing Cypher: query rules, queryable labels and their properties, traversable relationships with their direction, and ten worked examples. `label` returns one label in full; `format: json` returns the machine-readable schema. |

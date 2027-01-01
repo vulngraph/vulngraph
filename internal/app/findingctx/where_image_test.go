@@ -210,3 +210,42 @@ func TestSupplyChainImageUsesImageLines(t *testing.T) {
 	require.Equal(t, imageExposureLine(fc, false), w.Exposure)
 	require.NotContains(t, buildNarrative(fc.ContextPack), "repository deployment lineage")
 }
+
+func TestImageOriginWithoutOwner(t *testing.T) {
+	loc := runningImage()
+	loc.Images[0].OwnerReason = "the source was not observed"
+	withReason := imageContext(imageFinding(), loc, nil)
+	withoutReason := imageContext(imageFinding(), runningImage(), nil)
+	unread := withoutReason
+	unread.InstallsKnown = false
+	for _, tc := range []struct {
+		name string
+		fc   FindingContext
+		want string
+	}{
+		{"reason", withReason, "the source was not observed"},
+		{"no reason", withoutReason, "no repository is linked to this container image"},
+		{"unread", unread, "the container image's source repository could not be read"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := originLine(tc.fc, WhereKindImage, false)
+			require.Equal(t, WhereUnknown, got.State)
+			require.Contains(t, got.Text, tc.want)
+		})
+	}
+	got := originLine(withoutReason, WhereKindPackage, false)
+	require.Contains(t, got.Text, "the repositories that depend on it could not be read")
+}
+
+func TestImageOriginScopedWithholdsEstateReason(t *testing.T) {
+	loc := runningImage()
+	loc.Images[0].OwnerReason = "estate-wide reason"
+	fc := imageContext(imageFinding(), loc, nil)
+	for _, known := range []bool{true, false} {
+		fc.InstallsKnown = known
+		got := originLine(fc, WhereKindImage, true)
+		require.Equal(t, WhereUnknown, got.State)
+		require.Contains(t, got.Text, lineageWithheld)
+		require.NotContains(t, got.Text, "estate-wide reason")
+	}
+}

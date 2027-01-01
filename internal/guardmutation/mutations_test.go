@@ -1678,8 +1678,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestAdminGatedRoutes_ParsesTheRouter", Pkg: "./internal/httpsrv",
 		File: "internal/httpsrv/server.go",
-		Old:  "\"POST /api/findings/{id}/suppress\", authH.RequireAuth(auth.RequireRole(auth.RoleAdmin, h.Suppress.Suppress)))",
-		New:  "\"POST /api/findings/{id}/suppress\", authH.RequireAuth(h.Suppress.Suppress))",
+		Old:  "\"POST /api/findings/{id}/suppress\", authH.RequireAuth(auth.RequireRole(auth.RoleAdmin, invalidateAfter(h.Suppress.Suppress, caches.findings, caches.queue, caches.compliance))))",
+		New:  "\"POST /api/findings/{id}/suppress\", authH.RequireAuth(invalidateAfter(h.Suppress.Suppress, caches.findings, caches.queue, caches.compliance)))",
 		Why:  "a write route loses its admin gate and drops out of the derived set the 403 integration test walks",
 	},
 	{
@@ -6119,8 +6119,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestAccountScopedToolsAreRegistered", Pkg: "./internal/app/mcp",
 		File: "internal/app/mcp/scope.go",
-		Old:  "\t\"get_asset_context\": true,\n",
-		New:  "\t\"get_asset_ctx\":     true,\n",
+		Old:  "\t\"get_asset_context\":    true,\n",
+		New:  "\t\"get_asset_ctx\":        true,\n",
 		Why:  "a renamed tool would leave a stale name in the list: the real tool closed to limited agents, the listed name opening nothing",
 	},
 	{
@@ -8590,7 +8590,7 @@ var mutations = []Mutation{
 	},
 	{
 		Guard: "TestChatStream_OversizedPageContextIs400", Pkg: "./internal/app/chat",
-		File: "internal/app/chat/service.go",
+		File: "internal/app/chat/stream.go",
 		Old:  "\tif len(pageContext) > s.limits.MaxContextBytes {\n",
 		New:  "\tif false {\n",
 		Why:  "the page context bypasses every history cap and reaches the model at any size",
@@ -14173,7 +14173,7 @@ var mutations = []Mutation{
 	{
 		Guard: "TestCapResult_EntryOverCapOnlyWhenOneEntryIs", Pkg: "./internal/app/mcp",
 		File: "internal/app/mcp/result_fill.go",
-		Old:  "\t\tf.overCap[i] = f.sizeOf(probe, others) > maxResultBytes\n",
+		Old:  "\t\tf.overCap[i] = f.sizeOf(probe, others) > f.base.MaxBytes\n",
 		New:  "\t\tf.overCap[i] = false\n",
 		Why:  "a list whose one entry can never fit is not named as such, so the agent keeps shrinking a limit that cannot help",
 	},
@@ -14229,7 +14229,7 @@ var mutations = []Mutation{
 	{
 		Guard: "TestCapResult_NonListBulkIsNamed", Pkg: "./internal/app/mcp",
 		File: "internal/app/mcp/result_fill.go",
-		Old:  "\t\t\treturn f.size() <= maxResultBytes\n",
+		Old:  "\t\t\treturn f.size() <= f.base.MaxBytes\n",
 		New:  "\t\t\treturn true\n",
 		Why:  "a result whose bulk is outside its lists is sent over the cap instead of a notice naming that bulk",
 	},
@@ -14264,7 +14264,7 @@ var mutations = []Mutation{
 	{
 		Guard: "TestCapResult_FlagsAreCountedInTheEmptyState", Pkg: "./internal/app/mcp",
 		File: "internal/app/mcp/result_fill.go",
-		Old:  "\t\t\treturn f.size() <= maxResultBytes\n",
+		Old:  "\t\t\treturn f.size() <= f.base.MaxBytes\n",
 		New:  "\t\t\treturn true\n",
 		Why:  "a final state still over the cap (the empty state with its flags) is sent instead of the notice alone",
 	},

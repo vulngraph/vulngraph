@@ -353,7 +353,8 @@ class CIPolicyTest(unittest.TestCase):
         self.assertEqual(0, self.gate("pull_request", skipped, guard_rows="0").returncode)
         self.assertEqual(0, self.gate("merge_group", skipped, guard_rows="0").returncode)
         self.assertEqual(0, self.gate("pull_request", skipped, guard_rows="640", guard_deferred="true").returncode)
-        self.assertNotEqual(0, self.gate("merge_group", skipped, guard_rows="640", guard_deferred="true").returncode)
+        self.assertEqual(0, self.gate("merge_group", skipped, guard_rows="640", guard_deferred="true").returncode)
+        self.assertNotEqual(0, self.gate("merge_group", skipped, guard_rows="12", guard_deferred="false").returncode)
         self.assertNotEqual(0, self.gate("pull_request", skipped, guard_rows="12", guard_deferred="false").returncode)
         self.assertNotEqual(0, self.gate("pull_request", skipped).returncode)
         self.assertNotEqual(0, self.gate("push", skipped, guard_rows="0").returncode)
@@ -366,9 +367,9 @@ class CIPolicyTest(unittest.TestCase):
                 self.assertNotEqual(0, result.returncode)
         self.assertNotEqual(0, self.gate("pull_request", lambda results: results["unit"].update(result="skipped"), guard_rows="0").returncode)
 
-    def test_guard_audit_defers_only_on_a_pull_request(self):
+    def test_guard_audit_defers_only_on_pull_request_or_merge_group(self):
         changes = self.job_block("changes")
-        self.assertIn('if [ "$EVENT_NAME" = "pull_request" ] && grep -qxF \'run=^TestGuardsBite$\'', changes)
+        self.assertIn('if { [ "$EVENT_NAME" = "pull_request" ] || [ "$EVENT_NAME" = "merge_group" ]; } && grep -qxF \'run=^TestGuardsBite$\'', changes)
         self.assertIn("needs.changes.outputs.guard_deferred != 'true'", self.job_block("guard-mutation"))
 
     def test_missing_job_fails(self):

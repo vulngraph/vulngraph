@@ -1797,6 +1797,9 @@ export interface paths {
          *     or `params`; these are navigation targets derived from tool results.
          *     A successful completed turn may emit named `disposition` events with a
          *     draft proposal for human review; no change is applied by chat.
+         *     Named `tool_start` events carry `id`, `name` and optionally `target`.
+         *     Named `tool_done` events carry the same fields plus `ok`, optional
+         *     `duration_ms`, and a compact `summary`; these never contain tool output.
          *     A turn that fails before any output is sent gets a 503 problem response
          *     instead of a 200. Blank turns in `messages` are ignored.
          */

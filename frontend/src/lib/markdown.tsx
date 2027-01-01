@@ -1,5 +1,47 @@
+import { useEffect, useRef, useState } from "react";
 import { ExternalLink, Play } from "lucide-react";
+import { copyText } from "./clipboard";
 import { router } from "../router";
+
+function CodeCopyButton({ text }: { text: string }) {
+  const [copied, setCopied] = useState(false);
+  const mountedRef = useRef(true);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => {
+    mountedRef.current = false;
+    if (timerRef.current !== null) clearTimeout(timerRef.current);
+  }, []);
+  return <button type="button" aria-label="Copy code" onClick={() => {
+    void copyText(text).then((ok) => {
+      if (!ok || !mountedRef.current) return;
+      setCopied(true);
+      if (timerRef.current !== null) clearTimeout(timerRef.current);
+      timerRef.current = setTimeout(() => {
+        timerRef.current = null;
+        if (mountedRef.current) setCopied(false);
+      }, 1500);
+    });
+  }} style={{ padding: "2px 7px", borderRadius: 4, border: "1px solid var(--graph-border)", background: "transparent", color: "var(--graph-text-2)", fontSize: 11, cursor: "pointer" }}>{copied ? "Copied ✓" : "Copy"}</button>;
+}
+
+// Split only on unescaped pipes outside inline code; preserve literal edge pipes.
+function tableCells(row: string): string[] {
+  const text = row.trim();
+  const cells: string[] = [];
+  let cell = "";
+  let inCode = false;
+  let lastDelimiter = false;
+  for (let i = text.startsWith("|") ? 1 : 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === "\\" && text[i + 1] === "\\") { cell += "\\\\"; i++; lastDelimiter = false; continue; }
+    if (ch === "\\" && text[i + 1] === "|") { cell += "|"; i++; lastDelimiter = false; continue; }
+    if (ch === "`" && (inCode || text.indexOf("`", i + 1) !== -1)) inCode = !inCode;
+    if (ch === "|" && !inCode) { cells.push(cell.trim()); cell = ""; lastDelimiter = true; }
+    else { cell += ch; lastDelimiter = false; }
+  }
+  if (!lastDelimiter) cells.push(cell.trim());
+  return cells;
+}
 
 // ── Markdown renderer ─────────────────────────────────────────────────────────
 // Lightweight: code fences, inline code, bold, italic, bullet lists, line breaks.
@@ -41,6 +83,8 @@ export function renderMarkdown(text: string, options?: { allowRunCypher?: boolea
               color: isCypher ? "var(--graph-teal)" : "var(--graph-text-3)",
               textTransform: "uppercase", letterSpacing: "0.08em",
             }}>{lang || "code"}</span>
+            <div style={{ display: "flex", gap: 6 }}>
+            <CodeCopyButton text={codeText} />
             {isCypher && options?.allowRunCypher !== false && (
               <button
                 onClick={() => {
@@ -64,6 +108,7 @@ export function renderMarkdown(text: string, options?: { allowRunCypher?: boolea
                 <ExternalLink style={{ width: "9px", height: "9px" }} />
               </button>
             )}
+            </div>
           </div>
           <pre style={{
             margin: 0, padding: "8px 10px",
@@ -79,6 +124,24 @@ export function renderMarkdown(text: string, options?: { allowRunCypher?: boolea
       );
       i++; // skip closing ```
       continue;
+    }
+
+    // GFM tables require a separator row; plain text remains plain text.
+    if (line.includes("|") && i + 1 < lines.length && /^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?\s*$/.test(lines[i + 1])) {
+      const headers = tableCells(line);
+      const rows: string[][] = [];
+      i += 2;
+      while (i < lines.length && lines[i].trim() && lines[i].includes("|")) rows.push(tableCells(lines[i++]));
+      out.push(<div key={key++} className="overflow-x-auto rounded border" style={{ borderColor: "var(--graph-border)", background: "var(--graph-panel-bg)", margin: "6px 0" }}><table style={{ borderCollapse: "collapse", width: "100%", fontSize: 12 }}><thead><tr>{headers.map((cell, n) => <th key={n} style={{ textAlign: "left", padding: "6px 8px", borderBottom: "1px solid var(--graph-border)" }}>{inlineFormat(cell)}</th>)}</tr></thead><tbody>{rows.map((row, n) => <tr key={n}>{headers.map((_, col) => <td key={col} style={{ padding: "6px 8px", borderBottom: "1px solid var(--graph-border)" }}>{inlineFormat(row[col] ?? "")}</td>)}</tr>)}</tbody></table></div>);
+      continue;
+    }
+    if (/^\s{0,3}(?:-{3,}|\*{3,}|_{3,})\s*$/.test(line)) {
+      out.push(<hr key={key++} style={{ border: 0, borderTop: "1px solid var(--graph-border)", margin: "8px 0" }} />); i++; continue;
+    }
+    if (/^\s*>/.test(line)) {
+      const quote: string[] = [];
+      while (i < lines.length && /^\s*>/.test(lines[i])) quote.push(lines[i++].replace(/^\s*>\s?/, ""));
+      out.push(<blockquote key={key++} style={{ borderLeft: "2px solid var(--graph-teal)", margin: "6px 0", paddingLeft: 10, color: "var(--graph-text-3)" }}>{quote.map((part, n) => <div key={n}>{inlineFormat(part)}</div>)}</blockquote>); continue;
     }
 
     // Bullet list item
@@ -127,11 +190,11 @@ export function renderMarkdown(text: string, options?: { allowRunCypher?: boolea
     }
 
     // Heading (##)
-    const headingMatch = line.match(/^(#{1,3})\s+(.*)/);
+    const headingMatch = line.match(/^(#{1,4})\s+(.*)/);
     if (headingMatch) {
       const level = headingMatch[1].length;
       out.push(
-        <div key={key++} style={{
+        <div role="heading" aria-level={level} key={key++} style={{
           fontSize: level === 1 ? "14px" : level === 2 ? "13px" : "12.5px",
           fontWeight: 600, color: "var(--graph-text)",
           marginTop: "10px", marginBottom: "3px",

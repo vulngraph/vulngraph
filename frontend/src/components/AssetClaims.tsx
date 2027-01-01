@@ -48,7 +48,7 @@ export function AssetClaims({ assetId }: { assetId: string }) {
         </button>
       )}
       <Link to="/settings" search={{ sub: "knowledge" } as Record<string, string>} className="text-[11px] text-teal hover:underline">
-        Agent knowledge settings →
+        Knowledge & Skills settings →
       </Link>
     </div>
   );

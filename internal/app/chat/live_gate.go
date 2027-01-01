@@ -71,6 +71,13 @@ func (s *Service) liveAllowed(ctx context.Context) (auth.User, bool) {
 // model is never offered a tool that would only be refused.
 func (s *Service) toolsFor(ctx context.Context) []llm.Tool {
 	all := s.toolDefs()
+	if s.triage != nil {
+		for _, tool := range s.triage.ChatReadTools(ctx) {
+			if readOnlyTools[tool.Name] {
+				all = append(all, tool)
+			}
+		}
+	}
 	if _, ok := s.liveAllowed(ctx); ok {
 		return all
 	}

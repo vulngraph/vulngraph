@@ -36,7 +36,7 @@ func TestFeedConstructorsHonourSwitches(t *testing.T) {
 			assert.Equal(t, f.EPSS, epssFetcher(f) != nil, "EPSS")
 			assert.Equal(t, f.DomainMonitor, domainMonitor(f, nil, nil, nil) != nil, "domain monitor")
 			if !f.OSV {
-				scanner, err := imageVulnSource(t.Context(), getenv, f, nil)
+				scanner, err := imageVulnSource(t.Context(), getenv, f, nil, nil)
 				require.NoError(t, err)
 				assert.Nil(t, scanner, "image sweep follows OSV")
 			}

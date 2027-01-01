@@ -192,6 +192,9 @@ type tool struct {
 	// entries; when the response cap shortens that list, it is rewritten to
 	// the entries kept, so it never disagrees with the list.
 	pageCount string
+	// defaultMaxBytes applies only to this tool's JSON payload; zero uses the
+	// global cap. A caller may override it only when max_bytes is in the schema.
+	defaultMaxBytes int
 	// pagesFor names the list a call's form pages, or "" for a form that
 	// takes no cursor or limit. narrow, when set, is the truncation advice on
 	// how to narrow a call, built from its own arguments; nil names the
@@ -203,6 +206,13 @@ type tool struct {
 // Handler is the MCP JSON-RPC endpoint.
 type Handler struct {
 	assets          AssetReader
+	findings        FindingLister
+	cypher          GraphCypher
+	stats           GraphStats
+	connectors      ConnectorLister
+	ownerSettings   OwnerSettingsReader
+	driftView       DriftViewer
+	findingSummary  FindingSummarizer
 	tools           map[string]tool
 	order           []string  // stable tools/list ordering
 	audit           Auditor   // live-read audit sink; nil disables auditing (tests)
@@ -239,7 +249,7 @@ type Handler struct {
 }
 
 func NewHandler(assets AssetReader, findings FindingLister, findingCtx FindingContextReader, comp ComplianceComputer, graph GraphExplorer, cypher GraphCypher, stats GraphStats, suppress SuppressionWriter, liveAWS LiveAWSCaller, connectors ConnectorLister, exec ActionExecutor) *Handler {
-	h := &Handler{tools: map[string]tool{}, liveRole: auth.RoleAdmin, assets: assets}
+	h := &Handler{tools: map[string]tool{}, liveRole: auth.RoleAdmin, assets: assets, findings: findings, cypher: cypher, stats: stats, connectors: connectors}
 	h.registerGraphQuery(graph, cypher)
 	h.register(tool{
 		Name:        "get_asset_context",
@@ -261,8 +271,14 @@ func NewHandler(assets AssetReader, findings FindingLister, findingCtx FindingCo
 			"asset_id":        strProp("the asset id"),
 			"direction":       map[string]any{"type": "string", "enum": blastDirections, "description": "the walk blast_radius and reachable read: attack (default), in (what reaches this asset: the asset page's Reached by), out or both"},
 			"include_changes": boolProp("also return changes, the asset's field change history (the asset page's Change history)"),
+			"sections":        map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "optional sections: asset, fix_location, knowledge, blast, findings, workload, changes; asset and top-level known flags are always returned"},
+			"max_bytes":       intProp("optional JSON payload cap in bytes (2048–102400); the fence adds bytes"),
 		}, "asset_id"),
 		handler: func(ctx context.Context, args map[string]any) (any, error) {
+			sections, err := assetContextSections(args)
+			if err != nil {
+				return nil, fmt.Errorf("get_asset_context: %w", err)
+			}
 			id, _ := args["asset_id"].(string)
 			dir, err := blastDirectionArg(args)
 			if err != nil {
@@ -297,14 +313,14 @@ func NewHandler(assets AssetReader, findings FindingLister, findingCtx FindingCo
 			}
 			br, measured := h.blastSectionDir(ctx, id, out, dir)
 			if !measured {
-				return out, nil
+				return filterAssetContext(out, sections), nil
 			}
 			shown, riskKnown, cut := assetctx.RankReachable(ctx, h.assetRisk, br.Reachable(), maxContextReachable)
 			out["reachable"], out["reachable_risk_known"], out["reachable_truncated"] = shown, riskKnown, cut
 			if cut {
 				out["reachable_rest"] = reachableRestHint
 			}
-			return out, nil
+			return filterAssetContext(out, sections), nil
 		},
 	})
 	h.registerListFindings(findings)
@@ -373,6 +389,11 @@ func NewHandler(assets AssetReader, findings FindingLister, findingCtx FindingCo
 
 	// Live cloud reads (and connector listing) — role-gated and audited (tools_cloud.go).
 	h.registerLiveTools(liveAWS, connectors)
+	h.registerContextCoverage()
+	h.registerContextDiff()
+	h.registerContextBundle()
+	h.registerTracePaths()
+	h.registerCheckAssertions()
 
 	return h
 }
@@ -423,6 +444,21 @@ const (
 // (POST only; the server opens no SSE stream, so GET answers 405 via
 // MethodNotAllowed). Mounted behind auth.
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	profile := "full"
+	if values, ok := r.URL.Query()["profile"]; ok {
+		if len(values) != 1 {
+			errs.WriteHTTPError(w, errs.InvalidInput("profile must be one of full, context, triage"))
+			return
+		}
+		profile = values[0]
+	} else if v := r.Header.Get("X-Vulngraph-MCP-Profile"); v != "" {
+		profile = v
+	}
+	if _, ok := ProfileTools(profile); !ok {
+		errs.WriteHTTPError(w, errs.InvalidInput("profile must be one of full, context, triage"))
+		return
+	}
+	r = r.WithContext(context.WithValue(r.Context(), profileContextKey{}, profile))
 	if v := r.Header.Get(protocolVersionHeader); v != "" && !slices.Contains(protocolVersions, v) {
 		errs.WriteHTTPError(w, errs.InvalidInput("unsupported "+protocolVersionHeader+" "+v+"; supported: "+strings.Join(protocolVersions, ", ")))
 		return
@@ -484,6 +520,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) list(ctx context.Context) []tool {
 	out := make([]tool, 0, len(h.order))
 	for _, name := range h.order {
+		if !profileAllows(ctx, name) {
+			continue
+		}
 		if inventoryKeyOnly(ctx) && name != toolSubmitPackageInventory {
 			continue
 		}
@@ -503,6 +542,9 @@ func (h *Handler) call(ctx context.Context, params json.RawMessage) (any, *rpcEr
 	if err := json.Unmarshal(params, &p); err != nil {
 		return nil, &rpcError{Code: codeInvalidParams, Message: "invalid params"}
 	}
+	if !profileAllows(ctx, p.Name) {
+		return nil, &rpcError{Code: codeForbidden, Message: "this profile does not allow " + p.Name}
+	}
 	t, ok := h.tools[p.Name]
 	if !ok {
 		return nil, &rpcError{Code: codeMethodNotFound, Message: "unknown tool: " + p.Name}
@@ -515,6 +557,14 @@ func (h *Handler) call(ctx context.Context, params json.RawMessage) (any, *rpcEr
 	}
 	if err := checkArgs(t, p.Arguments); err != nil {
 		return nil, &rpcError{Code: codeInvalidParams, Message: err.Error()}
+	}
+	maxBytes := t.defaultMaxBytes
+	if _, present := p.Arguments["max_bytes"]; present {
+		value, err := optionalInt(p.Arguments, "max_bytes")
+		if err != nil || value < 2048 || value > maxResultBytes {
+			return nil, &rpcError{Code: codeInvalidParams, Message: "max_bytes must be an integer between 2048 and 102400"}
+		}
+		maxBytes = value
 	}
 	if rerr := h.checkLimit(ctx, t); rerr != nil {
 		return nil, rerr
@@ -588,7 +638,7 @@ func (h *Handler) call(ctx context.Context, params json.RawMessage) (any, *rpcEr
 			"content": []map[string]any{{"type": "text", "text": "tool execution failed"}},
 		}, nil
 	}
-	text, notice := capResult(payload, shapeOf(t, p.Arguments))
+	text, notice := capResultWithLimit(payload, shapeOf(t, p.Arguments), maxBytes)
 	content := []map[string]any{{"type": "text", "text": promptfence.Fence(text)}}
 	if notice != "" {
 		// Outside the fence, so data inside it cannot fake or suppress it.

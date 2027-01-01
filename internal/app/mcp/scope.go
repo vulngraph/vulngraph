@@ -29,8 +29,13 @@ var accountScopedTools = map[string]bool{
 	// Filtered to the accounts' assets; rows carry no owner or footprint and
 	// the page no ranking count, which span every account (a truncation bit
 	// remains, no ids).
-	"list_assets":       true,
-	"get_asset_context": true,
+	"list_assets":          true,
+	"get_asset_context":    true,
+	"get_context_bundle":   true,
+	"trace_paths":          true,
+	"check_assertions":     true,
+	"get_context_coverage": true,
+	"diff_scope":           true,
 	// Events are filtered to the accounts' assets.
 	"list_drift_events": true,
 	// Changes outside the accounts are dropped before anything is counted.

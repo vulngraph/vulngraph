@@ -55,6 +55,16 @@ function baseHandlers() {
   ];
 }
 
+test("shows shaped placeholders for pending cards and signals", async () => {
+  server.use(...baseHandlers(),
+    http.get("/api/findings/summary", async () => { await delay(250); return HttpResponse.json(summaryData); }),
+    http.get("/api/findings/clusters", async () => { await delay(250); return HttpResponse.json(clusterData); }));
+  renderApp("/home");
+  expect((await screen.findAllByLabelText("Loading action")).length).toBeGreaterThan(0);
+  expect(await screen.findByLabelText("Loading signals")).toHaveAttribute("aria-busy", "true");
+  expect(await screen.findByText("top-band findings")).toBeInTheDocument();
+});
+
 test("renders the posture snapshot with key metrics", async () => {
   server.use(...baseHandlers());
   renderApp("/");

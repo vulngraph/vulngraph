@@ -43,6 +43,9 @@ func showCreators(ctx context.Context) bool {
 	return signedIn && !isKey
 }
 
+// ShowCreators reports whether this caller can see exception creators.
+func ShowCreators(ctx context.Context) bool { return showCreators(ctx) }
+
 // markIntendedRequest requires an explicit check, reason and expiry: the API
 // never invents one, so every exception says what it covers, why and when it
 // lapses.

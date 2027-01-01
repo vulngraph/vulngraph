@@ -366,7 +366,7 @@ export function Decisions() {
                           : "text-text-3 hover:text-text-2"
                       }`}
                     >
-                      {b.label} <span className="tabular-nums opacity-70">({queue.isError ? "unread" : queue.isLoading ? "—" : b.count})</span>
+                      {b.label} {queue.isError ? <span className="tabular-nums opacity-70">(unread)</span> : queue.data && <span className="tabular-nums opacity-70">({b.count})</span>}
                     </button>
                   );
                 })}

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Link } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { api, errorMessage } from "../lib/api";
 import { useIsAdmin } from "../lib/queries";
@@ -39,7 +40,6 @@ export function DispositionCard({ draft, onApplied }: { draft: Disposition; onAp
   const [error, setError] = useState("");
   const label = draft.kind === "suppress" ? "Suppress Finding" : draft.kind === "accept_risk" ? "Accept Risk Verdict" : "Compliance Exception";
   const target = draft.kind === "suppress" ? draft.finding_id : draft.kind === "accept_risk" ? draft.finding_ids?.join(", ") : `${draft.control_id} · ${draft.check_id} · ${draft.resource_id}`;
-  const href = draft.kind === "suppress" ? `/investigate/findings/${encodeURIComponent(draft.finding_id!)}` : draft.kind === "accept_risk" ? "/decisions" : "/compliance";
 
   async function apply() {
     if (!admin || pending || !reason.trim() || draft.applied) return;
@@ -66,6 +66,8 @@ export function DispositionCard({ draft, onApplied }: { draft: Disposition; onAp
       {error && <div role="alert" className="text-red">{error}</div>}
     </>}
     {draft.applied && <div>Reason: {draft.reason}{draft.kind !== "accept_risk" && ` · Expiry: ${draft.days}d`}</div>}
-    {draft.applied && <a href={href} className="text-teal underline">View {draft.kind === "suppress" ? "finding" : draft.kind === "accept_risk" ? "decisions" : "compliance"} →</a>}
+    {draft.applied && (draft.kind === "suppress"
+      ? <Link to="/investigate/findings/$id" params={{ id: draft.finding_id! }} className="text-teal underline">View finding →</Link>
+      : <Link to={draft.kind === "accept_risk" ? "/decisions" : "/compliance"} className="text-teal underline">View {draft.kind === "accept_risk" ? "decisions" : "compliance"} →</Link>)}
   </div>;
 }

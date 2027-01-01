@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/stretchr/testify/require"
 )
 
@@ -58,6 +59,34 @@ func TestParseCHDSN_WithoutCAFileIsTheDriversParse(t *testing.T) {
 	opts, err = parseCHDSN("clickhouse://u:p@ch:9000/graph")
 	require.NoError(t, err)
 	require.Nil(t, opts.TLS)
+}
+
+func TestParseCHDSN_Compression(t *testing.T) {
+	path, _ := writeCA(t)
+	for _, tc := range []struct {
+		name, dsn string
+		method    clickhouse.CompressionMethod
+		absent    bool
+	}{
+		{"native default", "clickhouse://u:p@ch:9440/db?secure=true", clickhouse.CompressionLZ4, false},
+		{"native with CA", "clickhouse://u:p@ch:9440/db?secure=true&ca_file=" + path, clickhouse.CompressionLZ4, false},
+		{"false", "clickhouse://u:p@ch:9440/db?compress=false", 0, true},
+		{"zero", "clickhouse://u:p@ch:9440/db?compress=0", 0, true},
+		{"none", "clickhouse://u:p@ch:9440/db?compress=none", clickhouse.CompressionNone, false},
+		{"zstd", "clickhouse://u:p@ch:9440/db?compress=zstd", clickhouse.CompressionZSTD, false},
+		{"https", "https://u:p@ch:8443/db?secure=true", 0, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			opts, err := parseCHDSN(tc.dsn)
+			require.NoError(t, err)
+			if tc.absent {
+				require.Nil(t, opts.Compression)
+			} else {
+				require.NotNil(t, opts.Compression)
+				require.Equal(t, tc.method, opts.Compression.Method)
+			}
+		})
+	}
 }
 
 func TestParseCHDSN_Refusals(t *testing.T) {

@@ -240,8 +240,11 @@ func (s *Service) Propose(ctx context.Context, in Proposal) (Receipt, error) {
 	switch {
 	case err != nil:
 		return Receipt{}, fmt.Errorf("Propose: %w", err)
-	case norm.SubjectKind != SubjectAsset && norm.SubjectKind != SubjectAccount:
-		return Receipt{}, fmt.Errorf("Propose: %w", claimErr("subject_kind must be asset or account"))
+	case norm.SubjectKind != SubjectAsset && norm.SubjectKind != SubjectAccount && norm.SubjectKind != SubjectRepo && norm.SubjectKind != SubjectEstate:
+		return Receipt{}, fmt.Errorf("Propose: %w", claimErr("subject_kind must be asset, account, repo or estate"))
+	}
+	if _, scoped := estatescope.From(ctx); scoped && (norm.SubjectKind == SubjectRepo || norm.SubjectKind == SubjectEstate) {
+		return Receipt{}, fmt.Errorf("Propose: %w", ErrUnresolved)
 	}
 	evidence, err := normalizeEvidence(in.Evidence)
 	if err != nil {
@@ -295,11 +298,18 @@ func (s *Service) resolveReferences(ctx context.Context, n NewNote, evidence []E
 		return account, found && inScope(account), err
 	}
 	var subjectAccount string
-	if n.SubjectKind == SubjectAccount {
+	switch n.SubjectKind {
+	case SubjectRepo, SubjectEstate:
+		// Neither subject belongs to an account; never let a scoped caller
+		// propose a claim that another account might later rely on.
+		if scoped {
+			return "", ErrUnresolved
+		}
+	case SubjectAccount:
 		if !inScope(n.SubjectID) {
 			return "", ErrUnresolved
 		}
-	} else {
+	case SubjectAsset:
 		account, ok, err := assetInScope(n.SubjectID)
 		if err != nil || !ok {
 			return "", unresolved(err)

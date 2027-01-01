@@ -179,3 +179,10 @@ test("the access console defaults viewers to API keys", async () => {
   expect(await screen.findByRole("tab", { name: "API Keys" })).toHaveAttribute("aria-selected", "true");
   expect(await screen.findByText(/No API keys/)).toBeInTheDocument();
 });
+
+test.each([["alerts", "Alerts"], ["appearance", "Appearance"], ["mcp", "MCP"]])("%s settings has one page heading", async (sub, title) => {
+  server.use(meHandler("viewer"), http.get("/api/alerts/channels", () => HttpResponse.json({ channels: [] })));
+  renderApp(`/settings?sub=${sub}`);
+  await screen.findByRole("heading", { name: title });
+  expect(screen.getAllByRole("heading", { name: title })).toHaveLength(1);
+});

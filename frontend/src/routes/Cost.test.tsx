@@ -180,7 +180,7 @@ test("a permission denial is reported as a denial, never as 'no anomalies'", asy
   expect(screen.getAllByText(/AWS denied the Cost Explorer call/).length).toBeGreaterThan(0);
   expect(screen.getByRole("link", { name: "Cost Explorer setup guide" })).toHaveAttribute(
     "href",
-    expect.stringContaining("docs/iam/cost-explorer-permission.md"),
+    "https://docs.vulngraph.ai/iam/cost-explorer-permission/",
   );
   // The old copy claimed health, and the old advice could not be acted on.
   expect(screen.queryByText(/No cost anomalies/)).not.toBeInTheDocument();
@@ -485,4 +485,17 @@ test("a section still loading says so, whatever the others hold", async () => {
   expect(await screen.findAllByText("$1,235")).toHaveLength(2);
   expect(screen.getAllByText("Loading savings…").length).toBeGreaterThan(0);
   expect(screen.queryByText(/\/mo$/)).not.toBeInTheDocument();
+});
+
+test("the headline and default savings explorer share one opportunities read", async () => {
+  const paths: string[] = [];
+  useCost(http.get("/api/cost/opportunities", ({ request }) => {
+    paths.push(new URL(request.url).search);
+    return HttpResponse.json(noSavings);
+  }), meHandler(), costAtRiskHandler(), costStatusHandler(false), connectorsHandler);
+  renderApp("/investigate/cost");
+  await waitFor(() => expect(paths).toHaveLength(1));
+  expect(paths[0]).toBe("?sort=saving_desc&group_by=category&limit=50");
+  expect(await screen.findByText("Group by")).toBeInTheDocument();
+  expect(paths).toHaveLength(1);
 });

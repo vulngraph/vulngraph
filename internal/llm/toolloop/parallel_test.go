@@ -77,7 +77,7 @@ func TestParallelToolCallsKeepOrderAndRespectSerial(t *testing.T) {
 func TestRunBatchPanickingToolFailsOnlyItsOwnCall(t *testing.T) {
 	tools := &slowTools{}
 	offered := map[string]bool{"read": true, "boom": true}
-	steps := runBatch(context.Background(), tools, offered, []llm.ToolCall{tc("a", "read"), tc("b", "boom"), tc("c", "read")})
+	steps := runBatchObserved(context.Background(), tools, offered, []llm.ToolCall{tc("a", "read"), tc("b", "boom"), tc("c", "read")}, Observer{})
 
 	require.Len(t, steps, 3)
 	for i, want := range []struct {
@@ -93,6 +93,39 @@ func TestRunBatchPanickingToolFailsOnlyItsOwnCall(t *testing.T) {
 		require.Equal(t, want.result, steps[i].Result)
 		require.Equal(t, want.isError, steps[i].IsError, "call %s", want.id)
 		require.Positive(t, steps[i].Duration, "call %s", want.id)
+	}
+}
+
+type gatedTools struct{ release <-chan struct{} }
+
+func (g gatedTools) Tools() []llm.Tool { return []llm.Tool{{Name: "read"}} }
+func (g gatedTools) Call(_ context.Context, _ string, input json.RawMessage) (string, bool) {
+	if string(input) == `"slow"` {
+		<-g.release
+	}
+	return "ok", false
+}
+
+func TestParallelToolEventsArriveBeforeBatchCompletes(t *testing.T) {
+	release := make(chan struct{})
+	defer close(release)
+	done := make(chan string, 2)
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		runBatchObserved(context.Background(), gatedTools{release}, map[string]bool{"read": true},
+			[]llm.ToolCall{tc("slow", "read"), tc("fast", "read")}, Observer{ToolDone: func(s Step) { done <- s.Call.ID }})
+	}()
+	select {
+	case id := <-done:
+		require.Equal(t, "fast", id)
+	case <-time.After(time.Second):
+		t.Fatal("completion waited for the slow call")
+	}
+	select {
+	case <-finished:
+		t.Fatal("batch finished while slow call was blocked")
+	default:
 	}
 }
 

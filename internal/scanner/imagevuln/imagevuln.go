@@ -145,9 +145,11 @@ type CommitVulnQuerier interface {
 // against known advisories, and emits supply-chain findings + package assets +
 // runs_package edges keyed to the image.
 type Scanner struct {
-	source   ImageSource
-	vulns    VulnQuerier
-	advisory distro.Sources
+	source      ImageSource
+	vulns       VulnQuerier
+	advisory    distro.Sources
+	cache       ExtractCache
+	fingerprint string
 }
 
 func New(source ImageSource, vulns VulnQuerier) *Scanner {
@@ -226,6 +228,23 @@ func (s *Scanner) ScanImage(ctx context.Context, digest, ref string) (Result, er
 	if digest == "" {
 		return Result{}, fmt.Errorf("ScanImage: digest is required")
 	}
+	if err := checkReferenceDigest(ref, digest); err != nil {
+		return Result{}, fmt.Errorf("ScanImage: %w", err)
+	}
+	if s.cache != nil {
+		switch s.source.(type) {
+		case RegistryImageSource, *RegistryImageSource:
+			if _, err := pullReference(ref, digest); err != nil {
+				return Result{}, fmt.Errorf("ScanImage: %w", err)
+			}
+		}
+		ext, found, err := s.cache.Get(ctx, digest, s.fingerprint)
+		if err != nil {
+			log.FromContext(ctx).Warn().Err(err).Str("digest", digest).Msg("imagevuln: extraction cache read failed")
+		} else if found {
+			return s.evaluateExtracted(ctx, digest, ref, ext, time.Now())
+		}
+	}
 	root, cleanup, err := s.source.Open(ctx, ref, digest)
 	if err != nil {
 		openErr := fmt.Errorf("ScanImage: open image %s: %w", digest, err)
@@ -244,15 +263,21 @@ func (s *Scanner) ScanImage(ctx context.Context, digest, ref string) (Result, er
 		return res, openErr
 	}
 	defer cleanup()
+	now := time.Now()
+	ext, cacheable := s.extract(ctx, root, now)
+	if cacheable && s.cache != nil {
+		if err := s.cache.Put(ctx, digest, s.fingerprint, ext); err != nil {
+			log.FromContext(ctx).Warn().Err(err).Str("digest", digest).Msg("imagevuln: extraction cache write failed")
+		}
+	}
+	return s.evaluateExtracted(ctx, digest, ref, ext, now)
+}
 
+func (s *Scanner) extract(ctx context.Context, root fs.FS, now time.Time) (ExtractedImage, bool) {
 	// Reuse pkginventory's manifest parsers — identical OS/language package DB
 	// formats, deduped to one node per purl here.
 	inv := pkginventory.InventoryPackages(ctx, root)
 	installed := inv.Packages
-	bins, queries := advisoryQueries(installed)
-
-	now := time.Now()
-	imgID := imageAssetID(digest)
 	eco, gap, detail := pkginventory.OSCVEGap(root, installed, s.enabledSources(), now)
 	incomplete, langGap := partialNotes(root)
 	if gap == asset.CVEGapPackageDBUnread && incomplete == "" && inv.OSGap != "" {
@@ -267,18 +292,57 @@ func (s *Scanner) ScanImage(ctx context.Context, digest, ref string) (Result, er
 		// walk that lost its base layer looks like.
 		gap, detail = asset.CVEGapScanIncomplete, incomplete
 	}
-	res := Result{OSCVEGap: gap, LanguageGap: langGap, Executables: executablesOf(root)}
-	if langGap != "" {
-		res.Findings = append(res.Findings, languageCoverageFinding(imgID, ref, langGap, now))
+	content, contentScanned := contentOf(root)
+	ext := ExtractedImage{
+		Installed: installed, OSEcosystem: eco, StaticOSGap: gap, StaticOSDetail: detail,
+		HasOSRelease: gap != asset.CVEGapUnknownRelease || detail == "",
+		LanguageGap:  langGap, Base: identifyBase(root, eco), Source: identifySource(root),
+		Executables: executablesOf(root), ContentScanned: contentScanned, Content: content,
 	}
-	if content, ok := contentOf(root); ok {
-		res.Findings = append(res.Findings, contentFindings(imgID, ref, content, now)...)
-		res.ContentComplete = content.Complete
+	if a, ok := root.(ImageSourced); ok && a.ManifestAnnotation(annotationRevision) {
+		ext.HasManifestRevision = true
+		ext.ManifestCommit = a.ImageAnnotations()[annotationRevision]
 	}
-	res.Base = identifyBase(root, eco)
-	res.Source = identifySource(root)
+	metadataComplete := true
+	if m, ok := root.(interface{ CacheMetadataComplete() bool }); ok {
+		metadataComplete = m.CacheMetadataComplete()
+	}
+	return ext, metadataComplete && incomplete == "" && inv.OSGap == "" && gap != asset.CVEGapScanIncomplete && langGap == "" &&
+		(!contentScanned || content.Complete) && ext.Executables.Complete
+}
+
+func (s *Scanner) evaluateExtracted(ctx context.Context, digest, ref string, ext ExtractedImage, now time.Time) (Result, error) {
+	imgID := imageAssetID(digest)
+	bins, queries := advisoryQueries(ext.Installed)
+	eco, gap, detail := ext.OSEcosystem, ext.StaticOSGap, ext.StaticOSDetail
+	var osPkgs []pkginventory.InstalledPackage
+	for _, p := range ext.Installed {
+		if _, ok := distro.FamilyOf(p.Ecosystem); ok {
+			osPkgs = append(osPkgs, p)
+		}
+	}
+	if len(osPkgs) > 0 && gap != asset.CVEGapScanIncomplete {
+		if !ext.HasOSRelease {
+			gap, detail = asset.CVEGapUnknownRelease, "the root carries OS packages but no readable os-release"
+		} else {
+			gap, detail = pkginventory.CVEGap(eco, pkginventory.HasSourceNames(osPkgs), s.enabledSources(), now), ""
+		}
+	}
+	res := Result{OSCVEGap: gap, LanguageGap: ext.LanguageGap, Executables: ext.Executables, Base: ext.Base, Source: ext.Source}
+	if ext.LanguageGap != "" {
+		res.Findings = append(res.Findings, languageCoverageFinding(imgID, ref, ext.LanguageGap, now))
+	}
+	if ext.ContentScanned {
+		res.Findings = append(res.Findings, contentFindings(imgID, ref, ext.Content, now)...)
+		res.ContentComplete = ext.Content.Complete
+	}
 	if gap != "" {
 		res.Findings = append(res.Findings, osCoverageFinding(imgID, ref, eco, gap, detail, now))
+	}
+	root := manifestFS{}
+	if ext.HasManifestRevision {
+		root.annotations = map[string]string{annotationRevision: ext.ManifestCommit}
+		root.manifestKeys = map[string]bool{annotationRevision: true}
 	}
 	if err := s.scanCommit(ctx, root, ref, digest, &res); err != nil {
 		return Result{}, err
@@ -293,6 +357,7 @@ func (s *Scanner) ScanImage(ctx context.Context, digest, ref string) (Result, er
 
 	affected := map[Package][]Vuln{}
 	if s.vulns != nil && len(queries) > 0 {
+		var err error
 		affected, err = s.vulns.VulnsFor(ctx, queries)
 		if err != nil {
 			return Result{}, fmt.Errorf("ScanImage: query vulns for %s: %w", digest, err)

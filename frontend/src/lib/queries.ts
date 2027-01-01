@@ -1512,17 +1512,10 @@ export function useCostSummary() {
   });
 }
 
-/**
- * The savings totals for the headline: one item is enough, since every total
- * and count in the body covers all idle resources, not the page.
- */
+/** The headline shares the explorer's default first page. */
 export function useCostOpportunities() {
-  return useQuery({
-    queryKey: ["cost-opportunities", "totals"],
-    queryFn: () => api.get<CostOpportunities>("/api/cost/opportunities?limit=1"),
-    staleTime: 5 * 60 * 1000,
-    retry: false,
-  });
+  const query = useCostSavingsPages(DEFAULT_SAVINGS_FILTER);
+  return { ...query, data: query.data?.pages[0] };
 }
 
 /** The savings list's filters, sort and grouping, as GET /api/cost/opportunities and MCP get_cost_summary take them. */
@@ -1538,6 +1531,7 @@ export interface SavingsFilter {
   group_by?: "category" | "account" | "region" | "type" | "reason";
 }
 
+export const DEFAULT_SAVINGS_FILTER: SavingsFilter = { group_by: "category", sort: "saving_desc" };
 export const SAVINGS_PAGE_SIZE = 50;
 
 /** The most idle resources one read returns; an export asks for all of them in one page. */

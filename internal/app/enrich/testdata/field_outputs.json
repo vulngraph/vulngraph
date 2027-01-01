@@ -3,9 +3,9 @@
     "versions": {
       "consistency": 1,
       "dependents": 1,
-      "must_fix": 1,
+      "must_fix": 2,
       "safety": 1,
-      "score": 1
+      "score": 2
     },
     "outputs": {
       "base-image": "36 monitor \"routine\" \"no exploitability evidence (no KEV, no privilege-escalation path)\" \"risky\" []",
@@ -26,12 +26,49 @@
       "no-resource": "10 monitor \"\" \"unknown: the finding names no resource, so nothing about its reach can be read\" \"\" []",
       "not-in-inventory": "24 monitor \"contained\" \"no internet-reachable attack path — internal/lateral risk only\" \"caution\" []",
       "nuclei": "61 high \"routine\" \"no exploitability evidence (no KEV, no privilege-escalation path)\" \"caution\" []",
+      "oidc-wildcard": "61 high \"elevated\" \"GitHub OIDC trust allows multiple repositories into a privileged role\" \"risky\" []",
       "scc": "61 high \"elevated\" \"active-threat detection (gcp_scc) — behavioral evidence of activity on this resource, short of the compromise families that page\" \"risky\" []",
       "supply-chain": "51 pipeline \"routine\" \"runs only on inventoried VMs — urgency is carried by its per-fleet vm_vuln findings (2 instances), which weigh each host's own reachability\" \"\" []",
       "supply-chain-coverage": "14 monitor \"routine\" \"no exploitability evidence (no KEV, no privilege-escalation path)\" \"caution\" []",
       "supply-chain-image": "36 monitor \"elevated\" \"vulnerable image runs on a workload with a modeled internet path\" \"risky\" []",
       "supply-chain-kev": "91 page \"routine\" \"runs only on inventoried VMs — urgency is carried by its per-fleet vm_vuln findings (2 instances), which weigh each host's own reachability\" \"\" []",
-      "vm-vuln": "49 monitor \"routine\" \"no exploitability evidence (no KEV, no privilege-escalation path)\" \"caution\" []"
+      "vm-vuln": "49 monitor \"routine\" \"no exploitability evidence (no KEV, no privilege-escalation path)\" \"caution\" []",
+      "workflow-rce": "81 page \"must_fix\" \"public non-fork workflow has a privileged credential path\" \"caution\" []"
+    },
+    "previous": {
+      "versions": {
+        "consistency": 1,
+        "dependents": 1,
+        "must_fix": 1,
+        "safety": 1,
+        "score": 1
+      },
+      "outputs": {
+        "base-image": "36 monitor \"routine\" \"no exploitability evidence (no KEV, no privilege-escalation path)\" \"risky\" []",
+        "ci-access": "38 monitor \"routine\" \"no exploitability evidence (no KEV, no privilege-escalation path)\" \"risky\" []",
+        "code": "50 pipeline \"contained\" \"code is deployed but not to any internet-reachable workload — internal/lateral risk only\" \"caution\" []",
+        "cspm-exposure": "36 monitor \"routine\" \"no exploitability evidence (no KEV, no privilege-escalation path)\" \"caution\" []",
+        "cspm-hygiene": "28 monitor \"routine\" \"no exploitability evidence (no KEV, no privilege-escalation path)\" \"risky\" []",
+        "cspm-image": "24 monitor \"routine\" \"no exploitability evidence (no KEV, no privilege-escalation path)\" \"risky\" []",
+        "cspm-misconfig": "34 monitor \"routine\" \"no exploitability evidence (no KEV, no privilege-escalation path)\" \"caution\" []",
+        "cspm-pod": "36 monitor \"contained\" \"no internet-reachable attack path — internal/lateral risk only\" \"risky\" []",
+        "cspm-privesc": "70 high \"unproven\" \"privilege-escalation path whose target privilege was not read (unproven, below elevated)\" \"risky\" []",
+        "defender": "61 high \"elevated\" \"active-threat detection (azure_defender) — behavioral evidence of activity on this resource, short of the compromise families that page\" \"caution\" []",
+        "ghas-secret": "61 high \"\" \"unknown: the evidence this finding's urgency rests on (its resource's reach, exposure or deployment) was not available, so no class was given\" \"caution\" []",
+        "guardduty": "61 high \"elevated\" \"active-threat detection (aws_guardduty) — behavioral evidence of activity on this resource, short of the compromise families that page\" \"caution\" []",
+        "guardduty-coverage": "34 monitor \"\" \"unknown: this records a gap in what aws_guardduty could read or inventory, not a threat detection, so what the gap hides is unmeasured\" \"caution\" []",
+        "guardduty-dns": "61 high \"\" \"unknown: a behavioral threat detection whose family and severity earn no alerting floor; routine is not a valid verdict for a threat, and nothing else decides how urgent it is\" \"caution\" []",
+        "iac": "50 pipeline \"routine\" \"no exploitability evidence (no KEV, no privilege-escalation path)\" \"caution\" []",
+        "no-resource": "10 monitor \"\" \"unknown: the finding names no resource, so nothing about its reach can be read\" \"\" []",
+        "not-in-inventory": "24 monitor \"contained\" \"no internet-reachable attack path — internal/lateral risk only\" \"caution\" []",
+        "nuclei": "61 high \"routine\" \"no exploitability evidence (no KEV, no privilege-escalation path)\" \"caution\" []",
+        "scc": "61 high \"elevated\" \"active-threat detection (gcp_scc) — behavioral evidence of activity on this resource, short of the compromise families that page\" \"risky\" []",
+        "supply-chain": "51 pipeline \"routine\" \"runs only on inventoried VMs — urgency is carried by its per-fleet vm_vuln findings (2 instances), which weigh each host's own reachability\" \"\" []",
+        "supply-chain-coverage": "14 monitor \"routine\" \"no exploitability evidence (no KEV, no privilege-escalation path)\" \"caution\" []",
+        "supply-chain-image": "36 monitor \"elevated\" \"vulnerable image runs on a workload with a modeled internet path\" \"risky\" []",
+        "supply-chain-kev": "91 page \"routine\" \"runs only on inventoried VMs — urgency is carried by its per-fleet vm_vuln findings (2 instances), which weigh each host's own reachability\" \"\" []",
+        "vm-vuln": "49 monitor \"routine\" \"no exploitability evidence (no KEV, no privilege-escalation path)\" \"caution\" []"
+      }
     }
   },
   "dependents": {
@@ -57,17 +94,19 @@
       "no-resource": "no resource",
       "not-in-inventory": "0 ",
       "nuclei": "0 ",
+      "oidc-wildcard": "1 exact",
       "scc": "1 exact",
       "supply-chain": "1 exact",
       "supply-chain-coverage": "0 ",
       "supply-chain-image": "1 floor",
       "supply-chain-kev": "1 exact",
-      "vm-vuln": "0 "
+      "vm-vuln": "0 ",
+      "workflow-rce": "0 "
     }
   },
   "must_fix": {
     "versions": {
-      "must_fix": 1
+      "must_fix": 2
     },
     "outputs": {
       "base-image": "\"routine\" \"no exploitability evidence (no KEV, no privilege-escalation path)\"",
@@ -88,12 +127,45 @@
       "no-resource": "\"\" \"unknown: the finding names no resource, so nothing about its reach can be read\"",
       "not-in-inventory": "\"contained\" \"no internet-reachable attack path — internal/lateral risk only\"",
       "nuclei": "\"routine\" \"no exploitability evidence (no KEV, no privilege-escalation path)\"",
+      "oidc-wildcard": "\"elevated\" \"GitHub OIDC trust allows multiple repositories into a privileged role\"",
       "scc": "\"elevated\" \"active-threat detection (gcp_scc) — behavioral evidence of activity on this resource, short of the compromise families that page\"",
       "supply-chain": "\"routine\" \"runs only on inventoried VMs — urgency is carried by its per-fleet vm_vuln findings (2 instances), which weigh each host's own reachability\"",
       "supply-chain-coverage": "\"routine\" \"no exploitability evidence (no KEV, no privilege-escalation path)\"",
       "supply-chain-image": "\"elevated\" \"vulnerable image runs on a workload with a modeled internet path\"",
       "supply-chain-kev": "\"routine\" \"runs only on inventoried VMs — urgency is carried by its per-fleet vm_vuln findings (2 instances), which weigh each host's own reachability\"",
-      "vm-vuln": "\"routine\" \"no exploitability evidence (no KEV, no privilege-escalation path)\""
+      "vm-vuln": "\"routine\" \"no exploitability evidence (no KEV, no privilege-escalation path)\"",
+      "workflow-rce": "\"must_fix\" \"public non-fork workflow has a privileged credential path\""
+    },
+    "previous": {
+      "versions": {
+        "must_fix": 1
+      },
+      "outputs": {
+        "base-image": "\"routine\" \"no exploitability evidence (no KEV, no privilege-escalation path)\"",
+        "ci-access": "\"routine\" \"no exploitability evidence (no KEV, no privilege-escalation path)\"",
+        "code": "\"contained\" \"code is deployed but not to any internet-reachable workload — internal/lateral risk only\"",
+        "cspm-exposure": "\"routine\" \"no exploitability evidence (no KEV, no privilege-escalation path)\"",
+        "cspm-hygiene": "\"routine\" \"no exploitability evidence (no KEV, no privilege-escalation path)\"",
+        "cspm-image": "\"routine\" \"no exploitability evidence (no KEV, no privilege-escalation path)\"",
+        "cspm-misconfig": "\"routine\" \"no exploitability evidence (no KEV, no privilege-escalation path)\"",
+        "cspm-pod": "\"contained\" \"no internet-reachable attack path — internal/lateral risk only\"",
+        "cspm-privesc": "\"unproven\" \"privilege-escalation path whose target privilege was not read (unproven, below elevated)\"",
+        "defender": "\"elevated\" \"active-threat detection (azure_defender) — behavioral evidence of activity on this resource, short of the compromise families that page\"",
+        "ghas-secret": "\"\" \"unknown: the evidence this finding's urgency rests on (its resource's reach, exposure or deployment) was not available, so no class was given\"",
+        "guardduty": "\"elevated\" \"active-threat detection (aws_guardduty) — behavioral evidence of activity on this resource, short of the compromise families that page\"",
+        "guardduty-coverage": "\"\" \"unknown: this records a gap in what aws_guardduty could read or inventory, not a threat detection, so what the gap hides is unmeasured\"",
+        "guardduty-dns": "\"\" \"unknown: a behavioral threat detection whose family and severity earn no alerting floor; routine is not a valid verdict for a threat, and nothing else decides how urgent it is\"",
+        "iac": "\"routine\" \"no exploitability evidence (no KEV, no privilege-escalation path)\"",
+        "no-resource": "\"\" \"unknown: the finding names no resource, so nothing about its reach can be read\"",
+        "not-in-inventory": "\"contained\" \"no internet-reachable attack path — internal/lateral risk only\"",
+        "nuclei": "\"routine\" \"no exploitability evidence (no KEV, no privilege-escalation path)\"",
+        "scc": "\"elevated\" \"active-threat detection (gcp_scc) — behavioral evidence of activity on this resource, short of the compromise families that page\"",
+        "supply-chain": "\"routine\" \"runs only on inventoried VMs — urgency is carried by its per-fleet vm_vuln findings (2 instances), which weigh each host's own reachability\"",
+        "supply-chain-coverage": "\"routine\" \"no exploitability evidence (no KEV, no privilege-escalation path)\"",
+        "supply-chain-image": "\"elevated\" \"vulnerable image runs on a workload with a modeled internet path\"",
+        "supply-chain-kev": "\"routine\" \"runs only on inventoried VMs — urgency is carried by its per-fleet vm_vuln findings (2 instances), which weigh each host's own reachability\"",
+        "vm-vuln": "\"routine\" \"no exploitability evidence (no KEV, no privilege-escalation path)\""
+      }
     }
   },
   "safety": {
@@ -120,17 +192,19 @@
       "no-resource": "\"\" unused=false fix=\"\"",
       "not-in-inventory": "\"caution\" unused=false fix=\"\"",
       "nuclei": "\"caution\" unused=false fix=\"console:1\"",
+      "oidc-wildcard": "\"risky\" unused=false fix=\"console:1\"",
       "scc": "\"risky\" unused=false fix=\"console:1\"",
       "supply-chain": "\"\" unused=false fix=\"\"",
       "supply-chain-coverage": "\"caution\" unused=false fix=\"\"",
       "supply-chain-image": "\"risky\" unused=false fix=\"\"",
       "supply-chain-kev": "\"\" unused=false fix=\"\"",
-      "vm-vuln": "\"caution\" unused=false fix=\"console:1\""
+      "vm-vuln": "\"caution\" unused=false fix=\"console:1\"",
+      "workflow-rce": "\"caution\" unused=false fix=\"\""
     }
   },
   "score": {
     "versions": {
-      "score": 1
+      "score": 2
     },
     "outputs": {
       "base-image": "36 monitor [base_severity:30 blast_radius:4 cross_cluster:2 team_history:0]",
@@ -151,12 +225,45 @@
       "no-resource": "10 monitor [base_severity:8 cross_cluster:2 team_history:0]",
       "not-in-inventory": "24 monitor [base_severity:18 blast_radius:4 cross_cluster:2 team_history:0]",
       "nuclei": "61 high [base_severity:40 blast_radius:4 cross_cluster:2 signal_floor:0 team_history:0]",
+      "oidc-wildcard": "61 high [base_severity:30 blast_radius:4 cross_cluster:2 identity_hygiene:6 team_history:8 workflow_risk:0]",
       "scc": "61 high [base_severity:30 blast_radius:4 cross_cluster:2 identity_hygiene:6 team_history:8 threat_floor:0]",
       "supply-chain": "51 pipeline [base_severity:30 blast_radius:4 cross_cluster:2 epss:15 team_history:0]",
       "supply-chain-coverage": "14 monitor [base_severity:8 blast_radius:4 cross_cluster:2 team_history:0]",
       "supply-chain-image": "36 monitor [base_severity:30 blast_radius:4 cross_cluster:2 team_history:0]",
       "supply-chain-kev": "91 page [base_severity:40 blast_radius:4 cross_cluster:2 epss:15 kev:30 team_history:0]",
-      "vm-vuln": "49 monitor [base_severity:18 blast_radius:4 cross_cluster:2 epss:15 internet_reach:10 team_history:0]"
+      "vm-vuln": "49 monitor [base_severity:18 blast_radius:4 cross_cluster:2 epss:15 internet_reach:10 team_history:0]",
+      "workflow-rce": "81 page [base_severity:30 blast_radius:4 cross_cluster:2 team_history:0 workflow_risk:0]"
+    },
+    "previous": {
+      "versions": {
+        "score": 1
+      },
+      "outputs": {
+        "base-image": "36 monitor [base_severity:30 blast_radius:4 cross_cluster:2 team_history:0]",
+        "ci-access": "38 monitor [base_severity:18 blast_radius:4 cross_cluster:2 identity_hygiene:6 team_history:8]",
+        "code": "50 pipeline [base_severity:30 blast_radius:0 cross_cluster:2 signal_floor:0 team_history:0]",
+        "cspm-exposure": "36 monitor [base_severity:30 blast_radius:4 cross_cluster:2 team_history:0]",
+        "cspm-hygiene": "28 monitor [base_severity:8 blast_radius:4 cross_cluster:2 identity_hygiene:6 team_history:8]",
+        "cspm-image": "24 monitor [base_severity:18 blast_radius:4 cross_cluster:2 team_history:0]",
+        "cspm-misconfig": "34 monitor [base_severity:18 blast_radius:4 cross_cluster:2 internet_reach:10 team_history:0]",
+        "cspm-pod": "36 monitor [base_severity:30 blast_radius:4 cross_cluster:2 team_history:0]",
+        "cspm-privesc": "70 high [base_severity:40 blast_radius:4 cross_cluster:2 identity_hygiene:16 team_history:8]",
+        "defender": "61 high [base_severity:40 blast_radius:4 cross_cluster:2 internet_reach:10 team_history:0 threat_floor:0]",
+        "ghas-secret": "61 high [base_severity:30 blast_radius:0 cross_cluster:2 signal_floor:0 team_history:0]",
+        "guardduty": "61 high [base_severity:30 blast_radius:4 cross_cluster:2 internet_reach:10 team_history:0 threat_floor:0]",
+        "guardduty-coverage": "34 monitor [base_severity:18 blast_radius:4 cross_cluster:2 internet_reach:10 team_history:0]",
+        "guardduty-dns": "61 high [base_severity:30 blast_radius:4 cross_cluster:2 internet_reach:10 team_history:0 threat_floor:0]",
+        "iac": "50 pipeline [base_severity:30 blast_radius:0 cross_cluster:2 signal_floor:0 team_history:0]",
+        "no-resource": "10 monitor [base_severity:8 cross_cluster:2 team_history:0]",
+        "not-in-inventory": "24 monitor [base_severity:18 blast_radius:4 cross_cluster:2 team_history:0]",
+        "nuclei": "61 high [base_severity:40 blast_radius:4 cross_cluster:2 signal_floor:0 team_history:0]",
+        "scc": "61 high [base_severity:30 blast_radius:4 cross_cluster:2 identity_hygiene:6 team_history:8 threat_floor:0]",
+        "supply-chain": "51 pipeline [base_severity:30 blast_radius:4 cross_cluster:2 epss:15 team_history:0]",
+        "supply-chain-coverage": "14 monitor [base_severity:8 blast_radius:4 cross_cluster:2 team_history:0]",
+        "supply-chain-image": "36 monitor [base_severity:30 blast_radius:4 cross_cluster:2 team_history:0]",
+        "supply-chain-kev": "91 page [base_severity:40 blast_radius:4 cross_cluster:2 epss:15 kev:30 team_history:0]",
+        "vm-vuln": "49 monitor [base_severity:18 blast_radius:4 cross_cluster:2 epss:15 internet_reach:10 team_history:0]"
+      }
     }
   }
 }

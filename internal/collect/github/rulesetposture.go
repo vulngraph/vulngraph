@@ -33,8 +33,11 @@ type branchRules struct {
 	// whose pull-request rule asks for an approval: the ones that decide whether
 	// the review gate binds everyone. It means something only when
 	// ReviewBypassKnown.
-	ReviewBypassActors int
-	ReviewBypassKnown  bool
+	ReviewBypassActors    int
+	ReviewBypassKnown     bool
+	HasActiveReviewRule   bool
+	AnyRuleDismissesStale bool
+	ClassicReviewBypass   *int
 	// ClassicForcePush and ClassicStatusChecks are whether the classic rule
 	// allows force pushes and requires status checks. A branch with no classic
 	// rule allows the first and requires neither, decided in this one read; nil
@@ -52,6 +55,13 @@ func observeBranchRules(classic *reviewClassic, rules []reviewRule, truncated bo
 	out := branchRules{Complete: !truncated, BypassKnown: true, ReviewBypassKnown: true}
 	if classic != nil {
 		out.ClassicForcePush, out.ClassicStatusChecks = classic.AllowsForcePushes, classic.RequiresStatusChecks
+		if classic.RequiresApprovingReviews && classic.RequiredApprovingReviewCount > 0 {
+			out.HasActiveReviewRule = true
+			out.AnyRuleDismissesStale = classic.DismissesStaleReviews
+		}
+		if classic.RequiresApprovingReviews && classic.BypassPullRequestAllowances != nil {
+			out.ClassicReviewBypass = &classic.BypassPullRequestAllowances.TotalCount
+		}
 	} else {
 		allowed, required := true, false
 		out.ClassicForcePush, out.ClassicStatusChecks = &allowed, &required
@@ -72,6 +82,10 @@ func observeBranchRules(classic *reviewClassic, rules []reviewRule, truncated bo
 			out.Types = append(out.Types, r.Type)
 		}
 		reviewRule := r.Type == "PULL_REQUEST" && r.Parameters != nil && r.Parameters.RequiredApprovingReviewCount >= 1
+		if reviewRule {
+			out.HasActiveReviewRule = true
+			out.AnyRuleDismissesStale = out.AnyRuleDismissesStale || r.Parameters.DismissStaleReviewsOnPush
+		}
 		if rs.BypassActors == nil {
 			out.BypassKnown = false
 			out.ReviewBypassKnown = out.ReviewBypassKnown && !reviewRule
@@ -96,6 +110,9 @@ func (b branchRules) Metadata() map[string]string {
 	m := map[string]string{
 		metaRulesetCoverage:  rulesetCoverageObserved,
 		metaRulesetRuleTypes: strings.Join(b.Types, ","),
+	}
+	if b.ClassicReviewBypass != nil {
+		m["classic_review_bypass_actors"] = strconv.Itoa(*b.ClassicReviewBypass)
 	}
 	if b.BypassKnown {
 		m[metaRulesetBypassActors] = strconv.Itoa(b.BypassActors)

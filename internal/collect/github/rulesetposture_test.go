@@ -64,7 +64,7 @@ func TestObserveBranchRules(t *testing.T) {
 				withRuleset(pullRequestRule(0, false), "ACTIVE", &totalCount{TotalCount: 7}),
 				ruleOf("DELETION", "ACTIVE", &totalCount{TotalCount: 9}),
 			},
-			want:     branchRules{Types: []string{"DELETION", "PULL_REQUEST"}, Complete: true, BypassActors: 9, BypassKnown: true, ReviewBypassActors: 3, ReviewBypassKnown: true},
+			want:     branchRules{Types: []string{"DELETION", "PULL_REQUEST"}, Complete: true, BypassActors: 9, BypassKnown: true, ReviewBypassActors: 3, ReviewBypassKnown: true, HasActiveReviewRule: true},
 			observed: true,
 		},
 		{
@@ -76,7 +76,7 @@ func TestObserveBranchRules(t *testing.T) {
 		{
 			name:     "a review ruleset whose bypass list was not returned leaves the review bypass unknown",
 			rules:    []reviewRule{withRuleset(pullRequestRule(1, false), "ACTIVE", nil)},
-			want:     branchRules{Types: []string{"PULL_REQUEST"}, Complete: true},
+			want:     branchRules{Types: []string{"PULL_REQUEST"}, Complete: true, HasActiveReviewRule: true},
 			observed: true,
 		},
 		{

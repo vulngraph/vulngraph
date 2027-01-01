@@ -194,6 +194,7 @@ func Default() *Registry {
 	r.Register(awsIAMCISChecks()...)
 	r.Register(awsIAMInlinePolicyChecks()...)
 	r.Register(awsIAMRoleTrustChecks()...)
+	r.Register(awsIAMGitHubOIDCChecks()...)
 	r.Register(awsOrganizationsChecks()...)
 	r.Register(awsDataServiceChecks()...)
 	// AWS compute, network, container and database posture (CIS AWS 6.x, FSBP).

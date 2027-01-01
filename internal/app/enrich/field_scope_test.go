@@ -43,6 +43,8 @@ func scopeFixtures() []finding.Finding {
 	secret := f("ghas-secret", "ghas_secrets", "stripe_secret_key", "exposure", finding.SeverityHigh, "repo-1", "github_repo")
 	secret.Metadata = map[string]string{finding.SecretValidityKey: "active"}
 	return []finding.Finding{
+		f("workflow-rce", "cspm", "github-workflow-expression-injection", "misconfiguration", finding.SeverityHigh, "workflow-example", "github_workflow"),
+		f("oidc-wildcard", "cspm", "aws-iam-github-oidc-wildcard-repo", "exposure", finding.SeverityHigh, "role-a", "iam_role"),
 		f("supply-chain", "supply_chain", "CVE-2026-0002", "vulnerable_dependency", finding.SeverityHigh, pagePkg, "package"),
 		f("supply-chain-image", "supply_chain", "CVE-2099-0001", "vulnerable_dependency", finding.SeverityHigh, "img-1", "container_image"),
 		kev,
@@ -239,6 +241,13 @@ func fieldProbes() map[enrichcache.Field]func(context.Context, *pageEstate, find
 		a, err := e.Get(ctx, f.ResourceID)
 		return seedRead{asset: a, err: err, fetched: true}
 	}
+	risk := func(ctx context.Context, e *pageEstate, f finding.Finding) (int, string, string) {
+		batch := &batchEstate{pageEstate: e}
+		svc := &Service{safety: batch}
+		page := withPageMemo(ctx)
+		svc.preloadWorkflowRisk(page, []finding.Finding{f})
+		return svc.workflowRiskFor(page, f, seedOf(ctx, e, f).asset)
+	}
 	score := func(ctx context.Context, e *pageEstate, f finding.Finding) Score {
 		var factors []Factor
 		for _, s := range probeScoreSources(e) {
@@ -246,10 +255,18 @@ func fieldProbes() map[enrichcache.Field]func(context.Context, *pageEstate, find
 				factors = append(factors, fac)
 			}
 		}
+		if floor, _, why := risk(ctx, e, f); floor > 0 {
+			factors = append(factors, workflowFactor(floor, why))
+		}
 		return Aggregate(factors)
 	}
 	mustFix := func(ctx context.Context, e *pageEstate, f finding.Finding) (string, string) {
 		class, reason := assessMustFix(ctx, f, seedOf(ctx, e, f).asset, probeReach{}, probeBlast{}, probeSupplyChain{}, probeSSO{}, e, now)
+		if _, cl, why := risk(ctx, e, f); workflowRiskCheck(f.CheckID) && cl == "" && why != "" {
+			class, reason = "", why
+		} else if cl != "" && (!f.KnownExploited || cl != MustFixRoutine) {
+			class, reason = cl, why
+		}
 		reason = observedExposureReason(ctx, probeExposure{}, f, class, reason)
 		return class, statedReason(class, reason)
 	}
@@ -363,6 +380,8 @@ func TestFieldOutputsStayInScope(t *testing.T) {
 			continue
 		}
 		estate := newPageEstate()
+		estate.rows["workflow-example"] = asset.Asset{ID: "workflow-example", Type: "github_workflow", Metadata: map[string]string{"source_visibility": "public", "source_is_fork": "false"}}
+		estate.from["workflow-example"] = []asset.Edge{{SrcID: "workflow-example", DstID: "role-a", EdgeType: "federated_access"}}
 		got := map[string]string{}
 		for _, f := range fixtures {
 			got[f.ID] = probe(t.Context(), estate, f)

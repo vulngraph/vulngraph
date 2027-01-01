@@ -32,7 +32,7 @@ func TestBranchProtectionForbiddenDoesNotSplitIntoPerRepoRequests(t *testing.T) 
 			for i := range 1000 {
 				repos = append(repos, repo{FullName: fmt.Sprintf("org/repo%d", i), DefaultBranch: "main"})
 			}
-			got := c.collectBranchProtection(context.Background(), "https://api.github.com", "cost-fixture", repos)
+			got := c.collectBranchProtection(context.Background(), "https://api.github.com", "cost-fixture", repos, false)
 			require.Empty(t, got, "unread protection must remain unknown")
 			require.Equal(t, (len(repos)+bpBatchSize-1)/bpBatchSize, calls)
 		})

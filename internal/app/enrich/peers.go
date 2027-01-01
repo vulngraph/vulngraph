@@ -18,6 +18,7 @@ import (
 func WithPeerScoring(repo *SignalCHRepo, reach ReachProvider) Option {
 	return func(s *Service) {
 		s.readPeers = repo.openPeers
+		s.workflowPeers = repo.openPeers
 		s.peerReach = reach
 	}
 }
@@ -37,7 +38,12 @@ func (s *Service) loadPeers(ctx context.Context, rows []finding.Finding) peerSna
 		}
 	}
 	slices.Sort(resources)
-	return s.peerSnapshot(ctx, slices.Compact(resources))
+	resources = slices.Compact(resources)
+	peers := s.peerSnapshot(ctx, resources)
+	for _, id := range resources {
+		pageKeep(ctx, s.safety, "workflow_peer", id, peerSnapshot{resources: map[string]*peerWitnesses{id: peers.resources[id]}, err: peers.err})
+	}
+	return peers
 }
 
 func (s *Service) peerSnapshot(ctx context.Context, resources []string) peerSnapshot {
@@ -64,14 +70,26 @@ func (s *Service) PreparePeerScoring(ctx context.Context, rows []finding.Finding
 	if s.readPeers == nil {
 		return s, nil
 	}
-	peers := s.loadPeers(ctx, rows)
+	page := withPageMemo(ctx)
+	peers := s.loadPeers(page, rows)
+	s.preloadWorkflowRisk(page, rows)
 	prepared := *s
+	prepared.preparedWorkflow = make(map[string]workflowEvidence)
+	for _, f := range rows {
+		if workflowRiskCheck(f.CheckID) || f.CheckID == "aws-iam-github-oidc-unscoped-subject" || f.CheckID == "aws-iam-github-oidc-wildcard-repo" {
+			ev, ok := pageCached[workflowEvidence](page, s.safety, "workflow_risk", f.ResourceID)
+			if !ok {
+				ev.incomplete = true
+			}
+			prepared.preparedWorkflow[f.ResourceID] = ev
+		}
+	}
 	prepared.sources = s.sourcesWithPeers(peers)
 	prepared.readPeers = nil
 	inputs := make(map[string]string, len(rows))
 	for _, f := range rows {
 		if f.ResourceID != "" {
-			inputs[f.ID] = peers.input(f)
+			inputs[f.ID] = peers.input(f) + s.workflowFingerprint(page, f)
 		}
 	}
 	return &prepared, inputs
@@ -96,11 +114,24 @@ func (s *Service) PeerInputsForChecks(ctx context.Context, rows []finding.Enrich
 			break // caller checks cancellation before publishing the page
 		}
 		peers := s.peerSnapshot(ctx, resources)
+		page := withPageMemo(ctx)
+		var chunk []finding.Finding
+		for _, resource := range resources {
+			pageKeep(page, s.safety, "workflow_peer", resource, peerSnapshot{resources: map[string]*peerWitnesses{resource: peers.resources[resource]}, err: peers.err})
+			for _, i := range byResource[resource] {
+				row := rows[i]
+				if workflowEvidenceCheck(row.CheckID) {
+					chunk = append(chunk, finding.Finding{ID: row.ID, ResourceID: resource, CheckID: row.CheckID, Source: row.Source, Type: row.Type})
+					break
+				}
+			}
+		}
+		s.preloadWorkflowRisk(page, chunk)
 		for _, resource := range resources {
 			for _, i := range byResource[resource] {
 				row := rows[i]
 				f := finding.Finding{ID: row.ID, ResourceID: resource, Source: row.Source, Type: row.Type, CheckID: row.CheckID, Severity: row.Severity}
-				inputs[f.ID] = peers.input(f)
+				inputs[f.ID] = peers.input(f) + s.workflowFingerprint(page, f)
 			}
 		}
 	}

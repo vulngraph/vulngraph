@@ -22,6 +22,7 @@ import (
 // a full enrichment stores its key's versions, and a backfill marks only its
 // field.
 func TestPGRepo_FieldVersionsSelectOnlyRowsInScope(t *testing.T) {
+	withFields(t, baselineFields())
 	ctx := context.Background()
 	pool, err := db.NewPool(ctx, pgDSN, db.MaxConnsWorker)
 	require.NoError(t, err)
@@ -109,6 +110,7 @@ func TestPGRepo_FieldVersionsSelectOnlyRowsInScope(t *testing.T) {
 // current, records its key: only with the fingerprint it was found current
 // under, and only once.
 func TestPGRepo_RecordKeyTakesALegacyRowOutOfOtherScopes(t *testing.T) {
+	withFields(t, baselineFields())
 	ctx := context.Background()
 	pool, err := db.NewPool(ctx, pgDSN, db.MaxConnsWorker)
 	require.NoError(t, err)

@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
+	"github.com/vulngraph/vulngraph/internal/awspolicy"
 )
 
 // RepoByGitHubID returns the github_repo whose immutable GitHub id
@@ -33,38 +34,8 @@ type githubSubjectRef struct {
 // repository it names. Claims are read as key:value pairs from the start;
 // pull_request carries no value. Wildcards are kept as written.
 func parseGitHubSubject(sub string) githubSubjectRef {
-	var ref githubSubjectRef
-	tokens := strings.Split(sub, ":")
-	for i := 0; i+1 < len(tokens); i += 2 {
-		key, value := strings.ToLower(tokens[i]), tokens[i+1]
-		switch key {
-		case "pull_request":
-			i-- // a bare claim: the next token is a key
-		case "repo", "repository":
-			ref.full, ref.ownerID, ref.id = splitRepoClaim(value, ref.ownerID, ref.id)
-		case "repository_id":
-			ref.id = value
-		case "repository_owner_id":
-			ref.ownerID = value
-		}
-	}
-	return ref
-}
-
-// splitRepoClaim reads "org/name" or "org@<owner id>/name@<repository id>".
-// Ids already read from separate claims are kept when the value carries none.
-func splitRepoClaim(value, ownerID, id string) (string, string, string) {
-	owner, name, ok := strings.Cut(value, "/")
-	if !ok {
-		return value, ownerID, id
-	}
-	if o, oid, found := strings.Cut(owner, "@"); found {
-		owner, ownerID = o, oid
-	}
-	if n, rid, found := strings.Cut(name, "@"); found {
-		name, id = n, rid
-	}
-	return owner + "/" + name, ownerID, id
+	ref := awspolicy.ParseGitHubSubject(sub)
+	return githubSubjectRef{full: ref.Full, id: ref.ID, ownerID: ref.OwnerID}
 }
 
 // githubRepoMatch is a repository a sub resolves to. verified is false when

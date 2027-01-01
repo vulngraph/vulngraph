@@ -288,9 +288,9 @@ func (p pageOwners) ResolveOwner(ctx context.Context, a asset.Asset, tagKeys []s
 }
 
 // ownerKey is every input asset.Service.ResolveOwner reads from a row: its id
-// (the defined_in read), its type and CODEOWNERS (a repo's own rule), and the
-// owner tags (asset.TagOwner, nil keys meaning the defaults). Nothing else of
-// the row is read, so an IAM principal's policy documents stay out of the key.
+// (the defined_in read), its type, CODEOWNERS, workflow parent and path, tag
+// completeness, and owner tags (nil keys mean the defaults). An IAM
+// principal's policy documents stay out of the key.
 func ownerKey(a asset.Asset, tagKeys []string) string {
 	keys := tagKeys
 	if keys == nil {
@@ -300,7 +300,7 @@ func ownerKey(a asset.Asset, tagKeys []string) string {
 	for i, k := range keys {
 		tags[i] = a.Tags[k]
 	}
-	return fmt.Sprintf("%q\x00%q\x00%q\x00%t\x00%q\x00%q", a.ID, a.Type, a.Metadata[asset.MetaCodeowners], tagKeys == nil, keys, tags)
+	return fmt.Sprintf("%q\x00%q\x00%q\x00%q\x00%q\x00%q\x00%t\x00%q\x00%q", a.ID, a.Type, a.Metadata[asset.MetaCodeowners], a.Metadata["repo"], a.Metadata["workflow_path"], a.Metadata[asset.MetaTagsUnknown], tagKeys == nil, keys, tags)
 }
 
 // pageFleets is a FleetFindingLister whose listings are shared within a page,

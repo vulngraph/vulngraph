@@ -36,7 +36,7 @@ func TestLintUnpinnedActions(t *testing.T) {
 		{"github-owned action", "actions/checkout@v4", nil},
 		{"github org action", "github/codeql-action/init@v3", nil},
 		{"local action", "./.github/actions/build", nil},
-		{"docker reference", "docker://alpine:3.19", nil},
+		{"docker reference", "docker://alpine:3.19", []string{"docker://alpine:3.19"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			source := "on: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n" + steps("      - uses: "+tc.uses+"\n")

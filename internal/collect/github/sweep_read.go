@@ -91,7 +91,7 @@ func (c *Collector) readInstallation(ctx context.Context, phases *sweepPhases, b
 	// them is accepted and corrected on the next sweep.
 	run("branch_rules", func(ctx context.Context) {
 		if canReadBranchRules(credential.Permissions) {
-			out.branchProtection = c.collectBranchProtection(ctx, baseURL, token, repos)
+			out.branchProtection = c.collectBranchProtection(ctx, baseURL, token, repos, true)
 		} else {
 			log.FromContext(ctx).Warn().Msg("github: the installation token lacks administration:read; branch protection, rulesets and review rules are unknown on every repo")
 		}
@@ -132,7 +132,7 @@ func (c *Collector) readInstallation(ctx context.Context, phases *sweepPhases, b
 			}
 			out.prior = prior
 		}
-		out.apps = c.collectAppInventory(ctx, baseURL, jwtToken, token, installationID, all, reposPartial, out.prior[priorIDs[0]])
+		out.apps = c.collectAppInventory(ctx, baseURL, jwtToken, token, installationID, all, reposPartial, out.prior[priorIDs[0]], credential.Permissions)
 	})
 	if installation {
 		run("org_posture", func(ctx context.Context) {

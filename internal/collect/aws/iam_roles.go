@@ -255,6 +255,7 @@ func readRole(ctx context.Context, c roleAPI, cache *managedPolicyCache, r iamty
 		maps.Copy(meta, roleUsage(ctx, c, arn, now))
 	}
 	stampTrust(meta, trustDoc, accountID)
+	stampGitHubOIDC(meta, ciem.InspectGitHubOIDCTrust(trustDoc))
 	out.assets = append(out.assets, asset.Asset{
 		ID:        arn,
 		Name:      name,

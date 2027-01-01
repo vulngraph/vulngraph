@@ -91,6 +91,7 @@ func (s *Service) preloadPage(ctx context.Context, rows []finding.Finding) {
 		}()
 	}
 	wg.Wait()
+	s.preloadWorkflowRisk(ctx, rows)
 }
 
 func (s *Service) preloadSeeds(ctx context.Context, r seedBatchReader, ids []string) {

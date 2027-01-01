@@ -1,6 +1,7 @@
 package iac
 
 import (
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"sort"
@@ -59,11 +60,14 @@ type WorkflowCall struct {
 }
 
 type WorkflowCloud struct {
+	Step               int    `json:"step,omitempty"`
 	Job                string `json:"job"`
 	Provider           string `json:"provider"`
 	Target             string `json:"target,omitempty"`
 	Tenant             string `json:"tenant,omitempty"`
 	Resolved           bool   `json:"resolved"`
+	CredentialProvided bool   `json:"credential_provided,omitempty"`
+	UnresolvedTarget   bool   `json:"unresolved_target,omitempty"`
 	Condition          string `json:"condition"`
 	PublicInput        bool   `json:"public_input"`
 	UntrustedExecution bool   `json:"untrusted_execution"`
@@ -94,6 +98,7 @@ type supplyJob struct {
 }
 
 var credentialRefRE = regexp.MustCompile(`(?i)\bsecrets(?:\.([a-z_][a-z0-9_]*)|\[['"]([a-z_][a-z0-9_]*)['"]\])`)
+var cloudReferenceRE = regexp.MustCompile(`(?i)\$\{\{\s*(?:secrets|vars)(?:\.|\[)`)
 var numericAppRE = regexp.MustCompile(`^[0-9]+$`)
 var clientAppRE = regexp.MustCompile(`^Iv[A-Za-z0-9.]+$`)
 var repoNameRE = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
@@ -154,20 +159,41 @@ func ParseWorkflowSupplyChain(path string, content []byte, repository string) (W
 				condition = "conditional"
 			}
 			switch action {
-			case "actions/create-github-app-token":
+			case "actions/create-github-app-token", "tibdex/github-app-token", "peter-murray/workflow-application-token-action", "getsentry/action-github-app-token":
 				t := WorkflowToken{Job: id, Step: i, Scope: "current", Owner: owner, PermissionScope: "installation", Condition: condition, PublicInput: publicInput, UntrustedExecution: untrusted != nil, Untrusted: untrusted, Permissions: map[string]string{}}
-				app := scalarArg(step.With, "app-id")
-				client := scalarArg(step.With, "client-id")
+				if action != "actions/create-github-app-token" {
+					t.Scope = "installation"
+				}
+				if action == "getsentry/action-github-app-token" {
+					t.Owner = ""
+				}
+				var app, client string
+				switch action {
+				case "actions/create-github-app-token":
+					app, client = scalarArg(step.With, "app-id"), scalarArg(step.With, "client-id")
+				case "peter-murray/workflow-application-token-action":
+					app = scalarArg(step.With, "application_id")
+				default:
+					app = scalarArg(step.With, "app_id")
+				}
 				if numericAppRE.MatchString(app) {
 					t.AppID = app
 				}
-				if client == "" && clientAppRE.MatchString(app) {
+				if action == "actions/create-github-app-token" && client == "" && clientAppRE.MatchString(app) {
 					client = app
 				}
 				if clientAppRE.MatchString(client) {
 					t.ClientID = client
 				}
-				requestedOwner := scalarArg(step.With, "owner")
+				var requestedOwner string
+				switch action {
+				case "actions/create-github-app-token":
+					requestedOwner = scalarArg(step.With, "owner")
+				case "peter-murray/workflow-application-token-action":
+					requestedOwner = scalarArg(step.With, "organization")
+				case "getsentry/action-github-app-token":
+					requestedOwner = scalarArg(step.With, "scope")
+				}
 				if requestedOwner == "${{ github.repository_owner }}" {
 					requestedOwner = owner
 				}
@@ -175,31 +201,56 @@ func ParseWorkflowSupplyChain(path string, content []byte, repository string) (W
 					t.Owner = requestedOwner
 					t.Scope = "installation"
 				}
-				if !repoNameRE.MatchString(t.Owner) {
+				if t.Owner != "" && !repoNameRE.MatchString(t.Owner) {
 					t.Owner = ""
 					t.Scope = "unknown"
 				}
-				repositories := scalarArg(step.With, "repositories")
+				repositories := ""
+				if action == "actions/create-github-app-token" || action == "tibdex/github-app-token" {
+					repositories = scalarArg(step.With, "repositories")
+				}
 				if repositories != "" {
 					t.Scope = "selected"
-					for _, name := range strings.FieldsFunc(repositories, func(r rune) bool { return r == ',' || r == '\n' || r == '\r' }) {
+					names := []string{}
+					if action == "tibdex/github-app-token" && strings.HasPrefix(strings.TrimSpace(repositories), "[") {
+						if json.Unmarshal([]byte(repositories), &names) != nil {
+							t.Scope = "unknown"
+						}
+					} else {
+						names = strings.FieldsFunc(repositories, func(r rune) bool { return r == ',' || r == '\n' || r == '\r' })
+					}
+					for _, name := range names {
 						name = strings.TrimSpace(name)
+						if action == "tibdex/github-app-token" && strings.Contains(name, "/") {
+							org, repo, _ := strings.Cut(name, "/")
+							if !strings.EqualFold(org, t.Owner) {
+								t.Scope = "unknown"
+								break
+							}
+							name = repo
+						}
 						if !repoNameRE.MatchString(name) {
 							t.Scope = "unknown"
-							t.Repositories = nil
 							break
 						}
 						t.Repositories = append(t.Repositories, name)
 					}
-					if t.Owner == "" {
+					if t.Owner == "" || len(t.Repositories) == 0 || t.Scope == "unknown" {
 						t.Scope = "unknown"
+						t.Repositories = nil
 					}
 				}
 				if scalarArg(step.With, "enterprise") != "" || scalarArg(step.With, "github-api-url") != "" {
 					t.Scope = "unknown"
 				}
+				if action == "tibdex/github-app-token" {
+					mode, payload := scalarArg(step.With, "installation_retrieval_mode"), scalarArg(step.With, "installation_retrieval_payload")
+					if (mode != "" && mode != "repository") || (payload != "" && payload != "${{ github.repository }}") {
+						t.Scope = "unknown"
+					}
+				}
 				for key, value := range step.With {
-					if !strings.HasPrefix(key, "permission-") {
+					if action != "actions/create-github-app-token" || !strings.HasPrefix(key, "permission-") {
 						continue
 					}
 					if t.PermissionScope != "unknown" {
@@ -212,29 +263,50 @@ func ParseWorkflowSupplyChain(path string, content []byte, repository string) (W
 					}
 					t.Permissions[strings.ReplaceAll(strings.TrimPrefix(key, "permission-"), "-", "_")] = level
 				}
-				t.CredentialRefs = credentialRefs(scalarArg(step.With, "private-key"))
-				t.CredentialProvided = scalarArg(step.With, "private-key") != ""
+				if action == "tibdex/github-app-token" || action == "peter-murray/workflow-application-token-action" {
+					parseThirdPartyPermissions(&t, action, scalarArg(step.With, "permissions"))
+				}
+				var key string
+				switch action {
+				case "actions/create-github-app-token":
+					key = scalarArg(step.With, "private-key")
+				case "peter-murray/workflow-application-token-action":
+					key = scalarArg(step.With, "application_private_key")
+					if key == "" {
+						key = scalarArg(step.With, "private_key")
+					}
+				default:
+					key = scalarArg(step.With, "private_key")
+				}
+				t.CredentialRefs = credentialRefs(key)
+				t.CredentialProvided = key != ""
 				permissions := doc.Permissions
 				if job.Permissions != nil {
 					permissions = job.Permissions
 				}
-				t.Federated = (client != "" || scalarArg(step.With, "client-id") != "") && !t.CredentialProvided && idTokenGrant(permissions) == "requested"
+				t.Federated = action == "actions/create-github-app-token" && client != "" && !t.CredentialProvided && idTokenGrant(permissions) == "requested"
 				out.Tokens = append(out.Tokens, t)
 			case "aws-actions/configure-aws-credentials", "google-github-actions/auth", "azure/login":
-				d := WorkflowCloud{Job: id, Condition: condition, PublicInput: publicInput, UntrustedExecution: untrusted != nil, Untrusted: untrusted}
+				d := WorkflowCloud{Job: id, Step: i, Condition: condition, PublicInput: publicInput, UntrustedExecution: untrusted != nil, Untrusted: untrusted}
 				switch action {
 				case "aws-actions/configure-aws-credentials":
 					d.Provider = "aws"
+					d.CredentialProvided = scalarArg(step.With, "role-to-assume") != "" || scalarArg(step.With, "aws-access-key-id") != ""
+					d.UnresolvedTarget = cloudReferenceRE.MatchString(scalarArg(step.With, "role-to-assume"))
 					d.Target = resolvedOrEmpty(scalarArg(step.With, "role-to-assume"))
 					d.Resolved = strings.HasPrefix(d.Target, "arn:") && strings.Contains(d.Target, ":role/")
 					d.Federated = scalarArg(step.With, "role-to-assume") != "" && scalarArg(step.With, "aws-access-key-id") == "" && scalarArg(step.With, "aws-secret-access-key") == ""
 				case "google-github-actions/auth":
 					d.Provider = "gcp"
+					d.CredentialProvided = scalarArg(step.With, "service_account") != "" || scalarArg(step.With, "workload_identity_provider") != "" || scalarArg(step.With, "credentials_json") != ""
+					d.UnresolvedTarget = cloudReferenceRE.MatchString(scalarArg(step.With, "service_account")) || cloudReferenceRE.MatchString(scalarArg(step.With, "workload_identity_provider"))
 					d.Target = resolvedOrEmpty(scalarArg(step.With, "service_account"))
 					d.Resolved = strings.Contains(d.Target, "@") && strings.HasSuffix(d.Target, ".gserviceaccount.com")
-					d.Federated = scalarArg(step.With, "workload_identity_provider") != ""
+					d.Federated = scalarArg(step.With, "workload_identity_provider") != "" && scalarArg(step.With, "credentials_json") == ""
 				case "azure/login":
 					d.Provider = "azure"
+					d.CredentialProvided = scalarArg(step.With, "client-id") != "" || scalarArg(step.With, "creds") != ""
+					d.UnresolvedTarget = cloudReferenceRE.MatchString(scalarArg(step.With, "client-id")) || cloudReferenceRE.MatchString(scalarArg(step.With, "tenant-id"))
 					d.Target = resolvedOrEmpty(scalarArg(step.With, "client-id"))
 					d.Tenant = resolvedOrEmpty(scalarArg(step.With, "tenant-id"))
 					d.Resolved = azureIDRE.MatchString(d.Target) && azureIDRE.MatchString(d.Tenant)
@@ -253,8 +325,40 @@ func ParseWorkflowSupplyChain(path string, content []byte, repository string) (W
 			}
 		}
 	}
-	out.Lint = lintWorkflow(doc.Permissions, doc.Jobs, jobs, out.Triggers, forkFlag)
+	out.Lint = lintWorkflow(doc.Permissions, doc.Jobs, jobs, out.Triggers, forkFlag, owner)
 	return out, nil
+}
+
+func parseThirdPartyPermissions(t *WorkflowToken, action, input string) {
+	if input == "" {
+		return
+	}
+	permissions := map[string]string{}
+	if action == "tibdex/github-app-token" {
+		if json.Unmarshal([]byte(input), &permissions) != nil {
+			t.PermissionScope = "unknown"
+			return
+		}
+	} else {
+		for _, entry := range strings.FieldsFunc(input, func(r rune) bool { return r == ',' || r == '\n' || r == '\r' }) {
+			name, level, ok := strings.Cut(entry, ":")
+			if !ok {
+				t.PermissionScope = "unknown"
+				return
+			}
+			permissions[strings.TrimSpace(name)] = strings.TrimSpace(level)
+		}
+	}
+	for name, level := range permissions {
+		if name == "" || (level != "read" && level != "write" && level != "admin" && level != "none") {
+			t.PermissionScope = "unknown"
+			return
+		}
+		t.Permissions[strings.ReplaceAll(name, "-", "_")] = level
+	}
+	if len(permissions) > 0 {
+		t.PermissionScope = "selected"
+	}
 }
 
 // idTokenGrant reads a job's effective permissions. The id-token permission is

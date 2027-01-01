@@ -61,10 +61,10 @@ func (s *Service) EnrichBatch(ctx context.Context, rows []finding.Finding) ([]Sc
 			return nil, fmt.Errorf("EnrichBatch: %s: %w", f.ID, ErrAlertOnly)
 		}
 	}
-	sources := s.scoringSources(ctx, rows)
 	// The page's findings share identical reads (pageMemo); the scoring
 	// writes below run on the same ctx but read nothing through it.
 	ctx = withPageMemo(ctx)
+	sources := s.scoringSources(ctx, rows)
 	// Every resource's row and safety edges are read for the whole page at
 	// once (preloadPage), not once per resource.
 	s.preloadPage(ctx, rows)

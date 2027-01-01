@@ -220,7 +220,21 @@ func LogicVersionHotScope() HotScope {
 		h.Sources = append(h.Sources, b.Scope.Sources...)
 		h.CheckIDs = append(h.CheckIDs, b.Scope.CheckIDs...)
 	}
+	h.Sources = dedupeHotValues(h.Sources)
+	h.CheckIDs = dedupeHotValues(h.CheckIDs)
 	return h
+}
+
+func dedupeHotValues(values []string) []string {
+	seen := make(map[string]bool, len(values))
+	var out []string
+	for _, value := range values {
+		if !seen[value] {
+			seen[value] = true
+			out = append(out, value)
+		}
+	}
+	return out
 }
 
 // HotScope is a set of finding sources and check ids; a finding is in it when

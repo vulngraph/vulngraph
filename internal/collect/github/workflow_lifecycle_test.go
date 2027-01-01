@@ -92,7 +92,7 @@ func TestTokenVersionChangesWithGrantAndNotCoverage(t *testing.T) {
 
 func TestKnownSafeChangesClosePotentialFindingButUnknownDoesNot(t *testing.T) {
 	repos := []repo{{FullName: "org/public", Visibility: "public"}, {FullName: "org/private", Visibility: "private"}}
-	token := iac.WorkflowToken{AppID: "123", Owner: "org", Job: "build", Scope: "installation", PublicInput: true, UntrustedExecution: true}
+	token := iac.WorkflowToken{Federated: true, AppID: "123", Owner: "org", Job: "build", Scope: "installation", PublicInput: true, UntrustedExecution: true}
 	workflow := iac.WorkflowSupplyChain{Path: "ci.yml", Tokens: []iac.WorkflowToken{token}}
 	snapshot := workflowSnapshot{Coverage: "complete", Workflows: []iac.WorkflowSupplyChain{workflow}}
 	apps := appInventory{ID: "snapshot", Snapshot: appSnapshot{Coverage: "complete", Installations: []appInstallation{observedInstallation(1, 123, "org", "org/public", "org/private")}}}
@@ -176,7 +176,7 @@ func TestUnreadableWorkflowFileDoesNotSilenceTheOthers(t *testing.T) {
 func TestIncompleteWorkflowReadStillResolvesPrivateAccessFromAParsedFile(t *testing.T) {
 	repos := []repo{{FullName: "org/public", Visibility: "public"}, {FullName: "org/private", Visibility: "private"}}
 	idx := newAppScopeIndex(appSnapshot{Installations: []appInstallation{observedInstallation(1, 123, "org", "org/public", "org/private")}}, repos)
-	token := iac.WorkflowToken{Job: "build", AppID: "123", Owner: "org", Scope: "installation", PublicInput: true, UntrustedExecution: true}
+	token := iac.WorkflowToken{Federated: true, Job: "build", AppID: "123", Owner: "org", Scope: "installation", PublicInput: true, UntrustedExecution: true}
 	workflow := iac.WorkflowSupplyChain{Path: "ci.yml", Tokens: []iac.WorkflowToken{token}}
 	for _, tc := range []struct {
 		name     string

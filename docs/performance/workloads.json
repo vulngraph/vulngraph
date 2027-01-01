@@ -331,6 +331,7 @@
         "module:internal/checks/aws_iam_policies.go",
         "module:internal/checks/aws_iam_policydoc.go",
         "module:internal/checks/aws_iam_role_trust.go",
+        "module:internal/checks/aws_iam_github_oidc.go",
         "module:internal/checks/aws_iam_trust_conditions.go",
         "module:internal/checks/aws_iam_unused_45d.go",
         "module:internal/checks/aws_lambda_env.go",
@@ -1188,6 +1189,7 @@
         "module:internal/collect/aws/iam_policy_grants.go",
         "module:internal/collect/aws/iam_principals.go",
         "module:internal/collect/aws/iam_roles.go",
+        "module:internal/collect/aws/iam_roles_github_oidc.go",
         "module:internal/collect/aws/iam_root.go",
         "module:internal/collect/aws/iam_user_groups.go",
         "module:internal/collect/aws/instanceprofile.go"
@@ -5310,6 +5312,7 @@
         "module:internal/app/enrich/sources_dns_takeover.go",
         "module:internal/app/enrich/sources_epss.go",
         "module:internal/app/enrich/sources_graph.go",
+        "module:internal/app/enrich/workflow_risk.go",
         "module:internal/app/enrich/sources_hygiene_ceiling.go",
         "module:internal/app/enrich/sources_identity.go",
         "module:internal/app/enrich/sources_principal.go",
@@ -6078,6 +6081,7 @@
         "module:internal/app/ciem/privilege_tier.go",
         "module:internal/app/ciem/service.go",
         "module:internal/app/ciem/trust.go",
+        "module:internal/app/ciem/github_oidc_posture.go",
         "module:internal/app/ciem/trust_account.go",
         "module:internal/app/ciem/trust_mfa.go",
         "module:internal/app/ciem/trust_principal.go"

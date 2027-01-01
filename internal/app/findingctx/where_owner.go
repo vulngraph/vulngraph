@@ -25,8 +25,14 @@ type OwnerLink struct {
 // holds the strongest claim, or the read failed (the owner line then names no
 // repository rather than guessing one).
 func (s *Service) ownerLink(ctx context.Context, f finding.Finding) (*OwnerLink, error) {
-	if s.ownership == nil || f.ResourceID == "" || f.ResourceType == "github_repo" ||
+	if f.ResourceID == "" || f.ResourceType == "github_repo" ||
 		f.OwnerSource != string(asset.OwnerSourceCodeowners) && f.OwnerSource != string(asset.OwnerSourceIaC) {
+		return nil, nil
+	}
+	if (f.ResourceType == "github_workflow" || f.ResourceType == "github_app_token_scope") && f.Metadata["repo"] != "" {
+		return &OwnerLink{Repo: f.Metadata["repo"], Confidence: f.OwnerConfidence, Provenance: "gh_workflow"}, nil
+	}
+	if s.ownership == nil {
 		return nil, nil
 	}
 	edges, err := s.ownership.EdgesOut(ctx, f.ResourceID, asset.EdgeTypeDefinedIn)

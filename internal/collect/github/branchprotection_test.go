@@ -153,7 +153,7 @@ func TestCollectBranchProtection_OnlyRecordsObservations(t *testing.T) {
 		repo{FullName: "org/archived", DefaultBranch: "main", Archived: true},
 		repo{FullName: "org/no-branch"})
 
-	got := c.collectBranchProtection(context.Background(), srv.URL, "tok", repos)
+	got := c.collectBranchProtection(context.Background(), srv.URL, "tok", repos, false)
 
 	require.Equal(t, branchProtectionEnabled, got["org/protected"])
 	require.Equal(t, branchProtectionDisabled, got["org/unprotected"], "a null rule on a readable repo IS an observation")
@@ -180,7 +180,7 @@ func TestCollectBranchProtection_BatchesByHundred(t *testing.T) {
 	srv := bpServer(t, f)
 	c := newTestCollector(srv)
 
-	got := c.collectBranchProtection(context.Background(), srv.URL, "tok", bpRepos(names...))
+	got := c.collectBranchProtection(context.Background(), srv.URL, "tok", bpRepos(names...), false)
 
 	require.Len(t, got, 250)
 	f.mu.Lock()
@@ -204,7 +204,7 @@ func TestCollectBranchProtection_UniformAbsenceIsAPermissionGap(t *testing.T) {
 	srv := bpServer(t, f)
 	c := newTestCollector(srv)
 
-	got := c.collectBranchProtection(context.Background(), srv.URL, "tok", bpRepos(names...))
+	got := c.collectBranchProtection(context.Background(), srv.URL, "tok", bpRepos(names...), false)
 	require.Empty(t, got, "0 protected of 200 is a broken read, not 200 findings")
 }
 
@@ -219,7 +219,7 @@ func TestCollectBranchProtection_SmallEstateAllUnprotectedIsObserved(t *testing.
 	srv := bpServer(t, &bpFake{})
 	c := newTestCollector(srv)
 
-	got := c.collectBranchProtection(context.Background(), srv.URL, "tok", bpRepos(names...))
+	got := c.collectBranchProtection(context.Background(), srv.URL, "tok", bpRepos(names...), false)
 	require.Len(t, got, 10)
 	for _, state := range got {
 		require.Equal(t, branchProtectionDisabled, state)
@@ -232,7 +232,7 @@ func TestCollectBranchProtection_FailedBatchOmitsKeys(t *testing.T) {
 	srv := bpServer(t, &bpFake{status: http.StatusForbidden})
 	c := newTestCollector(srv)
 
-	got := c.collectBranchProtection(context.Background(), srv.URL, "tok", bpRepos("org/a", "org/b"))
+	got := c.collectBranchProtection(context.Background(), srv.URL, "tok", bpRepos("org/a", "org/b"), false)
 	require.Empty(t, got)
 }
 
@@ -280,7 +280,7 @@ func TestCollectBranchProtection_QueryLevelRejectionIsNotAnObservation(t *testin
 	c := newTestCollector(srv)
 
 	// Rejected however small, so nothing is observable and nothing may be guessed.
-	got := c.collectBranchProtection(context.Background(), srv.URL, "tok", bpRepos("org/a", "org/b"))
+	got := c.collectBranchProtection(context.Background(), srv.URL, "tok", bpRepos("org/a", "org/b"), false)
 	require.Empty(t, got, "a rejected query must never be read as 'unprotected'")
 	require.Positive(t, f.rejected)
 }
@@ -301,7 +301,7 @@ func TestCollectBranchProtection_SplitsUntilTheQueryIsAccepted(t *testing.T) {
 	srv := bpServer(t, f)
 	c := newTestCollector(srv)
 
-	got := c.collectBranchProtection(context.Background(), srv.URL, "tok", bpRepos(names...))
+	got := c.collectBranchProtection(context.Background(), srv.URL, "tok", bpRepos(names...), false)
 
 	require.Len(t, got, 250, "every repository must be observed once the batches are small enough")
 	require.Equal(t, branchProtectionEnabled, got["org/r0"])
@@ -332,7 +332,7 @@ func TestCollectBranchProtection_ForbiddenEstateObservesNothing(t *testing.T) {
 	srv := bpServer(t, &bpFake{forbidden: forbidden})
 	c := newTestCollector(srv)
 
-	got := c.collectBranchProtection(context.Background(), srv.URL, "tok", bpRepos(names...))
+	got := c.collectBranchProtection(context.Background(), srv.URL, "tok", bpRepos(names...), false)
 	require.Empty(t, got,
 		"a repo whose protection the token may not read must carry no state — reading the null rule as 'disabled' is what produced a flood of false findings")
 }

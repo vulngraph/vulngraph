@@ -18,8 +18,8 @@ const (
 // action names, job ids, step indexes and context names, never step content.
 type WorkflowLint struct {
 	// UnpinnedActions are third-party `uses:` references whose ref is not a
-	// full commit SHA. Local, docker:// and GitHub-owned (actions/, github/)
-	// references are not listed.
+	// full commit SHA or container image digest. Local, same-owner and GitHub-owned
+	// (actions/, github/) references are not listed.
 	UnpinnedActions []string `json:"unpinned_actions,omitempty"`
 	// Permissions is declared when the workflow, or every job, sets a
 	// permissions block; write_all when any block is `write-all`.
@@ -64,6 +64,16 @@ func (w WorkflowSupplyChain) Declarations() WorkflowSupplyChain {
 		}
 		w.Tokens = tokens
 	}
+	if w.Cloud != nil {
+		cloud := make([]WorkflowCloud, len(w.Cloud))
+		copy(cloud, w.Cloud)
+		for i := range cloud {
+			cloud[i].CredentialProvided = false
+			cloud[i].Step = 0
+			cloud[i].UnresolvedTarget = false
+		}
+		w.Cloud = cloud
+	}
 	return w
 }
 
@@ -78,7 +88,7 @@ func (w WorkflowSupplyChain) Federated() bool {
 	return false
 }
 
-func lintWorkflow(permissions any, jobs map[string]supplyJob, ids, triggers []string, forkFlag bool) *WorkflowLint {
+func lintWorkflow(permissions any, jobs map[string]supplyJob, ids, triggers []string, forkFlag bool, owner string) *WorkflowLint {
 	lint := &WorkflowLint{Permissions: LintPermissionsDeclared}
 	prTarget, workflowRun := slices.Contains(triggers, "pull_request_target"), slices.Contains(triggers, "workflow_run")
 	unpinned := map[string]bool{}
@@ -90,10 +100,12 @@ func lintWorkflow(permissions any, jobs map[string]supplyJob, ids, triggers []st
 			writeAll = true
 		}
 		if job.Permissions == nil {
-			allJobsDeclare = false
 			inherits = true
+			if job.Uses == "" {
+				allJobsDeclare = false
+			}
 		}
-		if unpinnedThirdParty(job.Uses) {
+		if unpinnedThirdParty(job.Uses, owner) {
 			unpinned[job.Uses] = true
 		}
 		if job.Uses != "" && !strings.HasPrefix(job.Uses, "./") {
@@ -110,7 +122,7 @@ func lintWorkflow(permissions any, jobs map[string]supplyJob, ids, triggers []st
 		}
 		checkedOut := false
 		for i, step := range job.Steps {
-			if unpinnedThirdParty(step.Uses) {
+			if unpinnedThirdParty(step.Uses, owner) {
 				unpinned[step.Uses] = true
 			}
 			if condition := stepCondition(forkFlag, job.If, step.If); condition == "disabled" || condition == "same_repository" {
@@ -152,16 +164,34 @@ func lintWorkflow(permissions any, jobs map[string]supplyJob, ids, triggers []st
 // unpinnedThirdParty is true for a remote reference outside GitHub's own
 // organizations whose ref is not a full commit SHA. A tag or branch can be
 // moved by whoever controls the action's repository.
-func unpinnedThirdParty(uses string) bool {
+func unpinnedThirdParty(uses string, owners ...string) bool {
 	uses = strings.TrimSpace(uses)
-	if uses == "" || strings.HasPrefix(uses, "./") || strings.HasPrefix(uses, "docker://") {
+	if uses == "" || strings.HasPrefix(uses, "./") {
 		return false
 	}
+	if strings.HasPrefix(uses, "docker://") {
+		_, ref, ok := strings.Cut(uses, "@sha256:")
+		return !ok || !isHex64(ref)
+	}
 	name, ref, _ := strings.Cut(uses, "@")
-	if owner, _, _ := strings.Cut(strings.ToLower(name), "/"); owner == "actions" || owner == "github" {
+	if owner, _, _ := strings.Cut(strings.ToLower(name), "/"); owner == "actions" || owner == "github" || (len(owners) > 0 && owners[0] != "" && strings.EqualFold(owner, owners[0])) {
 		return false
 	}
 	return !commitSHARE.MatchString(ref)
+}
+
+func isHex64(s string) bool {
+	if len(s) != 64 {
+		return false
+	}
+	for _, c := range s {
+		switch {
+		case c >= '0' && c <= '9', c >= 'a' && c <= 'f', c >= 'A' && c <= 'F':
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 // artifactDownload names the action or command of a step that downloads an

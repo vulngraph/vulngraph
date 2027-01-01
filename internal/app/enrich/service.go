@@ -78,21 +78,23 @@ type BeliefFormer interface {
 }
 
 type Service struct {
-	findings  FindingWriter
-	signals   SignalRepo
-	readPeers func(context.Context, []string) (map[string]*peerWitnesses, error)
-	peerReach ReachProvider
-	sources   []Source
-	safety    FixSafetyProvider        // nil => structural safety left unknown (SafetyClass "")
-	reach     ReachProvider            // nil => must-fix reachability unknown
-	blast     BlastRadiusCounter       // nil => must-fix blast unknown
-	scReach   SupplyChainReachProvider // nil => supply-chain must-fix reachability unknown
-	exposure  ExposureTierReader       // nil => a confirmed exposure edge is not read for the must-fix reason
-	rbac      RBACBindingResolver      // nil => k8s RBAC subject set unknown for Roles
-	beliefs   BeliefFormer             // nil => no belief formed
-	sso       SSOResolver              // nil => SSO grounding off (isControlled uses trust metadata only)
-	owners    OwnerResolver            // nil => owner left unresolved (routes as unowned)
-	runners   RunnerLineage            // nil => package findings keep the purl's own routing
+	findings         FindingWriter
+	signals          SignalRepo
+	readPeers        func(context.Context, []string) (map[string]*peerWitnesses, error)
+	workflowPeers    func(context.Context, []string) (map[string]*peerWitnesses, error)
+	preparedWorkflow map[string]workflowEvidence
+	peerReach        ReachProvider
+	sources          []Source
+	safety           FixSafetyProvider        // nil => structural safety left unknown (SafetyClass "")
+	reach            ReachProvider            // nil => must-fix reachability unknown
+	blast            BlastRadiusCounter       // nil => must-fix blast unknown
+	scReach          SupplyChainReachProvider // nil => supply-chain must-fix reachability unknown
+	exposure         ExposureTierReader       // nil => a confirmed exposure edge is not read for the must-fix reason
+	rbac             RBACBindingResolver      // nil => k8s RBAC subject set unknown for Roles
+	beliefs          BeliefFormer             // nil => no belief formed
+	sso              SSOResolver              // nil => SSO grounding off (isControlled uses trust metadata only)
+	owners           OwnerResolver            // nil => owner left unresolved (routes as unowned)
+	runners          RunnerLineage            // nil => package findings keep the purl's own routing
 
 	ownerTagKeys []string // owner tag keys for owners; nil => asset.DefaultOwnerTagKeys
 	timeout      time.Duration
@@ -204,8 +206,8 @@ func (s *Service) Enrich(ctx context.Context, f finding.Finding) (Score, error) 
 		return Score{}, fmt.Errorf("Enrich: %s: %w", f.ID, ErrAlertOnly)
 	}
 	page := withPageMemo(ctx)
+	sources := s.scoringSources(page, []finding.Finding{f})
 	s.preloadPage(page, []finding.Finding{f})
-	sources := s.scoringSources(ctx, []finding.Finding{f})
 	prepared, err := s.prepare(page, f, sources)
 	if err != nil {
 		return Score{}, err
@@ -269,6 +271,16 @@ func (s *Service) prepare(ctx context.Context, f finding.Finding, sources []Sour
 	ctx = withExposureMemo(ctx, seed, sr.fetched && sr.err == nil)
 
 	factors, unmeasured, awaitingSweep := s.gather(ctx, f, sources)
+	if workflowEvidenceCheck(f.CheckID) {
+		ev, measured := pageCached[workflowEvidence](ctx, s.safety, "workflow_risk", f.ResourceID)
+		if !measured || ev.incomplete {
+			unmeasured = append(unmeasured, "workflow_risk")
+		}
+	}
+	riskFloor, riskClass, riskReason := s.workflowRiskFor(ctx, f, seed)
+	if riskFloor > 0 {
+		factors = append(factors, workflowFactor(riskFloor, riskReason))
+	}
 	score := Aggregate(factors)
 
 	f.Score = score.Value
@@ -326,6 +338,11 @@ func (s *Service) prepare(ctx context.Context, f finding.Finding, sources []Sour
 			}
 		}()
 		mustFixClass, mustFixReason = assessMustFix(ctx, f, seed, gateReachNone(s.reach, s.exposure), s.blast, s.scReach, s.sso, s.rbac, s.now())
+		if workflowRiskCheck(f.CheckID) && riskClass == "" && riskReason != "" {
+			mustFixClass, mustFixReason = "", riskReason
+		} else if riskClass != "" && (!f.KnownExploited || riskClass != MustFixRoutine) {
+			mustFixClass, mustFixReason = riskClass, riskReason
+		}
 		mustFixReason = observedExposureReason(ctx, s.exposure, f, mustFixClass, mustFixReason)
 	}()
 	wg.Wait()
@@ -371,6 +388,13 @@ func (s *Service) prepare(ctx context.Context, f finding.Finding, sources []Sour
 				// every other invariant leaves it untouched.
 				f.SafetyClass = cr.SafetyClass
 			}
+		}
+	}
+	if workflowRiskCheck(f.CheckID) && f.MustFixClass == MustFixRoutine {
+		ev, measured := pageCached[workflowEvidence](ctx, s.safety, "workflow_risk", f.ResourceID)
+		if !measured || ev.incomplete {
+			f.MustFixClass = ""
+			f.MustFixReason = "workflow target privilege or repository posture could not be read in full"
 		}
 	}
 

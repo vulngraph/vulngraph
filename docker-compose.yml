@@ -6,7 +6,7 @@ name: vulngraph-dev
 
 services:
   postgres:
-    image: postgres:16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d
+    image: postgres:16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
     environment:
       POSTGRES_USER: graph
       POSTGRES_PASSWORD: graph
@@ -22,7 +22,7 @@ services:
       retries: 10
 
   clickhouse:
-    image: clickhouse/clickhouse-server:26.8.69.10-alpine@sha256:d585c7e83b80e882b2cb9b84f964e9aa2a3a012a3670c916ddb22fd4872eef6c
+    image: clickhouse/clickhouse-server:26.12.6.9-alpine@sha256:a52280bd63cc88e77a6c7e267a23c3a0d28180b70b1da8fe050956f37f5ad271
     environment:
       CLICKHOUSE_DB: graph
       CLICKHOUSE_USER: graph

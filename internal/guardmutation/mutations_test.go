@@ -1678,8 +1678,8 @@ var mutations = []Mutation{
 	{
 		Guard: "TestAdminGatedRoutes_ParsesTheRouter", Pkg: "./internal/httpsrv",
 		File: "internal/httpsrv/server.go",
-		Old:  "\"POST /api/findings/{id}/suppress\", authH.RequireAuth(auth.RequireRole(auth.RoleAdmin, h.Suppress.Suppress)))",
-		New:  "\"POST /api/findings/{id}/suppress\", authH.RequireAuth(h.Suppress.Suppress))",
+		Old:  "\"POST /api/findings/{id}/suppress\", authH.RequireAuth(auth.RequireRole(auth.RoleAdmin, invalidateAfter(h.Suppress.Suppress, caches.findings, caches.queue, caches.compliance))))",
+		New:  "\"POST /api/findings/{id}/suppress\", authH.RequireAuth(invalidateAfter(h.Suppress.Suppress, caches.findings, caches.queue, caches.compliance)))",
 		Why:  "a write route loses its admin gate and drops out of the derived set the 403 integration test walks",
 	},
 	{

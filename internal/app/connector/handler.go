@@ -22,10 +22,18 @@ type Syncer interface {
 type Handler struct {
 	svc    *Service
 	syncer Syncer
+	actor  func(context.Context) string
 }
 
 func NewHandler(svc *Service, syncer Syncer) *Handler {
 	return &Handler{svc: svc, syncer: syncer}
+}
+
+// WithActor attaches the caller-identity lookup used for audited connector
+// changes (without importing auth from connector).
+func (h *Handler) WithActor(fn func(context.Context) string) *Handler {
+	h.actor = fn
+	return h
 }
 
 // ConnectorResponse never includes Config — credentials never leave the server.
@@ -79,9 +87,12 @@ type ConnectorResponse struct {
 	// AccountID is the AWS account an enabled AWS connector reads, on the
 	// list; AccountUnknown says it could not be resolved, which is not the
 	// same as none.
-	AccountID      string `json:"account_id,omitempty"`
-	AccountUnknown bool   `json:"account_unknown,omitempty"`
-	Mode           string `json:"mode"` // "read_only" | "read_write"
+	AccountID             string `json:"account_id,omitempty"`
+	AccountUnknown        bool   `json:"account_unknown,omitempty"`
+	AWSConnectorID        string `json:"aws_connector_id,omitempty"`
+	DiscoverEKS           bool   `json:"discover_eks,omitempty"`
+	EKSEndpointAllowCIDRs string `json:"eks_endpoint_allow_cidrs,omitempty"`
+	Mode                  string `json:"mode"` // "read_only" | "read_write"
 	// DiskScanMode is the agentless disk-scan opt-in: "off" (the default),
 	// "existing_snapshots" or "create_snapshots".
 	DiskScanMode string `json:"disk_scan_mode"`
@@ -153,7 +164,23 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 	if accErr != nil {
 		log.FromContext(r.Context()).Warn().Err(accErr).Msg("list connectors: accounts unreadable")
 	}
-	writeJSON(r.Context(), w, http.StatusOK, ListResponses(cs, reads, readsErr, accounts, accErr))
+	parents, parentErr := h.svc.EKSManagedParents(r.Context())
+	if parentErr != nil {
+		log.FromContext(r.Context()).Warn().Err(parentErr).Msg("list connectors: managed EKS parents unreadable")
+	}
+	eksDiscovery, eksErr := h.svc.EKSDiscoveryStates(r.Context())
+	if eksErr != nil {
+		log.FromContext(r.Context()).Warn().Err(eksErr).Msg("list connectors: EKS discovery settings unreadable")
+	}
+	out := ListResponses(cs, reads, readsErr, accounts, accErr)
+	for i := range out {
+		out[i].AWSConnectorID = parents[out[i].ID]
+		if st, ok := eksDiscovery[out[i].ID]; ok {
+			out[i].DiscoverEKS = st.Enabled
+			out[i].EKSEndpointAllowCIDRs = st.AllowCIDRs
+		}
+	}
+	writeJSON(r.Context(), w, http.StatusOK, out)
 }
 
 // ListResponses shapes the connector list as GET /api/connectors returns it,
@@ -314,7 +341,7 @@ func (h *Handler) SetMode(w http.ResponseWriter, r *http.Request) {
 // ToResponse is the metadata-only view of a connector.
 func ToResponse(c Connector) ConnectorResponse {
 	now := time.Now()
-	return ConnectorResponse{
+	resp := ConnectorResponse{
 		ID: c.ID, Type: string(c.Type), Name: c.Name, Enabled: c.Enabled,
 		EventSource: c.EventSource, SyncStatus: string(c.SyncStatus),
 		SyncError: c.SyncError, LastSyncedAt: c.LastSyncedAt, LastSuccessAt: c.LastSuccessAt,
@@ -331,6 +358,11 @@ func ToResponse(c Connector) ConnectorResponse {
 		Environment:         string(c.Environment.Default),
 		AccountEnvironments: accountEnvironmentsWire(c.Environment.Accounts),
 	}
+	if c.Type == TypeAWS && c.Config != nil {
+		resp.DiscoverEKS = c.Config[ConfigKeyDiscoverEKS] == "true"
+		resp.EKSEndpointAllowCIDRs = c.Config[ConfigKeyEKSEndpointAllowCIDRs]
+	}
+	return resp
 }
 
 func writeJSON(ctx context.Context, w http.ResponseWriter, status int, v any) {

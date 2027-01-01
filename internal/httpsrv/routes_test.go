@@ -299,6 +299,7 @@ var sessionOnlyRoutes = []string{
 	"DELETE /api/agent-identities/{id}",
 	"PUT /api/connectors/{id}/mode",
 	"PUT /api/connectors/{id}/environment",
+	"PUT /api/connectors/{id}/eks-discovery",
 	"PUT /api/connectors/{id}/disk-scan",
 	"POST /api/connectors/{id}/purge",
 	"DELETE /api/connectors/{id}",

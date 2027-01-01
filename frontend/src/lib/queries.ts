@@ -1657,6 +1657,17 @@ export function useSetConnectorEnvironment() {
   });
 }
 
+// useSetConnectorEKSDiscovery toggles automatic EKS discovery (and its private
+// endpoint CIDR allowlist) on an existing AWS connector.
+export function useSetConnectorEKSDiscovery() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, enabled, eks_endpoint_allow_cidrs }: { id: string; enabled: boolean; eks_endpoint_allow_cidrs?: string }) =>
+      api.put<void>(`/api/connectors/${encodeURIComponent(id)}/eks-discovery`, { enabled, eks_endpoint_allow_cidrs }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["connectors"] }),
+  });
+}
+
 // useConnectorDiskScan reads one connector's disk scan opt-in and status (admin).
 export function useConnectorDiskScan(id: string, enabled: boolean) {
   return useQuery({

@@ -503,6 +503,7 @@ func newMux(h Handlers) *http.ServeMux {
 	mux.HandleFunc("POST /api/connectors/{id}/sync", authH.RequireAuth(auth.RequireRole(auth.RoleAdmin, h.Connector.TriggerSync)))
 	mux.HandleFunc("PUT /api/connectors/{id}/mode", authH.RequireAuth(authH.RequireSession(auth.RequireRole(auth.RoleAdmin, h.Connector.SetMode))))
 	mux.HandleFunc("PUT /api/connectors/{id}/environment", authH.RequireAuth(authH.RequireSession(auth.RequireRole(auth.RoleAdmin, h.Connector.SetEnvironment))))
+	mux.HandleFunc("PUT /api/connectors/{id}/eks-discovery", authH.RequireAuth(authH.RequireSession(auth.RequireRole(auth.RoleAdmin, h.Connector.SetEKSDiscovery))))
 	mux.HandleFunc("GET /api/connectors/{id}/org-accounts", authH.RequireAuth(h.Connector.OrgAccounts))
 	// Admin-only although it writes nothing: it makes live AWS calls with the
 	// org connector's credential.

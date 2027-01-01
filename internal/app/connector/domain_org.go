@@ -188,9 +188,9 @@ var (
 	// aws_org — its credential cannot be resolved.
 	ErrOrgParentMissing = errors.New("connector: org child's aws_org connector is missing")
 	// ErrChildStoresSecret guards the no-copied-keys rule at the write.
-	ErrChildStoresSecret = errors.New("connector: an org child must not store credentials or the ExternalId")
+	ErrChildStoresSecret = errors.New("connector: a managed child must not store credentials or the ExternalId")
 	// ErrManagedChild: org children are created by discovery, not by hand.
-	ErrManagedChild = errors.New("connector: org_connector_id is set by discovery; create an aws_org connector instead")
+	ErrManagedChild = errors.New("connector: parent connector references are set by discovery")
 	// ErrEmptyDiscovery: a listing that succeeded with zero accounts. Every
 	// organization lists at least its management account, so this is degraded
 	// input and must not read as "every account left".

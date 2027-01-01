@@ -1272,6 +1272,12 @@ var mutations = []Mutation{
 		Why: "a connector a user can create has no section in the connecting guide, so it ships with no setup instructions",
 	},
 	{
+		Guard: "TestEKSDiscoveryKeysDocumented", Pkg: "./internal/app/connector",
+		File: "docs/connecting.md",
+		Old:  "`eks_endpoint_allow_cidrs`", New: "`endpoint_ranges`",
+		Why: "the operator loses the documented private endpoint allowlist setting",
+	},
+	{
 		Guard: "TestEveryMCPToolIsDocumented", Pkg: "./internal/app/mcp",
 		File: "frontend/src/routes/Mcp.tsx",
 		Old:  `name: "get_drift_analysis"`, New: `name: "get_drift_analysis_removed"`,
@@ -10171,6 +10177,24 @@ var mutations = []Mutation{
 		Old:  "\ts.record(ctx, AuditActionDiskScanChange, id, map[string]any{\n",
 		New:  "\ts.record(ctx, AuditActionDiskScanChange+\"_unrecorded\", id, map[string]any{\n",
 		Why: "a disk-scan opt-in change is written under a different audit action than connector.disk_scan_change, " +
+			"so the change history an auditor queries is empty",
+	},
+	{
+		Guard: "TestSetEKSDiscovery_PreservesCredentialsAndAudits", Pkg: "./internal/app/connector",
+		File: "internal/app/connector/service_eks_discovery.go",
+		Old: "\tif _, err := safenet.ParseAllowPrefixes(allowCIDRs); err != nil {\n" +
+			"\t\treturn fmt.Errorf(\"SetEKSDiscovery: %w: %s: %w\", ErrInvalidConfig, ConfigKeyEKSEndpointAllowCIDRs, err)\n" +
+			"\t}\n",
+		New: "\t// allowCIDRs validation skipped\n",
+		Why: "invalid or metadata-overlapping CIDR ranges pass SetEKSDiscovery validation onto the AWS connector's " +
+			"EKS endpoint allowlist",
+	},
+	{
+		Guard: "TestSetEKSDiscovery_PreservesCredentialsAndAudits", Pkg: "./internal/app/connector",
+		File: "internal/app/connector/service_eks_discovery.go",
+		Old:  "\ts.record(ctx, AuditActionEKSDiscoveryChange, id, map[string]any{\n",
+		New:  "\ts.record(ctx, AuditActionEKSDiscoveryChange+\"_unrecorded\", id, map[string]any{\n",
+		Why: "an EKS discovery toggle is written under a different audit action than connector.eks_discovery_change, " +
 			"so the change history an auditor queries is empty",
 	},
 	{

@@ -189,7 +189,7 @@ func (s *Service) Create(ctx context.Context, typ Type, name string, config map[
 			return Connector{}, fmt.Errorf("%w: %s requires one of %v", ErrMissingConfig, typ, group)
 		}
 	}
-	if config[ChildKeyOrgConnectorID] != "" {
+	if config[ChildKeyOrgConnectorID] != "" || config[ChildKeyAWSConnectorID] != "" {
 		return Connector{}, ErrManagedChild
 	}
 	if typ == TypeAWSOrg {
@@ -198,6 +198,9 @@ func (s *Service) Create(ctx context.Context, typ Type, name string, config map[
 		}
 	}
 	if typ == TypeAWS {
+		if err := validateEKSDiscoveryConfig(config); err != nil {
+			return Connector{}, fmt.Errorf("Create: %w", err)
+		}
 		if err := validateOptionalExternalID(config["external_id"]); err != nil {
 			return Connector{}, fmt.Errorf("Create: %w", err)
 		}
@@ -234,6 +237,11 @@ func (s *Service) Get(ctx context.Context, id string) (Connector, error) {
 	}
 	if c.Type == TypeAWS && c.Config[ChildKeyOrgConnectorID] != "" {
 		if c.Config, c.InheritedEnvironment, err = s.resolveChild(ctx, c.Config); err != nil {
+			return Connector{}, fmt.Errorf("Get: connector %s: %w", id, err)
+		}
+	}
+	if c.Type == TypeKubernetes && c.Config[ChildKeyAWSConnectorID] != "" {
+		if c.Config, c.InheritedEnvironment, err = s.resolveEKSChild(ctx, c.Config); err != nil {
 			return Connector{}, fmt.Errorf("Get: connector %s: %w", id, err)
 		}
 	}

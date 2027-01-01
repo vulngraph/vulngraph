@@ -323,6 +323,8 @@ paths:
     $ref: './domains/connector.yaml#/components/pathItems/setConnectorMode'
   /api/connectors/{id}/environment:
     $ref: './domains/connector.yaml#/components/pathItems/setConnectorEnvironment'
+  /api/connectors/{id}/eks-discovery:
+    $ref: './domains/connector.yaml#/components/pathItems/setConnectorEKSDiscovery'
   /api/connectors/{id}/disk-scan:
     $ref: './domains/diskscan.yaml#/components/pathItems/connectorDiskScan'
   /api/connectors/{id}/org-accounts:

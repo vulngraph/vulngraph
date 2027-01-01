@@ -53,7 +53,7 @@ var detailTools = map[string]string{
 // nonNarrowing are arguments that page or reshape a result without narrowing
 // what it covers, so advice never offers them as filters.
 var nonNarrowing = map[string]bool{
-	"cursor": true, "limit": true, "max_nodes": true, "max_edges": true,
+	"cursor": true, "limit": true, "max_nodes": true, "max_edges": true, "max_bytes": true,
 	"include_details": true, "include_resolved": true, "sort": true,
 }
 
@@ -151,10 +151,20 @@ type field struct {
 // The notice repeats it for the caller to send outside the fence, so data
 // inside the fence cannot fake or hide it.
 func capResult(payload []byte, s resultShape) (text, notice string) {
-	if len(payload) <= maxResultBytes {
+	return capResultWithLimit(payload, s, maxResultBytes)
+}
+
+// capResultWithLimit applies the same structural cap at a caller-selected
+// payload size. The fence is outside this limit and may add bytes.
+func capResultWithLimit(payload []byte, s resultShape, maxBytes int) (text, notice string) {
+	if maxBytes <= 0 {
+		maxBytes = maxResultBytes
+	}
+	maxBytes = max(2048, min(maxBytes, maxResultBytes))
+	if len(payload) <= maxBytes {
 		return string(payload), ""
 	}
-	t := truncation{ResultBytes: len(payload), MaxBytes: maxResultBytes}
+	t := truncation{ResultBytes: len(payload), MaxBytes: maxBytes}
 	fields, ok := decodeFields(payload)
 	switch {
 	case !ok:
@@ -170,6 +180,20 @@ func capResult(payload []byte, s resultShape) (text, notice string) {
 		name := largestField(fields)
 		t.HowToPage = fmt.Sprintf("even with every list emptied the result is over the cap: its field %s alone is %d bytes, so none of it is shown: %s",
 			name, len(fieldRaw(fields, name)), narrowing(s))
+	}
+	// A context result's first field is its epistemic boundary. Even when a
+	// nested section leaves no room for the rest, retain that boundary rather
+	// than returning only a truncation notice.
+	if len(fields) > 0 && fields[0].key == "honesty" && fields[0].list == nil {
+		out := encodeFields(fields[:1], t)
+		if len(out) <= maxBytes {
+			return string(out), noticeFor(t)
+		}
+		fallback := field{key: "honesty", raw: json.RawMessage(`{"known":false,"reason":"the honesty object exceeded the cap; no safety conclusions can be drawn"}`)}
+		out = encodeFields([]field{fallback}, t)
+		if len(out) <= maxBytes {
+			return string(out), noticeFor(t)
+		}
 	}
 	return string(encodeFields(nil, t)), noticeFor(t)
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -29,6 +30,53 @@ const (
 // reachableRestHint says where to read the reachable assets the bounded list left out.
 const reachableRestHint = "the rest are read with run_cypher (a variable-length MATCH from this asset's id, filtered by label or max_score) " +
 	"or, for a resource under investigation, investigate_resource"
+
+// A nil selection means the original, unfiltered response. A non-nil empty
+// selection intentionally retains only the asset and top-level honesty flags.
+func assetContextSections(args map[string]any) (map[string]bool, error) {
+	raw, present := args["sections"]
+	if !present {
+		return nil, nil
+	}
+	items, ok := raw.([]any)
+	if !ok {
+		return nil, fmt.Errorf("%w: sections must be an array of section names", errInvalidParams)
+	}
+	sections := map[string]bool{}
+	for _, item := range items {
+		name, ok := item.(string)
+		if !ok || !slices.Contains([]string{"asset", "fix_location", "knowledge", "blast", "findings", "workload", "changes"}, name) {
+			return nil, fmt.Errorf("%w: sections must contain only asset, fix_location, knowledge, blast, findings, workload or changes", errInvalidParams)
+		}
+		sections[name] = true
+	}
+	return sections, nil
+}
+
+func filterAssetContext(out map[string]any, sections map[string]bool) map[string]any {
+	if sections == nil {
+		return out
+	}
+	for k := range out {
+		keep := k == "asset" || k == "honesty" || k == "known" || strings.HasSuffix(k, "_known") || strings.HasSuffix(k, "_reason") || strings.HasSuffix(k, "_reasons") || strings.HasSuffix(k, "_truncated") || strings.HasSuffix(k, "_lower_bound") || strings.HasSuffix(k, "_complete")
+		switch {
+		case k == "fix_location" || k == "knowledge":
+			keep = keep || sections[k]
+		case strings.HasPrefix(k, "blast_") || strings.HasPrefix(k, "reachable"):
+			keep = keep || sections["blast"]
+		case k == "package_findings" || k == "code_fix_precedents":
+			keep = keep || sections["findings"]
+		case k == "locations" || k == "installed_in" || strings.HasPrefix(k, "kubernetes_coverage"):
+			keep = keep || sections["workload"]
+		case strings.HasPrefix(k, "changes"):
+			keep = keep || sections["changes"]
+		}
+		if !keep {
+			delete(out, k)
+		}
+	}
+	return out
+}
 
 // blastSection walks one asset's blast radius and sets the blast_radius_*
 // keys of out, as get_asset_context shows them. graph_query answers a

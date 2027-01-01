@@ -29,6 +29,7 @@ type ownershipResult struct {
 
 // WithOwnershipSettings registers the read-only get_ownership_settings tool.
 func (h *Handler) WithOwnershipSettings(r OwnerSettingsReader) *Handler {
+	h.ownerSettings = r
 	h.register(tool{
 		Name:        toolGetOwnershipSettings,
 		Annotations: annRead,

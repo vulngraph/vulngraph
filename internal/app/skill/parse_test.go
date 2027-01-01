@@ -111,4 +111,20 @@ func TestBuiltinsParse(t *testing.T) {
 		require.Less(t, len(b.Body), MaxBodyBytes)
 	}
 	require.True(t, names["find-fix-location"])
+	require.True(t, names["threat-model-grounding"])
+}
+
+func TestThreatModelGroundingManifest(t *testing.T) {
+	bs, err := Builtins()
+	require.NoError(t, err)
+	for _, b := range bs {
+		if b.Name == "threat-model-grounding" {
+			require.Equal(t, "1.0.0", b.Version)
+			require.Equal(t, []string{"get_context_bundle", "trace_paths", "check_assertions", "diff_scope", "get_context_coverage"}, b.RequiresTools)
+			require.Contains(t, b.Body, "admin_unless_scp")
+			require.Contains(t, b.Body, "propose_knowledge")
+			return
+		}
+	}
+	t.Fatal("threat-model-grounding not found")
 }

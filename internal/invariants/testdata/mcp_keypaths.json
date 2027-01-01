@@ -1,4 +1,196 @@
 {
+ "check_assertions": [
+  {
+   "Path": "honesty",
+   "Type": "object"
+  },
+  {
+   "Path": "honesty.evaluated",
+   "Type": "number"
+  },
+  {
+   "Path": "honesty.graph_available",
+   "Type": "boolean"
+  },
+  {
+   "Path": "honesty.snapshot_at",
+   "Type": "string"
+  },
+  {
+   "Path": "honesty.warnings",
+   "Type": "array"
+  },
+  {
+   "Path": "results",
+   "Type": "array"
+  },
+  {
+   "Path": "results[*]",
+   "Type": "object"
+  },
+  {
+   "Path": "results[*].check",
+   "Type": "string"
+  },
+  {
+   "Path": "results[*].coverage_gaps",
+   "Type": "array"
+  },
+  {
+   "Path": "results[*].evidence",
+   "Type": "array"
+  },
+  {
+   "Path": "results[*].evidence[*]",
+   "Type": "string"
+  },
+  {
+   "Path": "results[*].id",
+   "Type": "string"
+  },
+  {
+   "Path": "results[*].reason",
+   "Type": "string"
+  },
+  {
+   "Path": "results[*].verdict",
+   "Type": "string"
+  },
+  {
+   "Path": "summary",
+   "Type": "object"
+  },
+  {
+   "Path": "summary.fail",
+   "Type": "number"
+  },
+  {
+   "Path": "summary.pass",
+   "Type": "number"
+  },
+  {
+   "Path": "summary.total",
+   "Type": "number"
+  },
+  {
+   "Path": "summary.unknown",
+   "Type": "number"
+  }
+ ],
+ "diff_scope": [
+  {
+   "Path": "by_kind",
+   "Type": "object"
+  },
+  {
+   "Path": "by_kind.changed",
+   "Type": "number"
+  },
+  {
+   "Path": "by_kind.new_exposure",
+   "Type": "number"
+  },
+  {
+   "Path": "deltas",
+   "Type": "array"
+  },
+  {
+   "Path": "deltas[*]",
+   "Type": "object"
+  },
+  {
+   "Path": "deltas[*].account_id",
+   "Type": "string"
+  },
+  {
+   "Path": "deltas[*].asset_id",
+   "Type": "string"
+  },
+  {
+   "Path": "deltas[*].asset_name",
+   "Type": "string"
+  },
+  {
+   "Path": "deltas[*].asset_type",
+   "Type": "string"
+  },
+  {
+   "Path": "deltas[*].detected_at",
+   "Type": "string"
+  },
+  {
+   "Path": "deltas[*].field",
+   "Type": "string"
+  },
+  {
+   "Path": "deltas[*].findings_count",
+   "Type": "number"
+  },
+  {
+   "Path": "deltas[*].findings_known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "deltas[*].kind",
+   "Type": "string"
+  },
+  {
+   "Path": "deltas[*].max_score",
+   "Type": "number"
+  },
+  {
+   "Path": "deltas[*].new_value",
+   "Type": "string"
+  },
+  {
+   "Path": "deltas[*].old_value",
+   "Type": "string"
+  },
+  {
+   "Path": "deltas[*].provider",
+   "Type": "string"
+  },
+  {
+   "Path": "deltas[*].public_ip",
+   "Type": "string"
+  },
+  {
+   "Path": "deltas[*].score_known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "deltas[*].why",
+   "Type": "string"
+  },
+  {
+   "Path": "honesty",
+   "Type": "object"
+  },
+  {
+   "Path": "honesty.complete",
+   "Type": "boolean"
+  },
+  {
+   "Path": "honesty.drift_known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "honesty.filtered_noise_count",
+   "Type": "number"
+  },
+  {
+   "Path": "honesty.total_matched",
+   "Type": "number"
+  },
+  {
+   "Path": "honesty.truncated",
+   "Type": "boolean"
+  },
+  {
+   "Path": "honesty.window",
+   "Type": "string"
+  }
+ ],
  "get_agent_queue": [
   {
    "Path": "items",
@@ -1699,6 +1891,938 @@
   {
    "Path": "total",
    "Type": "number"
+  }
+ ],
+ "get_context_bundle": [
+  {
+   "Path": "active_risk",
+   "Type": "object"
+  },
+  {
+   "Path": "active_risk.kev_count",
+   "Type": "number"
+  },
+  {
+   "Path": "active_risk.must_fix_count",
+   "Type": "number"
+  },
+  {
+   "Path": "active_risk.open_count",
+   "Type": "number"
+  },
+  {
+   "Path": "active_risk.top_findings",
+   "Type": "array"
+  },
+  {
+   "Path": "active_risk.top_findings[*]",
+   "Type": "object"
+  },
+  {
+   "Path": "active_risk.top_findings[*].check_id",
+   "Type": "string"
+  },
+  {
+   "Path": "active_risk.top_findings[*].id",
+   "Type": "string"
+  },
+  {
+   "Path": "active_risk.top_findings[*].kev",
+   "Type": "boolean"
+  },
+  {
+   "Path": "active_risk.top_findings[*].must_fix_class",
+   "Type": "string"
+  },
+  {
+   "Path": "active_risk.top_findings[*].resource_id",
+   "Type": "string"
+  },
+  {
+   "Path": "active_risk.top_findings[*].resource_name",
+   "Type": "string"
+  },
+  {
+   "Path": "active_risk.top_findings[*].score",
+   "Type": "number"
+  },
+  {
+   "Path": "active_risk.top_findings[*].severity",
+   "Type": "string"
+  },
+  {
+   "Path": "active_risk.top_findings[*].title",
+   "Type": "string"
+  },
+  {
+   "Path": "data_and_blast",
+   "Type": "object"
+  },
+  {
+   "Path": "data_and_blast.blast_lower_bound",
+   "Type": "number"
+  },
+  {
+   "Path": "data_and_blast.blast_lower_bound_reasons",
+   "Type": "array"
+  },
+  {
+   "Path": "data_and_blast.blast_lower_bound_reasons[*]",
+   "Type": "string"
+  },
+  {
+   "Path": "data_and_blast.reachable_secrets",
+   "Type": "array"
+  },
+  {
+   "Path": "data_and_blast.reachable_secrets[*]",
+   "Type": "object"
+  },
+  {
+   "Path": "data_and_blast.reachable_secrets[*].account_id",
+   "Type": "string"
+  },
+  {
+   "Path": "data_and_blast.reachable_secrets[*].id",
+   "Type": "string"
+  },
+  {
+   "Path": "data_and_blast.reachable_secrets[*].internet_hops",
+   "Type": "number"
+  },
+  {
+   "Path": "data_and_blast.reachable_secrets[*].name",
+   "Type": "string"
+  },
+  {
+   "Path": "data_and_blast.reachable_secrets[*].provider",
+   "Type": "string"
+  },
+  {
+   "Path": "data_and_blast.reachable_secrets[*].type",
+   "Type": "string"
+  },
+  {
+   "Path": "data_and_blast.sensitive_stores",
+   "Type": "array"
+  },
+  {
+   "Path": "data_and_blast.sensitive_stores[*]",
+   "Type": "object"
+  },
+  {
+   "Path": "data_and_blast.sensitive_stores[*].account_id",
+   "Type": "string"
+  },
+  {
+   "Path": "data_and_blast.sensitive_stores[*].data_classes",
+   "Type": "array"
+  },
+  {
+   "Path": "data_and_blast.sensitive_stores[*].data_classes[*]",
+   "Type": "string"
+  },
+  {
+   "Path": "data_and_blast.sensitive_stores[*].encrypted",
+   "Type": "string"
+  },
+  {
+   "Path": "data_and_blast.sensitive_stores[*].id",
+   "Type": "string"
+  },
+  {
+   "Path": "data_and_blast.sensitive_stores[*].name",
+   "Type": "string"
+  },
+  {
+   "Path": "data_and_blast.sensitive_stores[*].type",
+   "Type": "string"
+  },
+  {
+   "Path": "exposure_and_trust",
+   "Type": "object"
+  },
+  {
+   "Path": "exposure_and_trust.ci_federation",
+   "Type": "array"
+  },
+  {
+   "Path": "exposure_and_trust.ci_federation[*]",
+   "Type": "object"
+  },
+  {
+   "Path": "exposure_and_trust.ci_federation[*].account_id",
+   "Type": "string"
+  },
+  {
+   "Path": "exposure_and_trust.ci_federation[*].admin_known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "exposure_and_trust.ci_federation[*].admin_unless_scp",
+   "Type": "boolean"
+  },
+  {
+   "Path": "exposure_and_trust.ci_federation[*].is_admin",
+   "Type": "boolean"
+  },
+  {
+   "Path": "exposure_and_trust.ci_federation[*].privesc_count",
+   "Type": "number"
+  },
+  {
+   "Path": "exposure_and_trust.ci_federation[*].role_id",
+   "Type": "string"
+  },
+  {
+   "Path": "exposure_and_trust.ci_federation[*].role_name",
+   "Type": "string"
+  },
+  {
+   "Path": "exposure_and_trust.ci_federation[*].subject_condition",
+   "Type": "string"
+  },
+  {
+   "Path": "exposure_and_trust.ci_federation[*].trust_entry",
+   "Type": "string"
+  },
+  {
+   "Path": "exposure_and_trust.exposed_assets",
+   "Type": "array"
+  },
+  {
+   "Path": "exposure_and_trust.exposed_assets[*]",
+   "Type": "object"
+  },
+  {
+   "Path": "exposure_and_trust.exposed_assets[*].account_id",
+   "Type": "string"
+  },
+  {
+   "Path": "exposure_and_trust.exposed_assets[*].exposed",
+   "Type": "boolean"
+  },
+  {
+   "Path": "exposure_and_trust.exposed_assets[*].id",
+   "Type": "string"
+  },
+  {
+   "Path": "exposure_and_trust.exposed_assets[*].internet_hops",
+   "Type": "number"
+  },
+  {
+   "Path": "exposure_and_trust.exposed_assets[*].name",
+   "Type": "string"
+  },
+  {
+   "Path": "exposure_and_trust.exposed_assets[*].provider",
+   "Type": "string"
+  },
+  {
+   "Path": "exposure_and_trust.exposed_assets[*].public",
+   "Type": "boolean"
+  },
+  {
+   "Path": "exposure_and_trust.exposed_assets[*].public_tier",
+   "Type": "number"
+  },
+  {
+   "Path": "exposure_and_trust.exposed_assets[*].type",
+   "Type": "string"
+  },
+  {
+   "Path": "exposure_and_trust.exposed_keys",
+   "Type": "array"
+  },
+  {
+   "Path": "exposure_and_trust.iam_roles",
+   "Type": "array"
+  },
+  {
+   "Path": "exposure_and_trust.iam_roles[*]",
+   "Type": "object"
+  },
+  {
+   "Path": "exposure_and_trust.iam_roles[*].account_id",
+   "Type": "string"
+  },
+  {
+   "Path": "exposure_and_trust.iam_roles[*].admin_known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "exposure_and_trust.iam_roles[*].admin_unless_scp",
+   "Type": "boolean"
+  },
+  {
+   "Path": "exposure_and_trust.iam_roles[*].id",
+   "Type": "string"
+  },
+  {
+   "Path": "exposure_and_trust.iam_roles[*].is_admin",
+   "Type": "boolean"
+  },
+  {
+   "Path": "exposure_and_trust.iam_roles[*].name",
+   "Type": "string"
+  },
+  {
+   "Path": "exposure_and_trust.iam_roles[*].privesc_count",
+   "Type": "number"
+  },
+  {
+   "Path": "exposure_and_trust.iam_roles[*].toxic_combo",
+   "Type": "boolean"
+  },
+  {
+   "Path": "exposure_and_trust.iam_roles[*].trust_entry",
+   "Type": "string"
+  },
+  {
+   "Path": "honesty",
+   "Type": "object"
+  },
+  {
+   "Path": "honesty.conflicts",
+   "Type": "array"
+  },
+  {
+   "Path": "honesty.coverage_gaps",
+   "Type": "array"
+  },
+  {
+   "Path": "honesty.coverage_gaps[*]",
+   "Type": "string"
+  },
+  {
+   "Path": "honesty.data_known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "honesty.exposure_known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "honesty.graph_ready",
+   "Type": "boolean"
+  },
+  {
+   "Path": "honesty.intent_known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "honesty.lineage_known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "honesty.risk_known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "honesty.scope_resolved",
+   "Type": "boolean"
+  },
+  {
+   "Path": "honesty.snapshot_at",
+   "Type": "string"
+  },
+  {
+   "Path": "honesty.stale_connectors",
+   "Type": "array"
+  },
+  {
+   "Path": "honesty.uncovered_clusters",
+   "Type": "array"
+  },
+  {
+   "Path": "honesty.uncovered_clusters[*]",
+   "Type": "string"
+  },
+  {
+   "Path": "honesty.warnings",
+   "Type": "array"
+  },
+  {
+   "Path": "human_intent",
+   "Type": "object"
+  },
+  {
+   "Path": "human_intent.claims",
+   "Type": "array"
+  },
+  {
+   "Path": "human_intent.claims[*]",
+   "Type": "object"
+  },
+  {
+   "Path": "human_intent.claims[*].check",
+   "Type": "object"
+  },
+  {
+   "Path": "human_intent.claims[*].check.checked_at",
+   "Type": "string"
+  },
+  {
+   "Path": "human_intent.claims[*].check.state",
+   "Type": "string"
+  },
+  {
+   "Path": "human_intent.claims[*].claim_id",
+   "Type": "string"
+  },
+  {
+   "Path": "human_intent.claims[*].declared_at",
+   "Type": "string"
+  },
+  {
+   "Path": "human_intent.claims[*].declared_by",
+   "Type": "string"
+  },
+  {
+   "Path": "human_intent.claims[*].origin",
+   "Type": "string"
+  },
+  {
+   "Path": "human_intent.claims[*].relation",
+   "Type": "string"
+  },
+  {
+   "Path": "human_intent.claims[*].status",
+   "Type": "string"
+  },
+  {
+   "Path": "human_intent.claims[*].subject",
+   "Type": "object"
+  },
+  {
+   "Path": "human_intent.claims[*].subject.id",
+   "Type": "string"
+  },
+  {
+   "Path": "human_intent.claims[*].subject.kind",
+   "Type": "string"
+  },
+  {
+   "Path": "human_intent.claims[*].use",
+   "Type": "string"
+  },
+  {
+   "Path": "human_intent.claims[*].value",
+   "Type": "object"
+  },
+  {
+   "Path": "human_intent.claims[*].value.path",
+   "Type": "string"
+  },
+  {
+   "Path": "human_intent.claims[*].value.repo",
+   "Type": "string"
+  },
+  {
+   "Path": "human_intent.claims[*].value.team",
+   "Type": "string"
+  },
+  {
+   "Path": "human_intent.claims[*].value.text",
+   "Type": "string"
+  },
+  {
+   "Path": "human_intent.claims[*].value.url",
+   "Type": "string"
+  },
+  {
+   "Path": "human_intent.claims[*].verify_by",
+   "Type": "string"
+  },
+  {
+   "Path": "human_intent.ground_rules",
+   "Type": "object"
+  },
+  {
+   "Path": "human_intent.ground_rules.claims",
+   "Type": "array"
+  },
+  {
+   "Path": "human_intent.ground_rules.claims[*]",
+   "Type": "object"
+  },
+  {
+   "Path": "human_intent.ground_rules.claims[*].check",
+   "Type": "object"
+  },
+  {
+   "Path": "human_intent.ground_rules.claims[*].check.checked_at",
+   "Type": "string"
+  },
+  {
+   "Path": "human_intent.ground_rules.claims[*].check.state",
+   "Type": "string"
+  },
+  {
+   "Path": "human_intent.ground_rules.claims[*].claim_id",
+   "Type": "string"
+  },
+  {
+   "Path": "human_intent.ground_rules.claims[*].declared_at",
+   "Type": "string"
+  },
+  {
+   "Path": "human_intent.ground_rules.claims[*].declared_by",
+   "Type": "string"
+  },
+  {
+   "Path": "human_intent.ground_rules.claims[*].relation",
+   "Type": "string"
+  },
+  {
+   "Path": "human_intent.ground_rules.claims[*].status",
+   "Type": "string"
+  },
+  {
+   "Path": "human_intent.ground_rules.claims[*].subject",
+   "Type": "object"
+  },
+  {
+   "Path": "human_intent.ground_rules.claims[*].subject.id",
+   "Type": "string"
+  },
+  {
+   "Path": "human_intent.ground_rules.claims[*].subject.kind",
+   "Type": "string"
+  },
+  {
+   "Path": "human_intent.ground_rules.claims[*].use",
+   "Type": "string"
+  },
+  {
+   "Path": "human_intent.ground_rules.claims[*].value",
+   "Type": "object"
+  },
+  {
+   "Path": "human_intent.ground_rules.claims[*].value.text",
+   "Type": "string"
+  },
+  {
+   "Path": "human_intent.ground_rules.claims[*].value.url",
+   "Type": "string"
+  },
+  {
+   "Path": "human_intent.ground_rules.claims[*].verify_by",
+   "Type": "string"
+  },
+  {
+   "Path": "human_intent.ground_rules.known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "human_intent.withheld_known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "identity_and_lineage",
+   "Type": "object"
+  },
+  {
+   "Path": "identity_and_lineage.components",
+   "Type": "array"
+  },
+  {
+   "Path": "identity_and_lineage.components[*]",
+   "Type": "object"
+  },
+  {
+   "Path": "identity_and_lineage.components[*].account_id",
+   "Type": "string"
+  },
+  {
+   "Path": "identity_and_lineage.components[*].environment",
+   "Type": "string"
+  },
+  {
+   "Path": "identity_and_lineage.components[*].id",
+   "Type": "string"
+  },
+  {
+   "Path": "identity_and_lineage.components[*].name",
+   "Type": "string"
+  },
+  {
+   "Path": "identity_and_lineage.components[*].owner",
+   "Type": "string"
+  },
+  {
+   "Path": "identity_and_lineage.components[*].path",
+   "Type": "string"
+  },
+  {
+   "Path": "identity_and_lineage.components[*].provider",
+   "Type": "string"
+  },
+  {
+   "Path": "identity_and_lineage.components[*].region",
+   "Type": "string"
+  },
+  {
+   "Path": "identity_and_lineage.components[*].repo",
+   "Type": "string"
+  },
+  {
+   "Path": "identity_and_lineage.components[*].type",
+   "Type": "string"
+  },
+  {
+   "Path": "identity_and_lineage.known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "scope",
+   "Type": "object"
+  },
+  {
+   "Path": "scope.accounts",
+   "Type": "array"
+  },
+  {
+   "Path": "scope.accounts[*]",
+   "Type": "string"
+  },
+  {
+   "Path": "scope.environments",
+   "Type": "array"
+  },
+  {
+   "Path": "scope.environments[*]",
+   "Type": "string"
+  },
+  {
+   "Path": "scope.lens",
+   "Type": "string"
+  },
+  {
+   "Path": "scope.matched_assets",
+   "Type": "number"
+  },
+  {
+   "Path": "scope.resolved_by",
+   "Type": "array"
+  },
+  {
+   "Path": "scope.resolved_by[*]",
+   "Type": "string"
+  },
+  {
+   "Path": "scope.selector",
+   "Type": "object"
+  },
+  {
+   "Path": "scope.selector.account_id",
+   "Type": "string"
+  },
+  {
+   "Path": "scope.selector.environment",
+   "Type": "string"
+  },
+  {
+   "Path": "scope.selector.repo",
+   "Type": "string"
+  },
+  {
+   "Path": "scope.selector.service",
+   "Type": "string"
+  },
+  {
+   "Path": "scope.truncated",
+   "Type": "boolean"
+  }
+ ],
+ "get_context_coverage": [
+  {
+   "Path": "connectors",
+   "Type": "object"
+  },
+  {
+   "Path": "connectors.connectors",
+   "Type": "array"
+  },
+  {
+   "Path": "connectors.connectors[*]",
+   "Type": "object"
+  },
+  {
+   "Path": "connectors.connectors[*].enabled",
+   "Type": "boolean"
+  },
+  {
+   "Path": "connectors.connectors[*].health",
+   "Type": "string"
+  },
+  {
+   "Path": "connectors.connectors[*].id",
+   "Type": "string"
+  },
+  {
+   "Path": "connectors.connectors[*].last_success_at",
+   "Type": "string"
+  },
+  {
+   "Path": "connectors.connectors[*].name",
+   "Type": "string"
+  },
+  {
+   "Path": "connectors.connectors[*].type",
+   "Type": "string"
+  },
+  {
+   "Path": "connectors.known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "connectors.lower_bound",
+   "Type": "boolean"
+  },
+  {
+   "Path": "environments",
+   "Type": "object"
+  },
+  {
+   "Path": "environments.counts",
+   "Type": "object"
+  },
+  {
+   "Path": "environments.counts.dev",
+   "Type": "number"
+  },
+  {
+   "Path": "environments.counts.prod",
+   "Type": "number"
+  },
+  {
+   "Path": "environments.counts.staging",
+   "Type": "number"
+  },
+  {
+   "Path": "environments.known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "environments.lower_bound",
+   "Type": "boolean"
+  },
+  {
+   "Path": "graph",
+   "Type": "object"
+  },
+  {
+   "Path": "graph.known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "graph.last_built_at",
+   "Type": "string"
+  },
+  {
+   "Path": "graph.node_count",
+   "Type": "number"
+  },
+  {
+   "Path": "graph.ready",
+   "Type": "boolean"
+  },
+  {
+   "Path": "honesty",
+   "Type": "object"
+  },
+  {
+   "Path": "honesty.connectors_known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "honesty.graph_known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "honesty.knowledge_known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "honesty.kubernetes_known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "honesty.ownership_known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "honesty.snapshot_at",
+   "Type": "string"
+  },
+  {
+   "Path": "knowledge",
+   "Type": "object"
+  },
+  {
+   "Path": "knowledge.claims",
+   "Type": "array"
+  },
+  {
+   "Path": "knowledge.claims[*]",
+   "Type": "object"
+  },
+  {
+   "Path": "knowledge.claims[*].check",
+   "Type": "object"
+  },
+  {
+   "Path": "knowledge.claims[*].check.checked_at",
+   "Type": "string"
+  },
+  {
+   "Path": "knowledge.claims[*].check.state",
+   "Type": "string"
+  },
+  {
+   "Path": "knowledge.claims[*].claim_id",
+   "Type": "string"
+  },
+  {
+   "Path": "knowledge.claims[*].declared_at",
+   "Type": "string"
+  },
+  {
+   "Path": "knowledge.claims[*].declared_by",
+   "Type": "string"
+  },
+  {
+   "Path": "knowledge.claims[*].relation",
+   "Type": "string"
+  },
+  {
+   "Path": "knowledge.claims[*].status",
+   "Type": "string"
+  },
+  {
+   "Path": "knowledge.claims[*].subject",
+   "Type": "object"
+  },
+  {
+   "Path": "knowledge.claims[*].subject.id",
+   "Type": "string"
+  },
+  {
+   "Path": "knowledge.claims[*].subject.kind",
+   "Type": "string"
+  },
+  {
+   "Path": "knowledge.claims[*].use",
+   "Type": "string"
+  },
+  {
+   "Path": "knowledge.claims[*].value",
+   "Type": "object"
+  },
+  {
+   "Path": "knowledge.claims[*].value.key",
+   "Type": "string"
+  },
+  {
+   "Path": "knowledge.claims[*].value.system",
+   "Type": "string"
+  },
+  {
+   "Path": "knowledge.claims[*].value.text",
+   "Type": "string"
+  },
+  {
+   "Path": "knowledge.claims[*].value.url",
+   "Type": "string"
+  },
+  {
+   "Path": "knowledge.claims[*].verify_by",
+   "Type": "string"
+  },
+  {
+   "Path": "knowledge.known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "kubernetes",
+   "Type": "object"
+  },
+  {
+   "Path": "kubernetes.clusters",
+   "Type": "array"
+  },
+  {
+   "Path": "kubernetes.clusters[*]",
+   "Type": "object"
+  },
+  {
+   "Path": "kubernetes.clusters[*].account_id",
+   "Type": "string"
+  },
+  {
+   "Path": "kubernetes.clusters[*].cluster_id",
+   "Type": "string"
+  },
+  {
+   "Path": "kubernetes.clusters[*].connector_id",
+   "Type": "string"
+  },
+  {
+   "Path": "kubernetes.clusters[*].connector_name",
+   "Type": "string"
+  },
+  {
+   "Path": "kubernetes.clusters[*].covered",
+   "Type": "boolean"
+  },
+  {
+   "Path": "kubernetes.clusters[*].detail",
+   "Type": "string"
+  },
+  {
+   "Path": "kubernetes.clusters[*].name",
+   "Type": "string"
+  },
+  {
+   "Path": "kubernetes.clusters[*].region",
+   "Type": "string"
+  },
+  {
+   "Path": "kubernetes.clusters[*].state",
+   "Type": "string"
+  },
+  {
+   "Path": "kubernetes.clusters[*].type",
+   "Type": "string"
+  },
+  {
+   "Path": "kubernetes.complete",
+   "Type": "boolean"
+  },
+  {
+   "Path": "kubernetes.known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "ownership",
+   "Type": "object"
+  },
+  {
+   "Path": "ownership.aliases",
+   "Type": "array"
+  },
+  {
+   "Path": "ownership.env_tag_keys",
+   "Type": "array"
+  },
+  {
+   "Path": "ownership.env_tag_keys[*]",
+   "Type": "string"
+  },
+  {
+   "Path": "ownership.tag_keys",
+   "Type": "array"
   }
  ],
  "get_cost_security_anomalies": [
@@ -7201,6 +8325,164 @@
   {
    "Path": "window_ceiling",
    "Type": "number"
+  }
+ ],
+ "trace_paths": [
+  {
+   "Path": "honesty",
+   "Type": "object"
+  },
+  {
+   "Path": "honesty.lower_bound",
+   "Type": "boolean"
+  },
+  {
+   "Path": "honesty.lower_bound_reasons",
+   "Type": "array"
+  },
+  {
+   "Path": "honesty.lower_bound_reasons[*]",
+   "Type": "string"
+  },
+  {
+   "Path": "honesty.paths_known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "honesty.truncated",
+   "Type": "boolean"
+  },
+  {
+   "Path": "honesty.uncovered_clusters",
+   "Type": "array"
+  },
+  {
+   "Path": "honesty.uncovered_clusters[*]",
+   "Type": "object"
+  },
+  {
+   "Path": "honesty.uncovered_clusters[*].account_id",
+   "Type": "string"
+  },
+  {
+   "Path": "honesty.uncovered_clusters[*].id",
+   "Type": "string"
+  },
+  {
+   "Path": "honesty.uncovered_clusters[*].name",
+   "Type": "string"
+  },
+  {
+   "Path": "honesty.uncovered_clusters[*].type",
+   "Type": "string"
+  },
+  {
+   "Path": "honesty.warnings",
+   "Type": "array"
+  },
+  {
+   "Path": "honesty.warnings[*]",
+   "Type": "string"
+  },
+  {
+   "Path": "paths",
+   "Type": "array"
+  },
+  {
+   "Path": "paths[*]",
+   "Type": "object"
+  },
+  {
+   "Path": "paths[*].hops",
+   "Type": "array"
+  },
+  {
+   "Path": "paths[*].hops[*]",
+   "Type": "object"
+  },
+  {
+   "Path": "paths[*].hops[*].account_id",
+   "Type": "string"
+  },
+  {
+   "Path": "paths[*].hops[*].confidence",
+   "Type": "string"
+  },
+  {
+   "Path": "paths[*].hops[*].edge",
+   "Type": "string"
+  },
+  {
+   "Path": "paths[*].hops[*].id",
+   "Type": "string"
+  },
+  {
+   "Path": "paths[*].hops[*].name",
+   "Type": "string"
+  },
+  {
+   "Path": "paths[*].hops[*].type",
+   "Type": "string"
+  },
+  {
+   "Path": "paths[*].mode",
+   "Type": "string"
+  },
+  {
+   "Path": "paths[*].terminal",
+   "Type": "object"
+  },
+  {
+   "Path": "paths[*].terminal.account_id",
+   "Type": "string"
+  },
+  {
+   "Path": "paths[*].terminal.admin_known",
+   "Type": "boolean"
+  },
+  {
+   "Path": "paths[*].terminal.id",
+   "Type": "string"
+  },
+  {
+   "Path": "paths[*].terminal.is_admin",
+   "Type": "boolean"
+  },
+  {
+   "Path": "paths[*].terminal.name",
+   "Type": "string"
+  },
+  {
+   "Path": "paths[*].terminal.type",
+   "Type": "string"
+  },
+  {
+   "Path": "summary_flags",
+   "Type": "object"
+  },
+  {
+   "Path": "summary_flags.cross_account_hops",
+   "Type": "boolean"
+  },
+  {
+   "Path": "summary_flags.internet_reachable",
+   "Type": "boolean"
+  },
+  {
+   "Path": "summary_flags.reaches_admin",
+   "Type": "boolean"
+  },
+  {
+   "Path": "summary_flags.reaches_secrets",
+   "Type": "boolean"
+  },
+  {
+   "Path": "summary_flags.reaches_sensitive_store",
+   "Type": "boolean"
+  },
+  {
+   "Path": "summary_flags.reaches_unconfirmed_admin",
+   "Type": "boolean"
   }
  ],
  "validate_cypher": [

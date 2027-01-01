@@ -30,18 +30,25 @@ func parseCHDSN(dsn string) (*clickhouse.Options, error) {
 		return nil, fmt.Errorf("parseCHDSN: invalid DSN: %w", err)
 	}
 	q := u.Query()
+	hasCompress := q.Has("compress")
 	files, ok := q[chCAFileParam]
-	if !ok {
-		return parseDriverDSN(dsn)
-	}
-	if len(files) != 1 || files[0] == "" {
+	if ok && (len(files) != 1 || files[0] == "") {
 		return nil, fmt.Errorf("parseCHDSN: %s must be given once, with a path", chCAFileParam)
 	}
-	q.Del(chCAFileParam)
-	u.RawQuery = q.Encode()
-	opts, err := parseDriverDSN(u.String())
+	if ok {
+		q.Del(chCAFileParam)
+		u.RawQuery = q.Encode()
+		dsn = u.String()
+	}
+	opts, err := parseDriverDSN(dsn)
 	if err != nil {
 		return nil, err
+	}
+	if !hasCompress && opts.Protocol == clickhouse.Native && opts.Compression == nil {
+		opts.Compression = &clickhouse.Compression{Method: clickhouse.CompressionLZ4}
+	}
+	if !ok {
+		return opts, nil
 	}
 	switch {
 	case opts.TLS == nil:

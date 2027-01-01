@@ -900,6 +900,48 @@ test("sort ranks grouped and singleton cards together across safety tiers", asyn
   expect(before(singleton, grouped)).toBe(true);
 });
 
+test("queue risk counts show unread after an error", async () => {
+  server.use(meHandler("viewer"), http.get("/api/queue", () => HttpResponse.json({ error: "db down" }, { status: 500 })));
+  renderApp("/decisions");
+  expect(await screen.findByRole("button", { name: "All (unread)" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "All (0)" })).not.toBeInTheDocument();
+});
+
+test("the focus banner hides medium and low clusters, retains unscored and can be reversed", async () => {
+  const low = Array.from({ length: 7 }, (_, i) => ({ ...triageItems[2], cluster_key: `low-${i}`, check_id: `low-${i}`, title: `Medium issue ${i}` }));
+  const unknown = { ...triageItems[0], cluster_key: "unknown", check_id: "unknown", title: "Unknown issue", worst_score: 0, worst_band: "" };
+  server.use(meHandler("viewer"), http.get("/api/queue", () => HttpResponse.json({ items: [triageItems[0], ...low, unknown] })));
+  renderApp("/decisions");
+  fireEvent.click(await screen.findByRole("button", { name: /Focus on 1 high-risk \(61\+\) · hide 7 medium\/low/ }));
+  expect(screen.getByText("Ransomware activity")).toBeInTheDocument();
+  expect(screen.getByText("Unknown issue")).toBeInTheDocument();
+  expect(screen.queryByText("Medium issue 0")).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Show all" }));
+  expect(screen.getByText("Medium issue 0")).toBeInTheDocument();
+});
+
+test("campaigns group package clusters, disclose overlaps and expand individual plans", async () => {
+  const items = [
+    { ...triageItems[0], cluster_key: "pkg-1", title: "CVE-2026-1001 in chromium", check_id: "CVE-2026-1001", resources: 4 },
+    { ...triageItems[2], cluster_key: "pkg-2", title: "CVE-2026-1002 in chromium", check_id: "CVE-2026-1002", resources: 3 },
+  ];
+  const spy = vi.fn();
+  window.addEventListener("graph:chat-open", spy);
+  server.use(meHandler("viewer"), http.get("/api/queue", () => HttpResponse.json({ items })), http.get("/api/decisions/summary", () => HttpResponse.json({ total: 0 })));
+  renderApp("/decisions");
+  await screen.findByText("CVE-2026-1001 in chromium");
+  fireEvent.click(screen.getByRole("button", { name: "By campaign" }));
+  const heading = screen.getByRole("heading", { name: "chromium (2 clusters · 7 resource appearances)" });
+  const campaign = heading.closest("section")!;
+  expect(within(campaign).getByText(/may overlap/)).toBeInTheDocument();
+  expect(within(heading.parentElement!).getByText("95 · PAGE")).toBeInTheDocument();
+  fireEvent.click(within(campaign).getByRole("button", { name: "Ask AI" }));
+  expect(spy).toHaveBeenCalled();
+  fireEvent.click(within(campaign).getByText("Show clusters"));
+  expect(await within(campaign).findByText("CVE-2026-1002 in chromium")).toBeInTheDocument();
+  window.removeEventListener("graph:chat-open", spy);
+});
+
 test("risk filters do not show zero counts before the queue has loaded", async () => {
   let release!: () => void;
   const pending = new Promise<void>((resolve) => { release = resolve; });

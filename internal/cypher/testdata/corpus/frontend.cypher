@@ -60,6 +60,9 @@ LIMIT 50
 MATCH (n:Asset {id: '0'})-[r:ConnectedViaSG|ExecutesAs|HasRole|Accesses|DnsPointsTo|ProtectedBy|AllowsFrom|Binds|ExposedToInternet]->(m)
 RETURN n, r, m LIMIT 50
 
+// vulngraph-corpus: frontend/src/routes/FindingDetail.tsx#FindingDetail
+MATCH (a {id: 0}) RETURN a
+
 // vulngraph-corpus: frontend/src/routes/Identity.tsx#overview
 MATCH (src:Asset)-[r:ExecutesAs|HasRole]->(role:IamRole)
 RETURN src, r, role

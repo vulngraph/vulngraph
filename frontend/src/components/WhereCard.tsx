@@ -36,7 +36,7 @@ const ROWS: { key: LineKey; label: string }[] = [
 
 // anchors is true on the full finding page, which has the #blast-radius and
 // #fix sections those links jump to; the slide-over has neither.
-export function WhereCard({ finding: f, className = "", anchors = false }: { finding: FindingContext; className?: string; anchors?: boolean }) {
+export function WhereCard({ finding: f, className = "", anchors = false, isAdmin = false, sharedCaveats = [] }: { finding: FindingContext; className?: string; anchors?: boolean; isAdmin?: boolean; sharedCaveats?: string[] }) {
   const w = f.where;
   if (!w) return null;
   return (
@@ -50,22 +50,23 @@ export function WhereCard({ finding: f, className = "", anchors = false }: { fin
       </div>
       <dl className="grid min-w-0 grid-cols-1 gap-x-3 gap-y-1.5 text-[12px] sm:grid-cols-[7.5rem_minmax(0,1fr)]">
         {ROWS.map(({ key, label }) => (
-          <Row key={key} name={key} label={label} line={w[key]} extra={extraLink(key, f, anchors)} />
+          <Row key={key} name={key} label={label} line={w[key]} sharedCaveats={sharedCaveats} extra={<>{extraLink(key, f, anchors)}{isAdmin && declareLink(key, w[key])}</>} />
         ))}
       </dl>
     </section>
   );
 }
 
-function Row({ name, label, line, extra }: { name: LineKey; label: string; line: FindingWhereLine; extra?: React.ReactNode }) {
+function Row({ name, label, line, extra, sharedCaveats }: { name: LineKey; label: string; line: FindingWhereLine; extra?: React.ReactNode; sharedCaveats: string[] }) {
   const uncertain = line.state === "unknown" || line.state === "possible";
   const tone = RISK_LINES.has(name) || uncertain ? STATE_TONE[line.state] : "";
+  const text = sharedCaveats.reduce((s, caveat) => s.replace(caveat, "see Coverage & assumptions"), line.text);
   return (
     <div className="contents" data-testid={`where-${name}`} data-state={line.state}>
       <dt className="pt-px text-[11px] uppercase tracking-wide text-text-3">{label}</dt>
       <dd className="min-w-0 text-text-2 wrap-anywhere">
         {tone && <span aria-hidden className={`mr-1.5 inline-block h-1.5 w-1.5 rounded-full align-middle ${tone}`} />}
-        <span className={uncertain ? "text-amber" : undefined}>{line.text}</span>
+        <span className={uncertain ? "text-amber" : undefined}>{text}</span>
         {(line.links?.length || extra) ? (
           <span className="ml-1.5 inline-flex max-w-full flex-wrap gap-x-2 gap-y-0.5 align-baseline">
             {line.links?.map((l) => <WhereLinkView key={`${l.kind}-${l.id}`} kind={l.kind} id={l.id} label={l.label} />)}
@@ -75,6 +76,12 @@ function Row({ name, label, line, extra }: { name: LineKey; label: string; line:
       </dd>
     </div>
   );
+}
+
+function declareLink(key: LineKey, line: FindingWhereLine): React.ReactNode {
+  if (line.state !== "unknown" && !/^(none|unowned|not (?:declared|resolved|known))\b/i.test(line.text)) return null;
+  const target = key === "owner" ? ["ownership", "owner"] : key === "origin" ? ["knowledge", "repo"] : key === "environment" ? ["connectors", "env"] : null;
+  return target && <Link to="/settings" search={{ sub: target[0] }} className="text-[11px] text-teal hover:underline">+ Declare {target[1]}</Link>;
 }
 
 // LineLinks renders the "what" line as one link to its page when it has one.

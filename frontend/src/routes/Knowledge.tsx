@@ -10,6 +10,7 @@ import { ContextRepos } from "./KnowledgeRepos";
 import { KnowledgeTransfer } from "./KnowledgeTransfer";
 import { SkillsSection } from "./Skills";
 import { ExpiryPicker } from "../components/SuppressionExpiry";
+import { EstateContextControlRoom } from "../components/EstateContextControlRoom";
 import { expiryAfterDays, expiryBounds, expiryToISO } from "../lib/expiry";
 import { timeAgo } from "../lib/format";
 import {
@@ -50,10 +51,15 @@ export function KnowledgeSection({ initialTab = "declared", onTabChange }: { ini
   };
 
   const [activeTab, setActiveTab] = useState<KnowledgeTab>(() => normalizeTab(initialTab));
+  const [declareRequest, setDeclareRequest] = useState(0);
 
   useEffect(() => {
     setActiveTab(normalizeTab(initialTab));
   }, [initialTab]);
+
+  useEffect(() => {
+    if (declareRequest && activeTab === "declared") document.getElementById("declare-claim")?.scrollIntoView?.({ block: "start" });
+  }, [declareRequest, activeTab]);
 
   const declareFor = (g: NoteGap) => {
     setPrefill((p) => ({ seq: p.seq + 1, form: gapPrefill(g) }));
@@ -63,6 +69,7 @@ export function KnowledgeSection({ initialTab = "declared", onTabChange }: { ini
 
   return (
     <div className="space-y-4">
+      <EstateContextControlRoom onDeclare={() => { setActiveTab("declared"); setDeclareRequest((n) => n + 1); onTabChange?.("declared"); }} />
       {/* Console tabs */}
       <div role="tablist" aria-label="Knowledge & Skills tabs" className="-mx-1 mb-2 flex gap-1 border-b border-border-subtle">
         <button
@@ -136,7 +143,7 @@ export function KnowledgeSection({ initialTab = "declared", onTabChange }: { ini
             </div>
           )}
           {isAdmin && <KnowledgeTransfer />}
-          {isAdmin && <DeclareClaim key={prefill.seq} prefill={prefill.form} />}
+          {isAdmin && <div id="declare-claim"><DeclareClaim key={prefill.seq} prefill={prefill.form} /></div>}
         </div>
       )}
 

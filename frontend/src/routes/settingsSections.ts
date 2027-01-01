@@ -78,7 +78,7 @@ export function resolveSettingsSection(search: Record<string, unknown>): Resolve
   if (key === "skills" || key === "agentskills" || key === "skill") {
     return { id: "knowledge", tab: "skills", title: SETTINGS_SECTIONS.knowledge.title, subtitle: SETTINGS_SECTIONS.knowledge.subtitle };
   }
-  if (key === "knowledge" || key === "agentknowledge") {
+  if (key === "knowledge" || key === "agentknowledge" || key === "context") {
     return { id: "knowledge", tab: explicitTab || "declared", title: SETTINGS_SECTIONS.knowledge.title, subtitle: SETTINGS_SECTIONS.knowledge.subtitle };
   }
   if (key === "proposals" || key === "leads") {

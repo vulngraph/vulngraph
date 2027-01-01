@@ -21,7 +21,7 @@ import {
   useRecentDecisions,
   type DriftEvent,
 } from "../lib/queries";
-import { ErrorNote, Loading, ScoreBadge } from "../components/ui";
+import { ErrorNote, Skeleton, ScoreBadge } from "../components/ui";
 import { ConnectSourceNotice } from "../components/ConnectSourceNotice";
 import { OUTCOME_META } from "../lib/actions";
 import { timeAgo as timeAgoBase, scoreToBand, SCORE_THRESHOLDS } from "../lib/format";
@@ -329,6 +329,7 @@ export function Home() {
           }
           accent={compliance.data && postureParts === "" ? "emerald" : "amber"}
           error={compliance.isError}
+          loading={compliance.isPending}
           errorLabel="Could not load compliance status"
           href="/compliance"
         />
@@ -340,6 +341,7 @@ export function Home() {
           sub={!connectors.data ? undefined : pendingConn > 0 ? connIssues : `synced ${timeAgo(lastSync ?? undefined)}`}
           accent={!connectors.data ? "text" : connFailing > 0 ? "red" : pendingConn > 0 ? "amber" : "emerald"}
           error={connError}
+          loading={connectors.isPending}
           errorLabel="Could not verify connector status"
           href="/settings"
         />
@@ -355,6 +357,7 @@ export function Home() {
           }
           accent="text"
           error={summary.isError}
+          loading={summary.isPending}
           errorLabel="Could not load findings"
           href="/investigate/findings"
           search={findingsListSearch({ band: "monitor" })}
@@ -365,6 +368,7 @@ export function Home() {
           sub={!drift.data ? undefined : exposuresLabel}
           accent={newExposures > 0 ? "red" : "text"}
           error={drift.isError}
+          loading={drift.isPending}
           errorLabel="Could not load drift events"
           href="/investigate/drift"
         />
@@ -373,7 +377,7 @@ export function Home() {
       {/* ── 3. What's new? ── */}
 
       {/* Signals */}
-      {clusters.isLoading && <Loading />}
+      {clusters.isLoading && <div aria-busy="true" aria-label="Loading signals" className="space-y-2"><span className="sr-only">Loading…</span><Skeleton className="h-5 w-32" />{Array.from({ length: 3 }, (_, i) => <Skeleton key={i} className="h-16 w-full" />)}</div>}
       {clusters.isError && <ErrorNote message="Could not load findings." />}
       {topClusters.length > 0 && (
         <section>
@@ -733,9 +737,8 @@ function ActionCard({
         className={`flex items-center gap-4 rounded-xl border px-4 py-4 transition-colors ${failed ? "border-red/30 bg-red/10" : "border-border-subtle"}`}
       >
         <Icon className={`h-5 w-5 shrink-0 ${failed ? "text-red" : "text-text-3"}`} />
-        <span className={`text-[15px] font-medium ${failed ? "text-red" : "text-text-3"}`}>
-          {failed ? errorLabel : "Loading…"}
-        </span>
+        {failed ? <span className="text-[15px] font-medium text-red">{errorLabel}</span> :
+          <span aria-busy="true" aria-label="Loading action" className="min-w-0 flex-1 space-y-2"><span className="sr-only">Loading…</span><Skeleton className="h-6 w-2/3" /><Skeleton className="h-4 w-full" /></span>}
       </Link>
     );
   }
@@ -779,7 +782,7 @@ function LoopLink({ name, fact, href }: { name: string; fact: string; href: stri
 // looks like a query that just hasn't returned yet. A red exclamation reads as
 // "something is wrong" in a way "—" does not.
 function MetricCard({
-  value, label, sub, accent, href, search, error, errorLabel,
+  value, label, sub, accent, href, search, error, errorLabel, loading,
 }: {
   value: string;
   label: string;
@@ -789,6 +792,7 @@ function MetricCard({
   search?: Record<string, string>;
   error?: boolean;
   errorLabel?: string;
+  loading?: boolean;
 }) {
   const effectiveAccent = error ? "red" : accent;
   const valueColor = {
@@ -804,8 +808,8 @@ function MetricCard({
       {/* Left accent bar */}
       <div className={`absolute bottom-3 left-0 top-3 w-0.5 rounded-full ${accentBg} opacity-70`} />
       <div className="pl-3">
-        <div className={`font-display text-2xl font-semibold leading-none tabular-nums ${valueColor}`}>
-          {error ? "!" : value}
+        <div className={`font-display text-2xl font-semibold leading-none tabular-nums ${valueColor}`} aria-busy={loading || undefined}>
+          {loading ? <><span className="sr-only">Loading…</span><Skeleton className="h-6 w-16" /></> : error ? "!" : value}
         </div>
         <div className="mt-1.5 text-[13px] leading-snug text-text-2">{label}</div>
         {(error || sub) && (

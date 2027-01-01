@@ -1,4 +1,4 @@
-import { http, HttpResponse } from "msw";
+import { delay, http, HttpResponse } from "msw";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { expect, test } from "vitest";
 import { server } from "../test/setup";
@@ -57,6 +57,26 @@ function serve(list: (url: URL) => Record<string, unknown>) {
     http.get("/api/assets", ({ request }) => HttpResponse.json(list(new URL(request.url)))),
   );
 }
+
+test("keyboard navigation highlights and opens an asset", async () => {
+  serve(() => ({ items: [ec2, { ...ec2, id: "asset-two", name: "other asset" }] }));
+  renderApp("/investigate/assets");
+  const first = (await screen.findByText("web")).closest("tr")!;
+  const second = screen.getByText("other asset").closest("tr")!;
+  fireEvent.keyDown(document.body, { key: "j" });
+  expect(first).toHaveClass("ring-1");
+  fireEvent.keyDown(document.body, { key: "j" });
+  expect(second).toHaveClass("ring-1");
+  fireEvent.keyDown(document.body, { key: "Enter" });
+  expect(await screen.findByRole("dialog")).toBeInTheDocument();
+});
+
+test("shows table skeletons while assets load", async () => {
+  server.use(meHandler("viewer"), http.get("/api/assets", async () => { await delay(200); return HttpResponse.json({ items: [ec2] }); }));
+  renderApp("/investigate/assets");
+  expect(await screen.findByLabelText("Loading assets")).toHaveAttribute("aria-busy", "true");
+  expect(await screen.findByText("web")).toBeInTheDocument();
+});
 
 test("the page opens on cloud resources, defines each kind, and switches kind", async () => {
   const kinds: string[] = [];

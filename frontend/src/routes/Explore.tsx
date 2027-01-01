@@ -16,6 +16,7 @@ import { SavedDetections } from "../components/SavedDetections";
 import { CypherEditor, type HistoryEntry } from "../components/CypherEditor";
 import { type SavedQuery } from "../components/SaveQueryDialog";
 import { CYPHER_EXAMPLES, missingConnector, type CypherExample } from "../lib/queryLibrary";
+import { searchQueryLibrary } from "../lib/searchQueryLibrary";
 import { graphReadRetry } from "../lib/queryClient";
 import { GraphRetrying } from "../components/GraphRetrying";
 
@@ -42,11 +43,6 @@ const CATEGORY_ACCENT: Record<string, { badge: string; active: string; label: st
 // One focused surface: ask in plain English or write Cypher, see the result as
 // an interactive graph. The query library provides starter queries; saved
 // queries persist in localStorage.
-
-const EXAMPLE_GROUPS = CYPHER_EXAMPLES.reduce<Record<string, typeof CYPHER_EXAMPLES>>((m, ex) => {
-  (m[ex.category] ??= []).push(ex);
-  return m;
-}, {});
 
 // The always-visible starter row — the full library collapses behind a
 // disclosure so results aren't pushed ~2000px below the fold.
@@ -160,6 +156,12 @@ export function Explore() {
   const [query, setQuery] = useState(DEFAULT_QUERY);
   const [activeChipId, setActiveChipId] = useState<string | null>(null);
   const [libraryOpen, setLibraryOpen] = useState(false);
+  const [librarySearch, setLibrarySearch] = useState("");
+  const libraryMatches = useMemo(() => searchQueryLibrary(librarySearch), [librarySearch]);
+  const libraryGroups = useMemo(() => libraryMatches.reduce<Record<string, CypherExample[]>>((groups, ex) => {
+    (groups[ex.category] ??= []).push(ex);
+    return groups;
+  }, {}), [libraryMatches]);
   const [result, setResult] = useState<CypherResult | undefined>(undefined);
   const [saved, setSaved] = useState<SavedQuery[]>(loadSaved);
   const [history, setHistory] = useState<HistoryEntry[]>(loadHistory);
@@ -350,14 +352,27 @@ export function Explore() {
             </button>
           ))}
           <button
-            onClick={() => setLibraryOpen((o) => !o)}
+            onClick={() => {
+              if (libraryOpen) setLibrarySearch("");
+              setLibraryOpen((o) => !o);
+            }}
             aria-expanded={libraryOpen}
             className="text-[12px] text-teal hover:underline"
           >
             {libraryOpen ? "▴ Hide library" : `Browse all ${CYPHER_EXAMPLES.length} queries ▾`}
           </button>
         </div>
-        {libraryOpen && Object.entries(EXAMPLE_GROUPS).map(([cat, exs]) => {
+        {libraryOpen && (
+          <div className="flex flex-wrap items-center gap-3">
+            <input aria-label="Filter graph queries" value={librarySearch} onChange={(e) => setLibrarySearch(e.target.value)}
+              onKeyDown={(e) => { if (e.key === "Escape") setLibrarySearch(""); }}
+              placeholder="Filter queries…" className="rounded border border-border-subtle bg-bg px-3 py-1.5 text-sm text-text outline-none focus:border-teal" />
+            {librarySearch && <button type="button" aria-label="Clear query filter" onClick={() => setLibrarySearch("")} className="text-text-3 hover:text-text">×</button>}
+            <span className="text-[11px] text-text-3" role="status">{libraryMatches.length} of {CYPHER_EXAMPLES.length} queries</span>
+            {libraryMatches.length === 0 && <span className="text-[11px] text-text-3">No queries match.</span>}
+          </div>
+        )}
+        {libraryOpen && Object.entries(libraryGroups).map(([cat, exs]) => {
           const accent = CATEGORY_ACCENT[cat] ?? CATEGORY_ACCENT.__default;
           return (
             <div key={cat}>

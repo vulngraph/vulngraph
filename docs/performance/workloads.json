@@ -5763,10 +5763,14 @@
       "status": "unmeasured",
       "entries": [
         "mcp:add_note",
+        "mcp:check_assertions",
+        "mcp:diff_scope",
         "mcp:get_alert_context",
         "mcp:get_asset_context",
         "mcp:get_asset_summary",
         "mcp:get_compliance",
+        "mcp:get_context_bundle",
+        "mcp:get_context_coverage",
         "mcp:get_cost_security_anomalies",
         "mcp:get_cost_summary",
         "mcp:get_decision_execution_audit",
@@ -5810,7 +5814,8 @@
         "mcp:list_drift_mutes",
         "mcp:mute_drift",
         "mcp:summarize_drift",
-        "mcp:unmute_drift"
+        "mcp:unmute_drift",
+        "mcp:trace_paths"
       ],
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
     },
@@ -6693,6 +6698,14 @@
       "entries": [
         "module:internal/app/mcp/annotations.go",
         "module:internal/app/mcp/args_check.go",
+        "module:internal/app/mcp/context_resolve.go",
+        "module:internal/app/mcp/context_scope.go",
+        "module:internal/app/mcp/profiles.go",
+        "module:internal/app/mcp/tools_context_assertions.go",
+        "module:internal/app/mcp/tools_context_bundle.go",
+        "module:internal/app/mcp/tools_context_coverage.go",
+        "module:internal/app/mcp/tools_context_diff.go",
+        "module:internal/app/mcp/tools_context_paths.go",
         "module:internal/app/mcp/limits.go",
         "module:internal/app/mcp/live_arn.go",
         "module:internal/app/mcp/live_aws.go",

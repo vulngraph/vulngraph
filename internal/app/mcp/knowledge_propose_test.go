@@ -167,6 +167,24 @@ func TestProposeKnowledge_StoresALead(t *testing.T) {
 	require.LessOrEqual(t, int64(n.ExpiresAt.Sub(n.CreatedAt)), int64(note.AgentMaxExpiry))
 }
 
+func TestProposeKnowledge_RepoAndEstate(t *testing.T) {
+	for _, subject := range []struct{ kind, id string }{{"repo", "acme/infra"}, {"estate", "estate"}} {
+		t.Run(subject.kind, func(t *testing.T) {
+			s := newScenario(t)
+			args := `{"relation":"ground_rule","subject_kind":"` + subject.kind + `","subject_id":"` + subject.id + `","value":{"text":"two reviewers"},"evidence":[{"kind":"asset","id":"a-1"}]}`
+			resp := s.propose(agentCtx("scoped", "u-s", "111"), args)
+			require.NotNil(t, resp.Error)
+			require.Equal(t, codeInvalidParams, resp.Error.Code)
+			require.Contains(t, resp.Error.Message, "not found among what this credential may see")
+			require.Empty(t, s.repo.rows)
+			id := s.mustPropose(agentCtx("unlimited", "u-a"), args)
+			require.Equal(t, note.StatusProposed, s.repo.rows[id].Status)
+			_, other := s.search(agentCtx("other", "u-b"), `{}`)
+			require.Empty(t, other["claims"])
+		})
+	}
+}
+
 // A proposal nobody accepted is never served to a credential that did not make it.
 func TestUnacceptedProposalsAreNeverServedToAnotherCredential(t *testing.T) {
 	s := newScenario(t)

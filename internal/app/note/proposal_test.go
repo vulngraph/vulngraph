@@ -127,9 +127,6 @@ func TestPropose_RefusesWhatIsNotAProposal(t *testing.T) {
 	}{
 		{"a plain note", with(func(p *Proposal) { p.Relation = RelationNote }), "claim relation"},
 		{"an unknown relation", with(func(p *Proposal) { p.Relation = "owner" }), "relation must be"},
-		{"the estate", with(func(p *Proposal) {
-			p.Relation, p.Value, p.SubjectKind, p.SubjectID = RelationGroundRule, json.RawMessage(`{"text":"x"}`), SubjectEstate, EstateSubjectID
-		}), "asset or account"},
 		{"a finding", with(func(p *Proposal) { p.SubjectKind = SubjectFinding }), "cannot attach"},
 		{"a bad value", with(func(p *Proposal) { p.Value = json.RawMessage(`{"repo":"x"}`) }), "owner/name"},
 		{"no evidence", with(func(p *Proposal) { p.Evidence = nil }), "1 to 5 references"},

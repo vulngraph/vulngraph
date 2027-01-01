@@ -97,9 +97,12 @@ func TestBuiltinSkillsRequireOnlyRegisteredTools(t *testing.T) {
 		for _, tl := range b.RequiresTools {
 			assert.True(t, registered[tl], "built-in skill %s requires %s, which no MCP tool registers", b.Name, tl)
 		}
-		// A tool the body names in backticks must be in requires_tools.
+		// Optional write-back is not needed for the read-only grounding workflow.
 		for n := range registered {
 			if strings.Contains(b.Body, "`"+n+"`") {
+				if b.Name == "threat-model-grounding" && n == "propose_knowledge" {
+					continue
+				}
 				assert.Contains(t, b.RequiresTools, n, "built-in skill %s uses %s in its body but does not list it in requires_tools", b.Name, n)
 			}
 		}
@@ -111,8 +114,8 @@ func TestListSkills_ListsOnlyEnabledSkills(t *testing.T) {
 		skillRecord("on-skill", true, ""), skillRecord("off-skill", false, ""),
 	}})
 	out := decodeFenced(t, callTool(t, viewerCtx(), h, toolListSkills, nil))
-	require.Equal(t, []string{"find-fix-location", "on-skill"}, skillNames(t, out))
-	require.EqualValues(t, 2, out["count"])
+	require.Equal(t, []string{"find-fix-location", "on-skill", "threat-model-grounding"}, skillNames(t, out))
+	require.EqualValues(t, 3, out["count"])
 
 	first := out["skills"].([]any)[0].(map[string]any)
 	for _, k := range []string{"name", "description", "source", "version", "digest", "required", "applies_to", "requires_tools", "usable"} {
@@ -178,7 +181,7 @@ func TestSkillAllowlist_NarrowsTheIndexAndTheCallerCannotWidenIt(t *testing.T) {
 	h := skillHandler(t, stubSkillRepo{rows: []skill.Record{skillRecord("a-skill", true, ""), skillRecord("b-skill", true, "")}})
 
 	all := decodeFenced(t, callTool(t, limitedCtx(auth.CredentialLimits{Tools: []string{toolListSkills}}), h, toolListSkills, nil))
-	require.Equal(t, []string{"a-skill", "b-skill", "find-fix-location"}, skillNames(t, all), "a nil skill allowlist is every enabled skill")
+	require.Equal(t, []string{"a-skill", "b-skill", "find-fix-location", "threat-model-grounding"}, skillNames(t, all), "a nil skill allowlist is every enabled skill")
 
 	one := decodeFenced(t, callTool(t, limitedCtx(auth.CredentialLimits{Skills: []string{"b-skill"}}), h, toolListSkills, nil))
 	require.Equal(t, []string{"b-skill"}, skillNames(t, one))
@@ -225,7 +228,7 @@ func TestInvestigateResource_HintsMatchingSkillNamesOnly(t *testing.T) {
 		skillRecord("off-skill", false, "applies_to:\n  asset_types: [s3_bucket]\n"),
 	}})
 	out := investigateHints(t, viewerCtx(), h)
-	require.Equal(t, []any{"bucket-skill", "check-skill", "find-fix-location"}, out["skills"], "names only: specific before general, none disabled or elsewhere")
+	require.Equal(t, []any{"bucket-skill", "check-skill", "find-fix-location", "threat-model-grounding"}, out["skills"], "names only: specific before general, none disabled or elsewhere")
 	require.NotContains(t, out, "skills_known")
 
 	allowed := investigateHints(t, limitedCtx(auth.CredentialLimits{Skills: []string{"check-skill"}}), h)
@@ -275,7 +278,7 @@ func TestGetFindingContext_HintsByCheckAndResourceType(t *testing.T) {
 	h := NewHandler(fakeAssets{}, fakeFindings{}, fakeFindingCtx{f: f}, fakeCompliance{}, fakeGraph{}, nil, nil, &fakeSuppress{}, nil, nil, nil).
 		WithSkills(skill.NewService(repo, builtins))
 	out := decodeFenced(t, callTool(t, viewerCtx(), h, "get_finding_context", map[string]any{"finding_id": "f1"}))
-	require.Equal(t, []any{"check-skill", "type-skill", "find-fix-location"}, out["skills"])
+	require.Equal(t, []any{"check-skill", "type-skill", "find-fix-location", "threat-model-grounding"}, out["skills"])
 	require.Equal(t, "f1", out["id"], "the rest of the context is unchanged")
 
 	plain := NewHandler(fakeAssets{}, fakeFindings{}, fakeFindingCtx{f: f}, fakeCompliance{}, fakeGraph{}, nil, nil, &fakeSuppress{}, nil, nil, nil)

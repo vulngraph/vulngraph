@@ -126,6 +126,9 @@ sites:
   "internal/app/mcp/tools_cloud.go const maxTrailLimit": {reason: unreviewed, proposed: true}
   "internal/app/mcp/tools_decisions.go const defaultDecisionsLimit": {reason: unreviewed, proposed: true}
   "internal/app/mcp/tools_decisions.go const defaultQueueLimit": {reason: unreviewed, proposed: true}
+  "internal/app/mcp/context_resolve.go slice Handler.resolveContextScope out.Assets[:maxAssets]": {reason: unreviewed, proposed: true}
+  "internal/app/mcp/tools_context_bundle.go slice Handler.bundleFindings out.ActiveRisk.TopFindings[:max]": {reason: unreviewed, proposed: true}
+  "internal/app/mcp/tools_context_bundle.go slice Handler.contextBundle candidates[:maxAssets]": {reason: unreviewed, proposed: true}
   "internal/app/mcp/tools_finding_context.go slice boundBlastGraph b.GraphAssets[:maxContextGraphAssets]": {reason: unreviewed, proposed: true}
   "internal/app/mcp/tools_finding_context.go slice newFindingContextResult out.CodeLinks[:maxContextCodeLinks]": {reason: unreviewed, proposed: true}
   "internal/app/mcp/tools_finding_context.go slice newFindingContextResult out.Notes[:maxContextNotes]": {reason: unreviewed, proposed: true}

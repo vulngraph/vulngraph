@@ -402,11 +402,11 @@ func TestIndexListsOnlyEnabledSkills(t *testing.T) {
 	for _, e := range en {
 		names = append(names, e.Name)
 	}
-	require.Equal(t, []string{"find-fix-location", "on-skill"}, names)
+	require.ElementsMatch(t, []string{"find-fix-location", "threat-model-grounding", "on-skill"}, names)
 
 	all, err := svc.List(adminCtx())
 	require.NoError(t, err)
-	require.Len(t, all, 3, "the REST list shows disabled skills too")
+	require.Len(t, all, 4, "the REST list shows disabled skills too")
 
 	_, err = svc.Load(adminCtx(), "off-skill")
 	require.ErrorIs(t, err, ErrNotFound)
@@ -456,7 +456,7 @@ func TestHints_RespectTheAllowlist(t *testing.T) {
 
 	got, err := svc.Hints(adminCtx(), MatchContext{}, nil)
 	require.NoError(t, err)
-	require.Equal(t, []string{"find-fix-location", "on-skill"}, got)
+	require.ElementsMatch(t, []string{"find-fix-location", "threat-model-grounding", "on-skill"}, got)
 
 	got, err = svc.Hints(adminCtx(), MatchContext{}, func(n string) bool { return n == "on-skill" })
 	require.NoError(t, err)

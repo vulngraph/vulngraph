@@ -44,6 +44,14 @@ func (w *ImageVulnWorker) pruneOrphaned(ctx context.Context, images []asset.Asse
 	if len(digests) == 0 {
 		return
 	}
+	if w.extractCache != nil {
+		pruned, err := w.extractCache.PruneOrphaned(ctx, digests, time.Now().Add(-imageRescanAfter))
+		if err != nil {
+			logger.Warn().Err(err).Msg("imagevuln: failed to prune orphaned extracted inventories")
+		} else if pruned > 0 {
+			logger.Info().Int64("pruned", pruned).Msg("imagevuln: pruned orphaned extracted inventories")
+		}
+	}
 	pruned, err := w.cursor.PruneOrphaned(ctx, digests, time.Now().Add(-imageRescanAfter))
 	if err != nil {
 		logger.Warn().Err(err).Msg("imagevuln: failed to prune orphaned image-scan cursor rows")

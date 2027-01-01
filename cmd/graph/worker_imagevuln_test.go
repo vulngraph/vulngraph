@@ -54,11 +54,11 @@ func TestImageVulnSource_InvalidAllowListStopsTheWorker(t *testing.T) {
 	getenv := func(k string) string { return env[k] }
 	feeds, err := jobs.FeedsFromEnv(getenv)
 	require.NoError(t, err)
-	_, err = imageVulnSource(t.Context(), getenv, feeds, nil)
+	_, err = imageVulnSource(t.Context(), getenv, feeds, nil, nil)
 	require.ErrorContains(t, err, "IMAGE_REGISTRY_ALLOW_PRIVATE")
 
 	env["IMAGE_REGISTRY_ALLOW_PRIVATE"] = "10.20.0.0/16"
-	scanner, err := imageVulnSource(t.Context(), getenv, feeds, nil)
+	scanner, err := imageVulnSource(t.Context(), getenv, feeds, nil, nil)
 	require.NoError(t, err)
 	require.NotNil(t, scanner)
 }

@@ -515,7 +515,7 @@ func worker(ctx context.Context, getenv func(string) string) error {
 	// Image-vuln scanner — gives container_image assets a CVE axis so an
 	// exposed pod running a KEV image CVE can reach must_fix. CVE matching
 	// reuses the OSV feed. On by default via the registry-pull source.
-	imageVulnScanner, err := imageVulnSource(ctx, getenv, feeds, connectorSvc)
+	imageVulnScanner, err := imageVulnSource(ctx, getenv, feeds, connectorSvc, jobs.NewPGImageExtractCache(pool))
 	if err != nil {
 		return fmt.Errorf("worker: %w", err)
 	}

@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -27,6 +28,36 @@ import (
 	"github.com/vulngraph/vulngraph/internal/scanner/pkginventory"
 	"github.com/vulngraph/vulngraph/pkg/safenet"
 )
+
+type errorAtEOFReader struct{ io.Reader }
+
+func (r errorAtEOFReader) Read(p []byte) (int, error) {
+	n, err := r.Reader.Read(p)
+	if errors.Is(err, io.EOF) {
+		return n, errors.New("layer digest mismatch")
+	}
+	return n, err
+}
+
+type errorAtEOFLayer struct{ v1.Layer }
+
+func (l errorAtEOFLayer) Compressed() (io.ReadCloser, error) {
+	r, err := l.Layer.Compressed()
+	if err != nil {
+		return nil, err
+	}
+	return struct {
+		io.Reader
+		io.Closer
+	}{errorAtEOFReader{r}, r}, nil
+}
+
+func TestLayerMustReachVerifiedEOF(t *testing.T) {
+	layer := errorAtEOFLayer{layerOf(t, 0, reg("etc/os-release", 0o644, "ID=debian\n"))}
+	w := (RegistryImageSource{}).newManifestWalk()
+	_, err := w.readLayer(layer, 1<<20)
+	require.ErrorContains(t, err, "layer digest mismatch")
+}
 
 // loopbackTransport is the guarded registry transport with loopback allowed,
 // which the in-process test registry needs — and nothing else.

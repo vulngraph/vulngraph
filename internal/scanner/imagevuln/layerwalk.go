@@ -221,7 +221,14 @@ func (w *manifestWalk) readLayer(layer v1.Layer, budget int64) (int64, error) {
 		return 0, fmt.Errorf("open layer: %w", err)
 	}
 	defer func() { _ = rc.Close() }()
-	return w.readStream(rc, budget)
+	n, err := w.readStream(rc, budget)
+	if err != nil {
+		return n, err
+	}
+	if err := rc.verify(budget); err != nil {
+		return n, fmt.Errorf("verify layer: %w", err)
+	}
+	return n, nil
 }
 
 // readStream reads one layer's uncompressed tar stream.
@@ -245,6 +252,12 @@ func (w *manifestWalk) readStream(r io.Reader, budget int64) (int64, error) {
 				return counted.n, errStreamBudget
 			}
 			if errors.Is(err, io.EOF) {
+				if _, err := io.Copy(io.Discard, counted); err != nil {
+					return counted.n, fmt.Errorf("read layer trailer: %w", err)
+				}
+				if counted.exceeded {
+					return counted.n, errStreamBudget
+				}
 				return counted.n, nil
 			}
 			return counted.n, fmt.Errorf("corrupt layer: %w", err)
@@ -576,42 +589,54 @@ var (
 // Uncompressed it decides the compression from the blob's first bytes, not its
 // media type, which registries do not enforce; unlike it, zstd is decoded with a
 // capped window and one goroutine.
-func openLayer(layer v1.Layer) (io.ReadCloser, error) {
+func openLayer(layer v1.Layer) (readCloser, error) {
 	rc, err := layer.Compressed()
 	if err != nil {
-		return nil, err
+		return readCloser{}, err
 	}
 	br := bufio.NewReader(rc)
 	head, err := br.Peek(len(zstdMagic))
 	if err != nil && !errors.Is(err, io.EOF) {
 		_ = rc.Close()
-		return nil, err
+		return readCloser{}, err
 	}
 	switch {
 	case bytes.HasPrefix(head, gzipMagic):
 		gz, err := gzip.NewReader(br)
 		if err != nil {
 			_ = rc.Close()
-			return nil, err
+			return readCloser{}, err
 		}
-		return readCloser{Reader: gz, close: func() error { _ = gz.Close(); return rc.Close() }}, nil
+		return readCloser{Reader: gz, compressed: br, close: func() error { _ = gz.Close(); return rc.Close() }}, nil
 	case bytes.HasPrefix(head, zstdMagic):
 		dec, err := zstd.NewReader(br, zstd.WithDecoderMaxWindow(maxZstdWindow), zstd.WithDecoderConcurrency(1))
 		if err != nil {
 			_ = rc.Close()
-			return nil, err
+			return readCloser{}, err
 		}
-		return readCloser{Reader: dec, close: func() error { dec.Close(); return rc.Close() }}, nil
+		return readCloser{Reader: dec, compressed: br, close: func() error { dec.Close(); return rc.Close() }}, nil
 	}
-	return readCloser{Reader: br, close: rc.Close}, nil
+	return readCloser{Reader: br, compressed: br, close: rc.Close}, nil
 }
 
 type readCloser struct {
 	io.Reader
-	close func() error
+	compressed io.Reader
+	close      func() error
 }
 
 func (r readCloser) Close() error { return r.close() }
+
+func (r readCloser) verify(budget int64) error {
+	n, err := io.Copy(io.Discard, io.LimitReader(r.compressed, budget+1))
+	if err != nil {
+		return err
+	}
+	if n > budget {
+		return errStreamBudget
+	}
+	return nil
+}
 
 // normalizeTarPath makes an archive path comparable to the fs.FS-relative paths the
 // parsers use: image tars vary between "var/lib/dpkg/status", "./var/lib/…" and

@@ -10,6 +10,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/explore"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
+	"github.com/vulngraph/vulngraph/internal/graphschema"
 )
 
 var assertionChecks = []string{"not_internet_exposed", "not_admin", "no_privilege_escalation", "sensitive_stores_encrypted", "no_kev_findings", "no_must_fix_findings", "has_declared_owner", "oidc_subject_constrained"}
@@ -48,6 +49,10 @@ func (h *Handler) registerCheckAssertions() {
 type assertionInput struct {
 	id, check string
 	scope     contextScope
+}
+
+func isPureAccountScope(s contextScope) bool {
+	return s.AccountID != "" && s.Repo == "" && s.Service == "" && s.Environment == "" && s.Owner == "" && s.Tag == "" && len(s.AssetIDs) == 0 && len(s.Paths) == 0
 }
 
 func (h *Handler) checkAssertions(ctx context.Context, args map[string]any) (any, error) {
@@ -100,8 +105,11 @@ func (h *Handler) checkAssertions(ctx context.Context, args map[string]any) (any
 	out := assertionsResult{Honesty: assertionsHonesty{GraphAvailable: h.cypher != nil, Warnings: []string{}, SnapshotAt: time.Now().UTC()}, Summary: assertionsSummary{Total: len(inputs)}, Results: []assertionResult{}}
 	for _, in := range inputs {
 		r := assertionResult{ID: in.id, Check: in.check, Verdict: "unknown", Evidence: []string{}, CoverageGaps: []string{}}
-		scope, e := h.resolveContextScope(ctx, in.scope, 100)
-		if e != nil {
+		if isPureAccountScope(in.scope) && slices.Contains([]string{"not_admin", "no_privilege_escalation", "sensitive_stores_encrypted", "not_internet_exposed", "no_kev_findings", "no_must_fix_findings"}, in.check) {
+			if h.assertAccount(ctx, in.scope.AccountID, &r) {
+				out.Honesty.Evaluated++
+			}
+		} else if scope, e := h.resolveContextScope(ctx, in.scope, 100); e != nil {
 			r.Reason = "scope resolution failed"
 		} else if !scope.Known {
 			r.Reason = "scope resolution incomplete"
@@ -132,6 +140,259 @@ func (h *Handler) checkAssertions(ctx context.Context, args map[string]any) (any
 		out.Results = append(out.Results, r)
 	}
 	return out, nil
+}
+
+// assertAccount checks the inventory exists before accepting absence in any
+// other source. The inventory page is a probe, not the set being evaluated.
+func (h *Handler) assertAccount(ctx context.Context, account string, r *assertionResult) bool {
+	if h.assets == nil || !inScope(ctx, account) {
+		r.Reason = "account inventory unavailable"
+		return false
+	}
+	as, err := h.assets.List(ctx, asset.Filter{AccountID: account, AccountIn: scopeAccounts(ctx), Limit: 1})
+	if err != nil {
+		r.Reason = "account inventory read failed"
+		return false
+	}
+	found := false
+	for _, a := range as {
+		if a.AccountID == account && inScope(ctx, a.AccountID) {
+			found = true
+			break
+		}
+	}
+	if !found {
+		r.Reason = "scope matched 0 assets — cannot assert pass on empty scope"
+		return false
+	}
+	if r.Check == "no_kev_findings" || r.Check == "no_must_fix_findings" {
+		h.assertAccountFindings(ctx, account, r)
+		return true
+	}
+	lit, err := cypherLiteral(account)
+	if err != nil {
+		r.Reason = "invalid graph selector"
+		return true
+	}
+	switch r.Check {
+	case "not_admin", "no_privilege_escalation":
+		h.assertAccountRoles(ctx, lit, account, r)
+	case "sensitive_stores_encrypted":
+		h.assertAccountStores(ctx, lit, r)
+	case "not_internet_exposed":
+		h.assertAccountExposure(ctx, lit, account, r)
+	}
+	return true
+}
+
+func (h *Handler) assertionAccountQuery(ctx context.Context, q string) (explore.Result, bool) {
+	if h.cypher == nil {
+		return explore.Result{}, false
+	}
+	res, err := h.cypher.RunCypher(ctx, q+" LIMIT 200", 200, 200)
+	return res, err == nil && !res.Truncated && res.ResultRows != nil && *res.ResultRows < 200 && len(res.Rows) == *res.ResultRows && len(res.Rows) < 200 && len(res.Nodes) < 200
+}
+
+func (h *Handler) assertAccountRoles(ctx context.Context, lit, account string, r *assertionResult) {
+	assertionPass(r, "no matching privileged roles observed")
+	q := "MATCH (r:IamRole) WHERE r.account_id = " + lit + " RETURN r.id AS id, r.account_id AS account_id, r.is_admin AS is_admin, r.admin_known AS admin_known, r.admin_unless_scp AS admin_unless_scp, r.privesc_count AS privesc_count"
+	res, complete := h.assertionAccountQuery(ctx, q)
+	if len(res.Rows) == 0 && complete {
+		r.Reason = "0 IAM roles in account"
+	}
+	for _, row := range res.Rows {
+		if assertionText(row["account_id"]) != account {
+			assertionUnknown(r, "role account is unavailable or mismatched")
+			continue
+		}
+		id := assertionText(row["id"])
+		admin, adminOK := assertionFlag(row, "is_admin")
+		known, knownOK := assertionFlag(row, "admin_known")
+		scp, scpOK := assertionFlag(row, "admin_unless_scp")
+		count, countOK := assertionFlag(row, "privesc_count")
+		if r.Check == "not_admin" && adminOK && admin == 1 && knownOK && known == 1 && scpOK && scp == 0 {
+			assertionFail(r, "admin role observed", id)
+		}
+		if r.Check == "no_privilege_escalation" && countOK && count > 0 {
+			assertionFail(r, "role has privilege escalation findings", id)
+		}
+		if !knownOK || known != 1 || !scpOK || scp != 0 || (r.Check == "not_admin" && !adminOK) || (r.Check == "no_privilege_escalation" && !countOK) {
+			assertionUnknown(r, "role privilege status is unknown")
+		}
+	}
+	if !complete {
+		assertionUnknown(r, "role graph data unavailable or truncated")
+	}
+	if r.Check == "no_privilege_escalation" {
+		res, complete = h.assertionAccountQuery(ctx, "MATCH (r:IamRole)-[:CanEscalateTo]->(t:IamRole) WHERE r.account_id = "+lit+" RETURN r.id AS id, r.account_id AS account_id")
+		for _, row := range res.Rows {
+			if assertionText(row["account_id"]) == account {
+				assertionFail(r, "privilege escalation edge observed", assertionText(row["id"]))
+			} else {
+				assertionUnknown(r, "role account is unavailable or mismatched")
+			}
+		}
+		if !complete {
+			assertionUnknown(r, "privilege escalation graph data unavailable or truncated")
+		}
+	}
+}
+
+func (h *Handler) assertAccountStores(ctx context.Context, lit string, r *assertionResult) {
+	assertionPass(r, "all observed sensitive stores are encrypted")
+	res, complete := h.assertionAccountQuery(ctx, "MATCH (a:Asset)-[:ContainsData]->(d:DataClass) WHERE a.account_id = "+lit+" RETURN a.id AS id, a.encrypted AS encrypted")
+	for _, row := range res.Rows {
+		n, ok := assertionFlag(row, "encrypted")
+		if ok && n == 0 {
+			assertionFail(r, "sensitive store is not encrypted", assertionText(row["id"]))
+		} else if !ok || n != 1 {
+			assertionUnknown(r, "sensitive store encryption is unknown")
+		}
+	}
+	if !complete {
+		assertionUnknown(r, "sensitive store graph data unavailable or truncated")
+	}
+}
+
+func (h *Handler) assertAccountExposure(ctx context.Context, lit, account string, r *assertionResult) {
+	assertionPass(r, "no internet exposure observed")
+	if h.clusterCoverage == nil {
+		r.CoverageGaps = append(r.CoverageGaps, asset.ClusterCoverageUnreadGap)
+	} else if report, err := h.clusterCoverage.ClusterCoverage(ctx); err != nil {
+		r.CoverageGaps = append(r.CoverageGaps, asset.ClusterCoverageUnreadGap)
+	} else {
+		if report.Truncated {
+			r.CoverageGaps = append(r.CoverageGaps, "Kubernetes cluster coverage is truncated")
+		}
+		for _, c := range report.Clusters {
+			if c.AccountID == account && inScope(ctx, c.AccountID) && !c.Covered() {
+				id := c.ClusterID
+				if id == "" {
+					id = c.Name
+				}
+				r.CoverageGaps = append(r.CoverageGaps, "uncovered Kubernetes cluster: "+id)
+			}
+		}
+	}
+	for _, q := range []string{
+		"MATCH (a:Asset)-[:ExposedToInternet]->(i:Asset) WHERE a.account_id = " + lit + " AND i.id = 'internet' RETURN a.id AS id",
+		"MATCH (a:K8sWorkload)-[:ExposedToInternetK8sWorkload]->(i:Asset) WHERE a.account_id = " + lit + " AND i.id = 'internet' RETURN a.id AS id",
+	} {
+		res, complete := h.assertionAccountQuery(ctx, q)
+		for _, row := range res.Rows {
+			assertionFail(r, "internet exposure edge observed", assertionText(row["id"]))
+		}
+		if !complete {
+			assertionUnknown(r, "exposure graph data unavailable or truncated")
+		}
+	}
+	h.assertAccountExposureAssets(ctx, lit, account, r)
+	if len(r.CoverageGaps) > 0 {
+		assertionUnknown(r, "Kubernetes coverage is incomplete")
+	}
+}
+
+// Edges alone do not cover public IPs, possible exposure or assets absent from
+// the graph. Walk the bounded inventory and cross-check the graph's flags too.
+func (h *Handler) assertAccountExposureAssets(ctx context.Context, lit, account string, r *assertionResult) {
+	seen := map[string]bool{}
+	queries := []string{
+		"MATCH (a:Asset) WHERE a.account_id = " + lit + " RETURN a.id AS id, a.exposed AS exposed, a.public AS public, a.public_tier AS public_tier",
+		"MATCH (a:K8sWorkload) WHERE a.account_id = " + lit + " RETURN a.id AS id, a.exposed AS exposed",
+		"MATCH (a:IamRole) WHERE a.account_id = " + lit + " RETURN a.id AS id, a.exposed AS exposed",
+	}
+	for i, q := range queries {
+		res, complete := h.assertionAccountQuery(ctx, q)
+		for _, row := range res.Rows {
+			id := assertionText(row["id"])
+			seen[id] = true
+			ex, exOK := assertionFlag(row, "exposed")
+			if i > 0 {
+				if ex == 1 {
+					assertionFail(r, "confirmed public exposure", id)
+				} else if !exOK {
+					assertionUnknown(r, "public exposure not fully measured")
+				}
+				continue
+			}
+			pub, _ := assertionFlag(row, "public")
+			tier, ok := assertionFlag(row, "public_tier")
+			if ex == 1 || pub == 1 || tier == 1 || tier == 2 {
+				assertionFail(r, "confirmed or possible public exposure", id)
+			} else if !exOK || !ok || tier == 3 {
+				assertionUnknown(r, "public exposure not fully measured")
+			}
+		}
+		if !complete {
+			assertionUnknown(r, "exposure graph data unavailable or truncated")
+		}
+	}
+	f := asset.Filter{AccountID: account, AccountIn: scopeAccounts(ctx), Limit: 100}
+	for page := 0; page < 10; page++ {
+		rows, err := h.assets.List(ctx, f)
+		if err != nil {
+			assertionUnknown(r, "account inventory read failed")
+			return
+		}
+		for _, a := range rows {
+			if a.AccountID != account || !inScope(ctx, a.AccountID) {
+				assertionUnknown(r, "account inventory contained a mismatched asset")
+				continue
+			}
+			if a.PublicIP != "" {
+				assertionFail(r, "asset has a public IP", a.ID)
+			}
+			label := graphschema.LabelForAssetType(a.Type)
+			if (label == graphschema.NodeAsset || label == graphschema.NodeK8sWorkload || label == graphschema.NodeIamRole) && !seen[a.ID] {
+				assertionUnknown(r, "asset exposure is not readable in the graph")
+			}
+		}
+		if len(rows) < 100 {
+			return
+		}
+		next := asset.EncodeCursor(rows[len(rows)-1])
+		if page == 9 || next == f.Cursor {
+			assertionUnknown(r, "account inventory truncated or pagination incomplete")
+			return
+		}
+		f.Cursor = next
+	}
+}
+
+func (h *Handler) assertAccountFindings(ctx context.Context, account string, r *assertionResult) {
+	if h.findings == nil {
+		r.Reason = "finding data unavailable"
+		return
+	}
+	assertionPass(r, "no matching open findings observed")
+	f := finding.Filter{ResourceAccountIn: []string{account}, Limit: 100}
+	for page := 0; page < 10; page++ {
+		rows, err := h.findings.List(ctx, f)
+		if err != nil {
+			assertionUnknown(r, "finding read failed")
+			return
+		}
+		for _, x := range rows {
+			if !x.ResolvedAt.IsZero() {
+				continue
+			}
+			if (r.Check == "no_kev_findings" && x.KnownExploited) || (r.Check == "no_must_fix_findings" && x.MustFixClass == "must_fix") {
+				assertionFail(r, "matching open finding observed", x.ID)
+			}
+			if r.Check == "no_must_fix_findings" && x.MustFixClass == "" {
+				assertionUnknown(r, "finding urgency is not classified")
+			}
+		}
+		if len(rows) < 100 {
+			return
+		}
+		next := finding.EncodeCursor(rows[len(rows)-1], false)
+		if page == 9 || next == f.Cursor {
+			assertionUnknown(r, "finding read truncated or pagination incomplete")
+			return
+		}
+		f.Cursor = next
+	}
 }
 
 // Graph queries are bounded and use only escaped asset IDs. A missing row count,

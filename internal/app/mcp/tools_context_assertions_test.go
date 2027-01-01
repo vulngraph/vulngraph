@@ -233,3 +233,61 @@ func TestCheckAssertionsGraphEdgesAndMissingData(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "unknown", v.(assertionsResult).Results[0].Verdict)
 }
+
+func TestAccountAssertionsKeepUnknownsAndFailures(t *testing.T) {
+	run := func(h *Handler, check string) assertionResult {
+		t.Helper()
+		v, err := h.checkAssertions(context.Background(), map[string]any{"assertions": []any{map[string]any{"check": check, "scope": map[string]any{"account_id": "111"}}}})
+		require.NoError(t, err)
+		return v.(assertionsResult).Results[0]
+	}
+	h := assertionTestHandler()
+	g := h.cypher.(assertionsGraph)
+	g.role[0]["is_admin"] = 1
+	g.role[0]["admin_unless_scp"] = 1
+	h.cypher = g
+	require.Equal(t, "unknown", run(h, "not_admin").Verdict)
+	require.Equal(t, "unknown", run(h, "no_privilege_escalation").Verdict)
+	g.role[0]["admin_unless_scp"] = 0
+	h.cypher = g
+	require.Equal(t, "fail", run(h, "not_admin").Verdict)
+	g.store[0]["encrypted"] = 2
+	h.cypher = g
+	require.Equal(t, "unknown", run(h, "sensitive_stores_encrypted").Verdict)
+	g.store[0]["encrypted"] = 0
+	h.cypher = g
+	require.Equal(t, "fail", run(h, "sensitive_stores_encrypted").Verdict)
+	h.cypher = nil
+	require.Equal(t, "unknown", run(h, "not_admin").Verdict)
+	require.Equal(t, "unknown", run(h, "not_internet_exposed").Verdict)
+
+	h = assertionTestHandler()
+	h.clusterCoverage = fakeClusterCoverage{report: asset.ClusterCoverageReport{Clusters: []asset.ClusterCoverage{{ClusterID: "c", AccountID: "111", State: asset.ClusterNoConnector}}}}
+	require.Equal(t, "unknown", run(h, "not_internet_exposed").Verdict)
+	g = h.cypher.(assertionsGraph)
+	g.edge = []map[string]any{{"id": "a"}}
+	h.cypher = g
+	r := run(h, "not_internet_exposed")
+	require.Equal(t, "fail", r.Verdict)
+	require.Contains(t, r.CoverageGaps, "uncovered Kubernetes cluster: c")
+
+	h = assertionTestHandler()
+	h.findings = assertionsFindings{rows: []finding.Finding{{ID: "f", ResourceID: "a"}}}
+	require.Equal(t, "unknown", run(h, "no_must_fix_findings").Verdict)
+
+	h = assertionTestHandler()
+	g = h.cypher.(assertionsGraph)
+	g.role = make([]map[string]any, 200)
+	for i := range g.role {
+		g.role[i] = map[string]any{"id": "role", "account_id": "111", "is_admin": 0, "admin_known": 1, "admin_unless_scp": 0, "privesc_count": 0}
+	}
+	h.cypher = g
+	require.Equal(t, "unknown", run(h, "not_admin").Verdict)
+	g.role[0]["is_admin"] = 1
+	h.cypher = g
+	require.Equal(t, "fail", run(h, "not_admin").Verdict)
+
+	require.True(t, isPureAccountScope(contextScope{AccountID: "111"}))
+	require.False(t, isPureAccountScope(contextScope{AccountID: "111", Paths: []string{"src"}}))
+	require.False(t, isPureAccountScope(contextScope{AccountID: "111", Tag: "x=y"}))
+}

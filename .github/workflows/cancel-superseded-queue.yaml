@@ -1,0 +1,80 @@
+name: Cancel superseded CI runs
+
+on:
+  push:
+    branches: [main]
+  merge_group:
+    types: [checks_requested]
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  cancel:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Cancel superseded runs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_SHA: ${{ github.sha }}
+          REF_NAME: ${{ github.ref_name }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          cancel_run() {
+            local id="$1"
+            gh api --method POST "repos/$REPO/actions/runs/$id/cancel" >/dev/null || {
+              local state
+              state=$(gh api "repos/$REPO/actions/runs/$id" --jq '.status')
+              [ "$state" = completed ] || [ "$state" = queued ] || exit 1
+            }
+            local state
+            state=$(gh api "repos/$REPO/actions/runs/$id" --jq '.status')
+            if [ "$state" = queued ]; then
+              gh api --method POST "repos/$REPO/actions/runs/$id/force-cancel" >/dev/null
+            fi
+          }
+          if [ "$EVENT_NAME" = "merge_group" ]; then
+            # Merge-queue branches are named gh-readonly-queue/main/pr-<N>-<base_sha>.
+            # When the queue rebases PR <N> onto a new base SHA, cancel older
+            # superseded merge_group runs for the same PR prefix.
+            prefix="${REF_NAME%-*}-"
+            case "$prefix" in
+              gh-readonly-queue/*/pr-[0-9]*-) ;;
+              *) exit 0 ;;
+            esac
+            for status in queued in_progress; do
+              runs=$(gh api --paginate "repos/$REPO/actions/runs?event=merge_group&per_page=100&status=$status" --jq '.workflow_runs[] | [.id, .head_sha, .head_branch] | @tsv')
+              while IFS=$'\t' read -r id sha branch; do
+                [ -n "$id" ] || continue
+                [ "$id" != "$RUN_ID" ] || continue
+                [ "$sha" != "$EVENT_SHA" ] || continue
+                [ "$id" -lt "$RUN_ID" ] || continue
+                case "$branch" in
+                  "$prefix"*) cancel_run "$id" ;;
+                esac
+              done <<< "$runs"
+            done
+            exit 0
+          fi
+          current_main() {
+            gh api "repos/$REPO/git/ref/heads/main" --jq '.object.sha'
+          }
+          # A delayed cleanup from an older push must never cancel newer CI.
+          [ "$(current_main)" = "$EVENT_SHA" ] || exit 0
+          endpoint="repos/$REPO/actions/workflows/ci.yaml/runs?event=push&branch=main&per_page=100"
+          for status in queued in_progress; do
+            runs=$(gh api --paginate "$endpoint&status=$status" --jq '.workflow_runs[] | [.id, .head_sha] | @tsv')
+            while IFS=$'\t' read -r id sha; do
+              [ -n "$id" ] || continue
+              [ "$id" != "$RUN_ID" ] || continue
+              [ "$sha" != "$EVENT_SHA" ] || continue
+              [ "$id" -lt "$RUN_ID" ] || continue
+              [ "$(current_main)" = "$EVENT_SHA" ] || exit 0
+              cancel_run "$id"
+            done <<< "$runs"
+          done

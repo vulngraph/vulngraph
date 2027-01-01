@@ -970,8 +970,9 @@ surfaces:
     "environments.counts.prod": {class: flagged, companion: "environments.known", mode: "known", dimension: "collection", floor: "environments.lower_bound"}
     "environments.counts.staging": {class: flagged, companion: "environments.known", mode: "known", dimension: "collection", floor: "environments.lower_bound"}
     "graph.node_count": {class: flagged, companion: "graph.ready", mode: "known", dimension: "graph"}
-    "knowledge.claims": {class: flagged, companion: "knowledge.known", mode: "known", dimension: "collection"}
+    "knowledge.claims": {class: flagged, companion: "knowledge.known", mode: "known", dimension: "collection", floor: "knowledge.truncated", companion_absent_unknown: false}
     "kubernetes.clusters": {class: flagged, companion: "kubernetes.known", mode: "known", dimension: "collection", floor: "kubernetes.complete", floor_mode: "complete"}
+    "kubernetes.clusters_uncovered": {class: flagged, companion: "kubernetes.known", mode: "known", dimension: "collection", floor: "kubernetes.complete", floor_mode: "complete"}
     "ownership.aliases": {class: flagged, companion: "honesty.ownership_known", mode: "known", dimension: "collection"}
     "ownership.env_tag_keys": {class: flagged, companion: "honesty.ownership_known", mode: "known", dimension: "collection"}
     "ownership.tag_keys": {class: flagged, companion: "honesty.ownership_known", mode: "known", dimension: "collection"}

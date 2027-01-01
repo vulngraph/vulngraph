@@ -38,6 +38,32 @@ type contextConnector struct {
 	LastSuccessAt *time.Time `json:"last_success_at,omitempty"`
 }
 
+type coverageCluster struct {
+	ClusterID string `json:"cluster_id"`
+	Name      string `json:"name"`
+	Type      string `json:"type"`
+	AccountID string `json:"account_id"`
+	Region    string `json:"region"`
+	Covered   bool   `json:"covered"`
+	State     string `json:"state"`
+	Reason    string `json:"reason,omitempty"`
+}
+
+func coverageReason(state asset.ClusterCoverageState) string {
+	switch state {
+	case asset.ClusterCovered:
+		return ""
+	case asset.ClusterNoConnector:
+		return asset.ReasonNoKubernetesConnector
+	case asset.ClusterListingFailed:
+		return asset.ReasonListingFailed
+	case asset.ClusterConnectorDisabled:
+		return asset.ReasonConnectorDisabled
+	default:
+		return "coverage state unknown"
+	}
+}
+
 func (h *Handler) registerContextCoverage() {
 	h.register(tool{
 		Name: "get_context_coverage", Annotations: annRead, defaultMaxBytes: 9500,
@@ -87,8 +113,10 @@ func (h *Handler) contextCoverage(ctx context.Context, args map[string]any) (any
 	if h.clusterCoverage != nil {
 		r, e := h.clusterCoverage.ClusterCoverage(ctx)
 		if e == nil {
-			rows := []asset.ClusterCoverageRow{}
+			rows := []coverageCluster{}
 			complete := !r.Truncated
+			uncovered := 0
+			cut := false
 			for _, c := range r.Clusters {
 				if !inScope(ctx, c.AccountID) || (s.AccountID != "" && c.AccountID != s.AccountID) {
 					continue
@@ -107,16 +135,20 @@ func (h *Handler) contextCoverage(ctx context.Context, args map[string]any) (any
 						continue
 					}
 				}
-				row := asset.NewClusterCoverageRow(c)
-				if scopeAccounts(ctx) != nil {
-					row.ConnectorID = ""
-					row.ConnectorName = ""
-					row.Scope = ""
-					row.Detail = ""
+				if !c.Covered() {
+					uncovered++
 				}
-				rows = append(rows, row)
+				if len(rows) == 20 {
+					cut = true
+					continue
+				}
+				rows = append(rows, coverageCluster{ClusterID: c.ClusterID, Name: c.Name, Type: c.Type, AccountID: c.AccountID, Region: c.Region, Covered: c.Covered(), State: string(c.State), Reason: coverageReason(c.State)})
 			}
-			out.Kubernetes = map[string]any{"known": true, "clusters": rows, "complete": complete}
+			section := map[string]any{"known": true, "clusters": rows, "complete": complete && !cut, "clusters_truncated": cut, "clusters_uncovered": uncovered}
+			if uncovered > 0 {
+				section["guidance"] = "Review Kubernetes connector coverage and enable, connect, or repair the connector for each uncovered cluster."
+			}
+			out.Kubernetes = section
 			out.Honesty.KubernetesKnown = true
 		}
 	}
@@ -130,6 +162,7 @@ func (h *Handler) contextCoverage(ctx context.Context, args map[string]any) (any
 			}
 			if e == nil {
 				rows := []contextConnector{}
+				cut := false
 				for _, c := range cs {
 					account := accounts[c.ID]
 					if filtered && (account == "" || !inScope(ctx, account) || (s.AccountID != "" && account != s.AccountID)) {
@@ -140,11 +173,15 @@ func (h *Handler) contextCoverage(ctx context.Context, args map[string]any) (any
 						row.ID = c.ID
 						row.Name = c.Name
 					}
+					if len(rows) == 20 {
+						cut = true
+						continue
+					}
 					rows = append(rows, row)
 				}
 				// AccountsByConnector maps AWS only, so it cannot prove coverage
 				// of all providers when selecting accounts.
-				out.Connectors = map[string]any{"known": !filtered, "connectors": rows, "lower_bound": filtered}
+				out.Connectors = map[string]any{"known": !filtered, "connectors": rows, "lower_bound": filtered || cut, "connectors_truncated": cut}
 				out.Honesty.ConnectorsKnown = !filtered
 			}
 		}
@@ -153,6 +190,7 @@ func (h *Handler) contextCoverage(ctx context.Context, args map[string]any) (any
 		k, e := h.knowledge.GroundRules(ctx)
 		if e == nil && k != nil {
 			doc := knowledgeDocument(k)
+			doc.Known = k.Known
 			if scopeAccounts(ctx) != nil || s.AccountID != "" {
 				filtered := doc.Claims[:0]
 				for _, c := range doc.Claims {
@@ -167,6 +205,10 @@ func (h *Handler) contextCoverage(ctx context.Context, args map[string]any) (any
 					filtered = append(filtered, c)
 				}
 				doc.Claims = filtered
+			}
+			if len(doc.Claims) > 20 {
+				doc.Claims = doc.Claims[:20]
+				doc.Truncated = true
 			}
 			out.Knowledge = doc
 			out.Honesty.KnowledgeKnown = k.Known

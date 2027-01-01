@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tempfile
 import textwrap
 import unittest
 
@@ -114,6 +115,63 @@ def node_pin_errors(workflows, tool_versions):
 
 
 class CIPolicyTest(unittest.TestCase):
+    def test_superseded_queue_cancellation(self):
+        source = (WORKFLOWS / "cancel-superseded-queue.yaml").read_text()
+        self.assertIn("  push:\n    branches: [main]\n", source)
+        self.assertIn("  merge_group:\n    types: [checks_requested]\n", source)
+        self.assertEqual({"actions": "write", "contents": "read"}, explicit_permissions(source, ""))
+        self.assertIn("runs-on: ubuntu-24.04", source)
+        self.assertIn("timeout-minutes: 5", source)
+        self.assertNotIn("actions/checkout", source)
+        program = textwrap.dedent(source.split("        run: |\n", 1)[1])
+        fake = '''#!/usr/bin/env python3
+import os, sys
+a = sys.argv[1:]
+if '-X' in a or '--method' in a:
+    with open(os.environ['LOG'], 'a') as f:
+        f.write(a[-1] + '\\n')
+elif any('/git/ref/heads/main' in x for x in a):
+    print(os.environ['MAIN_SHA'])
+elif any('workflow_runs' in x for x in a):
+    print(os.environ.get('RUNS', ''))
+elif any('/actions/runs/' in x for x in a):
+    print(os.environ.get('STATE', 'completed'))
+else:
+    sys.exit(2)
+'''
+        with tempfile.TemporaryDirectory() as directory:
+            gh = Path(directory) / "gh"
+            gh.write_text(fake)
+            gh.chmod(0o755)
+            log = Path(directory) / "log"
+
+            def run(**values):
+                log.write_text("")
+                env = {**os.environ, "PATH": directory + os.pathsep + os.environ["PATH"],
+                       "LOG": str(log), "REPO": "example/project", "RUN_ID": "50",
+                       "EVENT_NAME": "push", "EVENT_SHA": "current", "REF_NAME": "main",
+                       "MAIN_SHA": "current", "RUNS": "", "STATE": "completed", **values}
+                result = subprocess.run(["bash", "-c", program], env=env, capture_output=True, text=True, check=False)
+                self.assertEqual(0, result.returncode, result.stderr)
+                return log.read_text().splitlines()
+
+            runs = "10\\told\\n11\\tcurrent\\n51\\tnewer\\n50\\told"
+            cancelled = run(RUNS=runs.replace("\\t", "\t").replace("\\n", "\n"))
+            self.assertEqual(["repos/example/project/actions/runs/10/cancel"] * 2, cancelled)
+            self.assertEqual([], run(MAIN_SHA="newer", RUNS="10\told"))
+            cancelled = run(RUNS="10\told\n11\tcurrent\n51\tnewer", STATE="queued")
+            self.assertEqual(["repos/example/project/actions/runs/10/cancel", "repos/example/project/actions/runs/10/force-cancel"] * 2, cancelled)
+
+            # Merge-group rebase cancels older runs for the same PR prefix only.
+            mq_runs = (
+                "12\toldsha\tgh-readonly-queue/main/pr-481-aaaa\n"
+                "13\tother\tgh-readonly-queue/main/pr-482-aaaa\n"
+                "14\tcurrent\tgh-readonly-queue/main/pr-481-bbbb\n"
+                "55\tnewer\tgh-readonly-queue/main/pr-481-cccc"
+            )
+            cancelled_mq = run(EVENT_NAME="merge_group", REF_NAME="gh-readonly-queue/main/pr-481-bbbb", RUNS=mq_runs)
+            self.assertEqual(["repos/example/project/actions/runs/12/cancel"] * 2, cancelled_mq)
+
     def test_node_comes_from_tool_versions(self):
         workflows = {p.name: p.read_text() for p in WORKFLOWS.glob("*.yaml")}
         tool_versions = (WORKFLOWS.parents[1] / ".tool-versions").read_text()

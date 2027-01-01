@@ -2573,6 +2573,10 @@
    "Type": "string"
   },
   {
+   "Path": "connectors.connectors_truncated",
+   "Type": "boolean"
+  },
+  {
    "Path": "connectors.known",
    "Type": "boolean"
   },
@@ -2745,6 +2749,10 @@
    "Type": "boolean"
   },
   {
+   "Path": "knowledge.truncated",
+   "Type": "boolean"
+  },
+  {
    "Path": "kubernetes",
    "Type": "object"
   },
@@ -2765,23 +2773,15 @@
    "Type": "string"
   },
   {
-   "Path": "kubernetes.clusters[*].connector_id",
-   "Type": "string"
-  },
-  {
-   "Path": "kubernetes.clusters[*].connector_name",
-   "Type": "string"
-  },
-  {
    "Path": "kubernetes.clusters[*].covered",
    "Type": "boolean"
   },
   {
-   "Path": "kubernetes.clusters[*].detail",
+   "Path": "kubernetes.clusters[*].name",
    "Type": "string"
   },
   {
-   "Path": "kubernetes.clusters[*].name",
+   "Path": "kubernetes.clusters[*].reason",
    "Type": "string"
   },
   {
@@ -2797,8 +2797,20 @@
    "Type": "string"
   },
   {
+   "Path": "kubernetes.clusters_truncated",
+   "Type": "boolean"
+  },
+  {
+   "Path": "kubernetes.clusters_uncovered",
+   "Type": "number"
+  },
+  {
    "Path": "kubernetes.complete",
    "Type": "boolean"
+  },
+  {
+   "Path": "kubernetes.guidance",
+   "Type": "string"
   },
   {
    "Path": "kubernetes.known",

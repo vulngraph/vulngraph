@@ -173,12 +173,16 @@ jobs:
             -run '^(TestPlanGuardRows|TestHarnessDetectsANonBitingGuard)$'
           grep '^summary=' "$GUARD_PLAN_OUT" | cut -d= -f2- >> "$GITHUB_STEP_SUMMARY"
           cat "$GUARD_PLAN_OUT" >> "$GITHUB_OUTPUT"
-          # A pull request whose change selects every row leaves that sweep
-          # (16 shards) to the merge queue, which audits every row anyway.
+          # A pull request or merge-queue batch whose change selects every row
+          # leaves the 16-shard full sweep to push on main, preventing one
+          # unplaceable change (e.g. a workflow or Dockerfile bump) from running
+          # 16 shards across every cumulative merge_group entry behind it.
+          # Targeted change-scoped guard rows still run on both pull_request and
+          # merge_group.
           deferred=false
-          if [ "$EVENT_NAME" = "pull_request" ] && grep -qxF 'run=^TestGuardsBite$' "$GUARD_PLAN_OUT"; then
+          if { [ "$EVENT_NAME" = "pull_request" ] || [ "$EVENT_NAME" = "merge_group" ]; } && grep -qxF 'run=^TestGuardsBite$' "$GUARD_PLAN_OUT"; then
             deferred=true
-            echo "Every row is selected: the merge queue runs the full audit." >> "$GITHUB_STEP_SUMMARY"
+            echo "Every row is selected: push to main runs the full 16-shard audit." >> "$GITHUB_STEP_SUMMARY"
           fi
           echo "deferred=$deferred" >> "$GITHUB_OUTPUT"
       - name: Save the Go caches
@@ -1469,7 +1473,7 @@ jobs:
               elif job == "guard-mutation":
                   if scoped and (
                       os.environ.get("GUARD_ROWS") == "0"
-                      or (pull_request and os.environ.get("GUARD_DEFERRED") == "true")
+                      or os.environ.get("GUARD_DEFERRED") == "true"
                   ):
                       want = {"skipped"}
                   else:

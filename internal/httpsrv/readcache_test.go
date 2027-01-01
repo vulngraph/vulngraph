@@ -175,4 +175,10 @@ func TestResponseBufferCapAndHeadBypass(t *testing.T) {
 		}
 	}
 	require.Equal(t, 2, calls)
+
+	w := httptest.NewRecorder()
+	noCacheReq := httptest.NewRequest(http.MethodGet, "/api/queue", nil)
+	noCacheReq.Header.Set("Cache-Control", "no-cache")
+	h(w, noCacheReq)
+	require.Equal(t, 3, calls)
 }

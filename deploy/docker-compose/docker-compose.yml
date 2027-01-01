@@ -93,7 +93,7 @@ services:
       retries: 10
 
   clickhouse:
-    image: clickhouse/clickhouse-server:26.12.6.9-alpine@sha256:a52280bd63cc88e77a6c7e267a23c3a0d28180b70b1da8fe050956f37f5ad271
+    image: clickhouse/clickhouse-server:26.8.69.10-alpine@sha256:d585c7e83b80e882b2cb9b84f964e9aa2a3a012a3670c916ddb22fd4872eef6c
     environment:
       CLICKHOUSE_DB: graph
       # The users are the chart's files/clickhouse-users.xml, mounted below,

@@ -4,9 +4,8 @@ import { ThemeSwitcher } from "../components/ThemeSwitcher";
 // the same control). The choice is stored in this browser only.
 export function AppearanceSection() {
   return (
-    <section aria-labelledby="appearance-heading" className="space-y-4">
+    <section aria-label="Appearance" className="space-y-4">
       <div>
-        <h2 id="appearance-heading" className="text-[15px] font-semibold text-text">Appearance</h2>
         <p className="mt-1 text-[13px] leading-relaxed text-text-3">
           Choose a theme for this browser. System follows your operating system: Dark when it
           prefers dark, Light · Neutral otherwise.

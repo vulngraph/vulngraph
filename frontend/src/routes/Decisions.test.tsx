@@ -899,3 +899,31 @@ test("sort ranks grouped and singleton cards together across safety tiers", asyn
   fireEvent.change(screen.getByLabelText("Sort queue"), { target: { value: "newest" } });
   expect(before(singleton, grouped)).toBe(true);
 });
+
+test("risk filters do not show zero counts before the queue has loaded", async () => {
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => { release = resolve; });
+  server.use(meHandler(), http.get("/api/queue", async () => {
+    await pending;
+    return HttpResponse.json({ items: [], truncated: false });
+  }));
+  renderApp("/decisions");
+  expect(await screen.findByRole("button", { name: "All" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "High (61–80)" })).toBeInTheDocument();
+  release();
+  expect(await screen.findByRole("button", { name: "All (0)" })).toBeInTheDocument();
+});
+
+test("agent counters do not claim zero while their reads are pending", async () => {
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => { release = resolve; });
+  server.use(meHandler(),
+    http.get("/api/agent/proposals", async () => { await pending; return HttpResponse.json({ items: [], truncated: false }); }),
+    http.get("/api/agent/work-items", async () => { await pending; return HttpResponse.json({ items: [], truncated: false }); }),
+  );
+  renderApp("/decisions");
+  await screen.findByRole("tab", { name: "Approval Queue" });
+  expect(screen.queryByText("Agent proposals: 0 · Agent queue: 0")).not.toBeInTheDocument();
+  release();
+  expect(await screen.findByText("Agent proposals: 0 · Agent queue: 0")).toBeInTheDocument();
+});

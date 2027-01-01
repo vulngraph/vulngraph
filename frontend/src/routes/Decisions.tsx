@@ -355,7 +355,7 @@ export function Decisions() {
                           : "text-text-3 hover:text-text-2"
                       }`}
                     >
-                      {b.label} <span className="tabular-nums opacity-70">({b.count})</span>
+                      {b.label} {queue.data && <span className="tabular-nums opacity-70">({b.count})</span>}
                     </button>
                   );
                 })}

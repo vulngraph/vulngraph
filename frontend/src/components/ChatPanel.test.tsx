@@ -3,6 +3,7 @@ import { render, waitFor, act, screen, fireEvent } from "@testing-library/react"
 import { beforeEach, expect, test, vi } from "vitest";
 import { server } from "../test/setup";
 import { ChatPanel } from "./ChatPanel";
+import * as api from "../lib/api";
 import { Explore } from "../routes/Explore";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { createQueryClient } from "../lib/queryClient";
@@ -10,6 +11,7 @@ import { createQueryClient } from "../lib/queryClient";
 const router = vi.hoisted(() => ({ navigate: vi.fn(), pathname: "/home", search: {} as Record<string, unknown> }));
 vi.mock("@tanstack/react-router", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@tanstack/react-router")>()),
+  Link: ({ to, params, children, className }: { to: string; params?: { id: string }; children: React.ReactNode; className?: string }) => <a href={params ? to.replace("$id", encodeURIComponent(params.id)) : to} className={className}>{children}</a>,
   useNavigate: () => router.navigate,
   useRouterState: ({ select }: { select: (s: { location: { pathname: string; search: Record<string, unknown> } }) => unknown }) => select({ location: { pathname: router.pathname, search: router.search } }),
 }));
@@ -340,4 +342,174 @@ test.each(["pointerup", "pointercancel"])("resize captures the pointer and relea
   expect(capture).toHaveBeenCalledWith(42);
   fireEvent(window, new Event(end, { bubbles: true }));
   expect(release).toHaveBeenCalledWith(42);
+});
+
+
+test("tool steps are rendered and persisted after completion", async () => {
+  scriptedChat([sse('event: tool_start\ndata: {"id":"t1","name":"investigate_resource","target":"asset-a"}\n\nevent: tool_done\ndata: {"id":"t1","name":"investigate_resource","target":"asset-a","ok":true,"duration_ms":42,"summary":"Found evidence"}\n\ndata: {"type":"text","text":"Done"}\n\ndata: {"type":"done"}\n\n')]);
+  render(<ChatPanel userId="u1" />);
+  openChat("investigate", "asset:a");
+  fireEvent.click(await screen.findByText("Checked 1 source"));
+  expect(screen.getByText(/investigate resource/)).toHaveTextContent("asset-a · 42ms");
+  expect(screen.getByText("Found evidence")).toBeInTheDocument();
+  await waitFor(() => expect(localStorage.getItem("graph.chat.u1.sessions")).toContain('"duration_ms":42'));
+});
+
+test("retry replaces the failed response without duplicating the user message", async () => {
+  const bodies = scriptedChat([sse('data: {"type":"error","message":"failed"}\n\n'), sse('data: {"type":"text","text":"recovered"}\n\ndata: {"type":"done"}\n\n')]);
+  render(<ChatPanel userId="u1" />);
+  openChat("Try this", "asset:a");
+  fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
+  expect(await screen.findByText("recovered")).toBeInTheDocument();
+  expect(bodies[1].messages).toEqual([{ role: "user", content: "Try this" }]);
+  expect(screen.getAllByText("Try this")).toHaveLength(1);
+});
+
+test("context chip starts a general thread that remains unscoped", async () => {
+  const bodies = scriptedChat([sse('data: {"type":"done"}\n\n'), sse('data: {"type":"done"}\n\n'), sse('data: {"type":"done"}\n\n')]);
+  render(<ChatPanel userId="u1" />);
+  openChat("first", "finding:example");
+  fireEvent.click(await screen.findByRole("button", { name: "New general chat" }));
+  const input = screen.getByPlaceholderText(/Ask about/);
+  fireEvent.change(input, { target: { value: "general" } });
+  fireEvent.click(screen.getByRole("button", { name: "Ask" }));
+  await waitFor(() => expect(bodies).toHaveLength(2));
+  expect((bodies[1] as ChatBody & { context?: string }).context).toBeUndefined();
+  await waitFor(() => expect(screen.getByRole("button", { name: "Ask" })).toBeInTheDocument());
+  fireEvent.change(input, { target: { value: "follow up" } });
+  fireEvent.click(screen.getByRole("button", { name: "Ask" }));
+  await waitFor(() => expect(bodies).toHaveLength(3));
+  expect((bodies[2] as ChatBody & { context?: string }).context).toBeUndefined();
+});
+
+test("shows a jump control when the reader scrolls away from the bottom", async () => {
+  server.use(chatHandler());
+  render(<ChatPanel userId="u1" />);
+  openChat("hello", "asset:a");
+  await screen.findByText("ok");
+  const scroller = screen.getByLabelText("Chat messages");
+  Object.defineProperties(scroller, { scrollHeight: { configurable: true, value: 1000 }, clientHeight: { configurable: true, value: 200 }, scrollTop: { configurable: true, writable: true, value: 0 } });
+  fireEvent.scroll(scroller);
+  fireEvent.click(screen.getByRole("button", { name: "Jump to bottom ↓" }));
+  expect(screen.queryByRole("button", { name: "Jump to bottom ↓" })).not.toBeInTheDocument();
+});
+
+test.each([
+  ["/investigate/findings/f%2Fone", "[User is viewing finding: f/one] ", "Explain this finding"],
+  ["/decisions", "[User is on the Decisions tab] ", "Which proposals need approval?"],
+  ["/compliance", "[User is on the Compliance tab] ", "Summarize compliance coverage"],
+  ["/investigate/drift", "[User is on the Drift tab] ", "What changed recently?"],
+  ["/investigate/cost", "[User is on the Cost tab] ", "Where can I reduce costs?"],
+  ["/investigate/dspm", "[User is on the DSPM/Data tab] ", "Where is sensitive data exposed?"],
+  ["/investigate/identity", "[User is on the Identity tab] ", "Which identities need attention?"],
+  ["/settings", "[User is on the Settings tab] ", "Summarize my security posture"],
+  ["/scans", undefined, "Summarize my security posture"],
+])("scopes a new thread for %s", async (path, context, suggestion) => {
+  router.pathname = path;
+  const bodies = scriptedChat([sse('data: {"type":"done"}\n\n')]);
+  render(<ChatPanel userId="u1" />);
+  fireEvent.click(screen.getByRole("button", { name: "Open AI assistant" }));
+  fireEvent.click(await screen.findByRole("button", { name: suggestion }));
+  await waitFor(() => expect(bodies).toHaveLength(1));
+  expect((bodies[0] as ChatBody & { context?: string }).context).toBe(context);
+});
+
+test("shows active tools while streaming and does not scroll a reader away from history", async () => {
+  let controller!: ReadableStreamDefaultController<Uint8Array>;
+  const enc = new TextEncoder();
+  server.use(http.post("/api/chat", () => new HttpResponse(new ReadableStream({ start(c) { controller = c; c.enqueue(enc.encode('event: tool_start\ndata: {"id":"1","name":"investigate_resource"}\n\n')); } }), { headers: { "Content-Type": "text/event-stream" } })));
+  const scroll = vi.fn();
+  const old = HTMLElement.prototype.scrollIntoView;
+  HTMLElement.prototype.scrollIntoView = scroll;
+  try {
+    render(<ChatPanel userId="u1" />);
+    openChat("look", "asset:a");
+    expect(await screen.findByText("investigate_resource")).toBeInTheDocument();
+    const scroller = screen.getByLabelText("Chat messages");
+    Object.defineProperties(scroller, { scrollHeight: { configurable: true, value: 1000 }, clientHeight: { configurable: true, value: 200 }, scrollTop: { configurable: true, writable: true, value: 0 } });
+    fireEvent.scroll(scroller);
+    scroll.mockClear();
+    act(() => controller.enqueue(enc.encode('event: tool_done\ndata: {"id":"1","name":"investigate_resource","ok":false,"summary":"Unavailable"}\n\ndata: {"type":"text","text":"partial"}\n\ndata: {"type":"done"}\n\n')));
+    expect(await screen.findByText("partial")).toBeInTheDocument();
+    expect(scroll).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText("Checked 1 source"));
+    expect(screen.getByLabelText("Failed")).toBeInTheDocument();
+    expect(screen.getByText("Unavailable")).toBeInTheDocument();
+  } finally { HTMLElement.prototype.scrollIntoView = old; }
+});
+
+test("an earlier failed turn can be retried without deleting later turns", async () => {
+  const bodies = scriptedChat([
+    sse('data: {"type":"error","message":"failed"}\n\n'),
+    sse('data: {"type":"text","text":"later reply"}\n\ndata: {"type":"done"}\n\n'),
+    sse('data: {"type":"text","text":"retry reply"}\n\ndata: {"type":"done"}\n\n'),
+  ]);
+  render(<ChatPanel userId="u1" />);
+  openChat("first question", "asset:a");
+  await screen.findByRole("button", { name: "Retry" });
+  const input = screen.getByPlaceholderText(/Ask about/);
+  fireEvent.change(input, { target: { value: "later question" } });
+  fireEvent.click(screen.getByRole("button", { name: "Ask" }));
+  await screen.findByText("later reply");
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  expect(await screen.findByText("retry reply")).toBeInTheDocument();
+  expect(screen.getByText("later reply")).toBeInTheDocument();
+  expect(bodies[2].messages).toEqual([{ role: "user", content: "first question" }]);
+  expect(screen.getAllByText("first question")).toHaveLength(1);
+});
+
+test("jump to bottom clears on session switch and a new message", async () => {
+  server.use(chatHandler());
+  render(<ChatPanel userId="u1" />);
+  openChat("first", "asset:a");
+  await screen.findByText("ok");
+  fireEvent.click(screen.getByTitle("New chat"));
+  const scroller = screen.getByLabelText("Chat messages");
+  Object.defineProperties(scroller, { scrollHeight: { configurable: true, value: 1000 }, clientHeight: { configurable: true, value: 200 }, scrollTop: { configurable: true, writable: true, value: 0 } });
+  fireEvent.scroll(scroller);
+  expect(screen.getByRole("button", { name: /Jump to bottom/ })).toBeInTheDocument();
+  fireEvent.click(screen.getByTitle("Conversation history"));
+  fireEvent.click(screen.getByText("first"));
+  expect(screen.queryByRole("button", { name: /Jump to bottom/ })).not.toBeInTheDocument();
+  fireEvent.scroll(scroller);
+  expect(screen.getByRole("button", { name: /Jump to bottom/ })).toBeInTheDocument();
+  fireEvent.change(screen.getByPlaceholderText(/Ask about/), { target: { value: "another" } });
+  fireEvent.click(screen.getByRole("button", { name: "Ask" }));
+  expect(screen.queryByRole("button", { name: /Jump to bottom/ })).not.toBeInTheDocument();
+  await screen.findByText("another");
+});
+
+test("aborted retry keeps its error and draft without showing zero sources", async () => {
+  const encoder = new TextEncoder();
+  scriptedChat([sse('data: {"type":"error","message":"failed"}\n\n')]);
+  const original = api.streamPost;
+  const spy = vi.spyOn(api, "streamPost").mockImplementationOnce(original).mockImplementationOnce(async (_path, _body, options) =>
+    new ReadableStream({ start(c) {
+      c.enqueue(encoder.encode('event: tool_start\ndata: {"id":"1","name":"list_notes"}\n\n'));
+      options?.signal?.addEventListener("abort", () => c.error(new DOMException("Stopped", "AbortError")));
+    } }));
+  try {
+    render(<ChatPanel userId="u1" />);
+    openChat("first", "asset:a");
+    await screen.findByRole("button", { name: "Retry" });
+    const input = screen.getByPlaceholderText(/Ask about/);
+    fireEvent.change(input, { target: { value: "unsent draft" } });
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await screen.findByText("list_notes");
+    expect(input).toHaveValue("unsent draft");
+    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+    expect(await screen.findByText(/Stopped/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+    expect(screen.queryByText(/Checked 0 sources/)).not.toBeInTheDocument();
+    expect(input).toHaveValue("unsent draft");
+  } finally { spy.mockRestore(); }
+});
+
+test("a tool interrupted by an error does not show an empty disclosure", async () => {
+  scriptedChat([sse('event: tool_start\ndata: {"id":"1","name":"list_notes"}\n\ndata: {"type":"error","message":"failed"}\n\n')]);
+  render(<ChatPanel userId="u1" />);
+  openChat("first", "asset:a");
+  expect(await screen.findByRole("alert")).toHaveTextContent("failed");
+  expect(screen.queryByText(/Checked 0 sources/)).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
 });

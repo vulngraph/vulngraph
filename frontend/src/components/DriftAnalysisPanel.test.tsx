@@ -92,6 +92,7 @@ test("disabled analysis reads Not analysed and says how to turn it on", async ()
 
   expect(await screen.findByText("Not analysed")).toBeInTheDocument();
   expect(screen.getByText("DRIFT_ANALYSIS_ENABLED=true")).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "Configuration docs" })).toHaveAttribute("href", "https://docs.vulngraph.ai/configuration/");
   expect(screen.queryByText("Scan not needed")).not.toBeInTheDocument();
 });
 

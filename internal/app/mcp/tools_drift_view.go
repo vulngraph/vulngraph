@@ -40,6 +40,7 @@ var summarizeDriftArgs = listArgs{
 
 // WithDriftView registers summarize_drift and the drift mute tools.
 func (h *Handler) WithDriftView(v DriftViewer) *Handler {
+	h.driftView = v
 	h.register(tool{
 		Name:        toolSummarizeDrift,
 		Annotations: annRead,

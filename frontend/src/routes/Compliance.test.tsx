@@ -205,8 +205,9 @@ test("a control held back by stale evidence names the connector, the reason and 
 
   const section = screen.getByTestId("unassessed-section");
   const reasons = within(section).getAllByTestId("unassessed-reason").map((e) => e.textContent ?? "");
-  expect(reasons[0]).toContain("AWS evidence is stale: aws-sandbox finished partial 5 syncs in a row");
-  expect(within(section).getAllByRole("link", { name: "Open connectors →" }).length).toBe(1);
+  expect(reasons[0]).toContain("AWS evidence is stale — see What is assessed above for connector details");
+  expect(reasons[0]).not.toContain("aws-sandbox");
+  expect(within(section).getByRole("link", { name: "Open connectors →" })).toHaveAttribute("href", "/settings?sub=connectors");
   expect(reasons[1]).toContain("Only some of its checks could read the live estate");
   expect(within(section).getByText("partially assessed")).toBeInTheDocument();
 });
@@ -387,8 +388,9 @@ test("a not-assessed control says, per check, what is missing and what unblocks 
 
   const section = await screen.findByTestId("unassessed-section");
   const reasons = within(section).getAllByTestId("unassessed-reason").map((e) => e.textContent ?? "");
-  expect(reasons[0]).toContain("aws-sandbox finished partial 5 syncs in a row");
-  expect(reasons[0]).toContain("bedrock agentcore service not fully read (il-central-1): access denied");
+  expect(reasons[0]).toContain("AWS evidence is stale — see What is assessed above");
+  expect(reasons[0]).not.toContain("access denied");
+  expect(screen.getByTestId("scope-aws")).toHaveTextContent("bedrock agentcore service not fully read (il-central-1): access denied");
   const gaps = within(section).getAllByTestId("unassessed-gaps").map((e) => e.textContent ?? "");
   expect(gaps[0]).toContain("aws-s3-public-bucket: read AWS, but its evidence is stale");
   expect(gaps[1]).toContain("dns-cname-takeover-risk: some route53_record lack cname_target");

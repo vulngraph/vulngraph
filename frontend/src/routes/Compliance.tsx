@@ -362,7 +362,7 @@ function ScopeSummary({ clouds, outOfScope }: { clouds: Cloud[]; outOfScope: Con
               <span className="text-amber" data-testid="stale-clouds">
                 {" "}· stale: {staleCloudReason(c)}. A control on {cloudName(c.provider)} with no failing finding
                 cannot pass until this syncs fully; a failing finding still fails it.{" "}
-                <Link to="/connectors" className="underline hover:text-teal">Open connectors →</Link>
+                <Link to="/settings" search={{ sub: "connectors" }} className="underline hover:text-teal">Open connectors →</Link>
               </span>
             ) : (
               <span className="text-emerald">
@@ -373,7 +373,7 @@ function ScopeSummary({ clouds, outOfScope }: { clouds: Cloud[]; outOfScope: Con
               <span className="text-amber" data-testid="excluded-regions">
                 {" "}· coverage gap: {excludedRegionsText(c)}. Controls on {cloudName(c.provider)} evaluate over the
                 regions that were read; a pass does not cover these.{" "}
-                <Link to="/connectors" className="underline hover:text-teal">Open connectors →</Link>
+                <Link to="/settings" search={{ sub: "connectors" }} className="underline hover:text-teal">Open connectors →</Link>
               </span>
             )}
           </li>
@@ -633,8 +633,7 @@ function unassessedReason(c: ControlStatus, clouds: Cloud[]): { why: string; sta
   const staleProviders = new Set(gaps.filter((u) => u.reason === "stale_cloud").map((u) => u.cloud));
   const stale = clouds.filter((cl) => cl.stale && staleProviders.has(cl.provider));
   if (stale.length > 0) {
-    parts.push(stale.map((cl) => `${cloudName(cl.provider)} evidence is stale: ${staleCloudReason(cl)}`).join(". ") +
-      ". Once those connectors sync fully this control can pass or fail");
+    parts.push(`${stale.map((cl) => cloudName(cl.provider)).join(", ")} evidence is stale — see What is assessed above for connector details`);
   } else if (staleProviders.size > 0) {
     parts.push(`${[...staleProviders].map(cloudName).join(", ")} evidence is stale`);
   }
@@ -696,7 +695,7 @@ function UnassessedRow({ status: c, clouds }: { status: ControlStatus; clouds: C
           <IntendedNote c={c} />
           <p className="mt-1 text-[11px] leading-snug text-text-3" data-testid="unassessed-reason">
             {why}{" "}
-            {stale && <Link to="/connectors" className="text-teal hover:underline">Open connectors →</Link>}
+            {stale && <Link to="/settings" search={{ sub: "connectors" }} className="text-teal hover:underline">Open connectors →</Link>}
           </p>
           {gaps.length > 0 && (
             <ul className="mt-1 space-y-0.5 text-[11px] text-text-3" data-testid="unassessed-gaps">

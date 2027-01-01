@@ -184,10 +184,10 @@ func (f *fill) run() bool {
 			}
 		}
 		if next < 0 {
-			return f.size() <= maxResultBytes
+			return f.size() <= f.base.MaxBytes
 		}
 		f.kept[next]++
-		if f.size() > maxResultBytes {
+		if f.size() > f.base.MaxBytes {
 			f.kept[next]--
 			blocked[next] = true
 			continue
@@ -211,7 +211,7 @@ func (f *fill) flagEntriesOverCap() {
 	}
 	for _, i := range f.lists {
 		others[i], probe[i] = false, 1
-		f.overCap[i] = f.sizeOf(probe, others) > maxResultBytes
+		f.overCap[i] = f.sizeOf(probe, others) > f.base.MaxBytes
 		others[i], probe[i] = true, 0
 	}
 }

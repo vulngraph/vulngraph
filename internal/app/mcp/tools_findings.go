@@ -191,6 +191,7 @@ func (h *Handler) findingRows(ctx context.Context, fs []finding.Finding) []asset
 
 // WithFindingSummary registers the read-only get_findings_summary tool.
 func (h *Handler) WithFindingSummary(s FindingSummarizer) *Handler {
+	h.findingSummary = s
 	h.register(tool{
 		Name:        "get_findings_summary",
 		Annotations: annRead,

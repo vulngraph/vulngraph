@@ -136,12 +136,17 @@ func middleware(mux http.Handler, sec SecurityConfig) http.Handler {
 
 // New wires all routes and returns a server ready to ListenAndServe.
 func New(addr string, h Handlers) *http.Server {
-	return newServer(addr, middleware(newMux(h), h.Security))
+	caches := newReadCaches()
+	return newServer(addr, middleware(newMuxWithReadCaches(h, caches), h.Security))
 }
 
 // newMux registers every route. It is separate from New so a test can ask the
 // route table which pattern serves a request.
 func newMux(h Handlers) *http.ServeMux {
+	return newMuxWithReadCaches(h, newReadCaches())
+}
+
+func newMuxWithReadCaches(h Handlers, caches *readCaches) *http.ServeMux {
 	authH := h.Auth
 	mux := http.NewServeMux()
 
@@ -249,7 +254,7 @@ func newMux(h Handlers) *http.ServeMux {
 		mux.HandleFunc("GET /api/disk-scans", authH.RequireAuth(h.DiskScan.List))
 		mux.HandleFunc("GET /api/assets/{id}/disk-scan", authH.RequireAuth(h.DiskScan.GetAsset))
 		mux.HandleFunc("GET /api/connectors/{id}/disk-scan", authH.RequireAuth(auth.RequireRole(auth.RoleAdmin, h.DiskScan.GetConnector)))
-		mux.HandleFunc("PUT /api/connectors/{id}/disk-scan", authH.RequireAuth(authH.RequireSession(auth.RequireRole(auth.RoleAdmin, h.DiskScan.SetConnector))))
+		mux.HandleFunc("PUT /api/connectors/{id}/disk-scan", authH.RequireAuth(authH.RequireSession(auth.RequireRole(auth.RoleAdmin, invalidateAfter(h.DiskScan.SetConnector, caches.queue, caches.findings, caches.compliance, caches.cost)))))
 	}
 	if h.DriftAnalysis != nil {
 		mux.HandleFunc("GET /api/drift/analyses", authH.RequireAuth(h.DriftAnalysis.List))
@@ -317,18 +322,18 @@ func newMux(h Handlers) *http.ServeMux {
 
 	mux.HandleFunc("GET /api/findings", authH.RequireAuth(h.Finding.List))
 	mux.HandleFunc("GET /api/findings/summary", authH.RequireAuth(h.Finding.Summary))
-	mux.HandleFunc("GET /api/findings/clusters", authH.RequireAuth(h.Finding.Clusters))
+	mux.HandleFunc("GET /api/findings/clusters", authH.RequireAuth(cachedRead(caches.findings, h.Finding.Clusters)))
 	// Cost-bearing risk: the true count of billed resources carrying findings,
 	// separate from the ranked page (finding/risk.go).
 	mux.HandleFunc("GET /api/findings/cost-at-risk", authH.RequireAuth(h.Finding.CostAtRisk))
 	mux.HandleFunc("GET /api/findings/{id}", authH.RequireAuth(h.FindingCtx.Get))
 	mux.HandleFunc("GET /api/beliefs/{finding_id}", authH.RequireAuth(h.Belief.Get))
-	mux.HandleFunc("POST /api/findings/{id}/suppress", authH.RequireAuth(auth.RequireRole(auth.RoleAdmin, h.Suppress.Suppress)))
-	mux.HandleFunc("DELETE /api/findings/{id}/suppress", authH.RequireAuth(auth.RequireRole(auth.RoleAdmin, h.Suppress.Unsuppress)))
-	mux.HandleFunc("POST /api/findings/{id}/suppress/review", authH.RequireAuth(auth.RequireRole(auth.RoleAdmin, h.Suppress.Review)))
-	mux.HandleFunc("POST /api/findings/{id}/resolve", authH.RequireAuth(auth.RequireRole(auth.RoleAdmin, h.Finding.Resolve)))
-	mux.HandleFunc("POST /api/suppressions/bulk", authH.RequireAuth(auth.RequireRole(auth.RoleAdmin, h.Suppress.BulkSuppress)))
-	mux.HandleFunc("POST /api/suppressions/bulk-remove", authH.RequireAuth(auth.RequireRole(auth.RoleAdmin, h.Suppress.BulkUnsuppress)))
+	mux.HandleFunc("POST /api/findings/{id}/suppress", authH.RequireAuth(auth.RequireRole(auth.RoleAdmin, invalidateAfter(h.Suppress.Suppress, caches.findings, caches.queue, caches.compliance))))
+	mux.HandleFunc("DELETE /api/findings/{id}/suppress", authH.RequireAuth(auth.RequireRole(auth.RoleAdmin, invalidateAfter(h.Suppress.Unsuppress, caches.findings, caches.queue, caches.compliance))))
+	mux.HandleFunc("POST /api/findings/{id}/suppress/review", authH.RequireAuth(auth.RequireRole(auth.RoleAdmin, invalidateAfter(h.Suppress.Review, caches.findings, caches.queue, caches.compliance))))
+	mux.HandleFunc("POST /api/findings/{id}/resolve", authH.RequireAuth(auth.RequireRole(auth.RoleAdmin, invalidateAfter(h.Finding.Resolve, caches.findings, caches.queue, caches.compliance))))
+	mux.HandleFunc("POST /api/suppressions/bulk", authH.RequireAuth(auth.RequireRole(auth.RoleAdmin, invalidateAfter(h.Suppress.BulkSuppress, caches.findings, caches.queue, caches.compliance))))
+	mux.HandleFunc("POST /api/suppressions/bulk-remove", authH.RequireAuth(auth.RequireRole(auth.RoleAdmin, invalidateAfter(h.Suppress.BulkUnsuppress, caches.findings, caches.queue, caches.compliance))))
 	mux.HandleFunc("GET /api/suppressions", authH.RequireAuth(h.Suppress.List))
 
 	mux.HandleFunc("GET /api/notes", authH.RequireAuth(h.Note.List))
@@ -382,16 +387,16 @@ func newMux(h Handlers) *http.ServeMux {
 		mux.HandleFunc("POST /api/decisions/{id}/refine", authH.RequireAuth(auth.RequireRole(auth.RoleAdmin, llm(h.Refine.Refine))))
 	}
 
-	mux.HandleFunc("GET /api/queue", authH.RequireAuth(h.Govern.Queue))
-	mux.HandleFunc("GET /api/queue/summary", authH.RequireAuth(h.Govern.QueueSummary))
-	mux.HandleFunc("POST /api/queue/resolve", authH.RequireAuth(authH.RequireSession(auth.RequireRole(auth.RoleAdmin, h.Govern.Resolve))))
+	mux.HandleFunc("GET /api/queue", authH.RequireAuth(cachedRead(caches.queue, h.Govern.Queue)))
+	mux.HandleFunc("GET /api/queue/summary", authH.RequireAuth(cachedRead(caches.queue, h.Govern.QueueSummary)))
+	mux.HandleFunc("POST /api/queue/resolve", authH.RequireAuth(authH.RequireSession(auth.RequireRole(auth.RoleAdmin, invalidateAfter(h.Govern.Resolve, caches.queue, caches.findings)))))
 	// JIT email-link endpoints — NOT session-authed; the HMAC token is the credential.
 	// GET renders a confirmation page only (safe against link prefetch); the POST
 	// records the verdict after an explicit confirmation click.
 	mux.HandleFunc("GET /api/queue/approve-link/{token}", h.Govern.ApproveLink)
 	mux.HandleFunc("GET /api/queue/deny-link/{token}", h.Govern.DenyLink)
-	mux.HandleFunc("POST /api/queue/approve-link/{token}", h.Govern.ApproveLinkConfirm)
-	mux.HandleFunc("POST /api/queue/deny-link/{token}", h.Govern.DenyLinkConfirm)
+	mux.HandleFunc("POST /api/queue/approve-link/{token}", invalidateAfter(h.Govern.ApproveLinkConfirm, caches.queue, caches.findings))
+	mux.HandleFunc("POST /api/queue/deny-link/{token}", invalidateAfter(h.Govern.DenyLinkConfirm, caches.queue, caches.findings))
 
 	mux.HandleFunc("GET /api/policy", authH.RequireAuth(h.Policy.Get))
 	mux.HandleFunc("PUT /api/policy", authH.RequireAuth(authH.RequireSession(auth.RequireRole(auth.RoleAdmin, h.Policy.Update))))
@@ -412,12 +417,12 @@ func newMux(h Handlers) *http.ServeMux {
 		mux.HandleFunc("POST /api/auth/agent-token", h.AgentIdentity.Exchange)
 	}
 
-	mux.HandleFunc("GET /api/compliance", authH.RequireAuth(h.Compliance.Get))
+	mux.HandleFunc("GET /api/compliance", authH.RequireAuth(cachedRead(caches.compliance, h.Compliance.Get)))
 	// An intended exception is a person's decision: admin, signed-in session only.
-	mux.HandleFunc("POST /api/compliance/exceptions", authH.RequireAuth(authH.RequireSession(auth.RequireRole(auth.RoleAdmin, h.Compliance.MarkIntended))))
-	mux.HandleFunc("DELETE /api/compliance/exceptions", authH.RequireAuth(authH.RequireSession(auth.RequireRole(auth.RoleAdmin, h.Compliance.RevokeIntended))))
+	mux.HandleFunc("POST /api/compliance/exceptions", authH.RequireAuth(authH.RequireSession(auth.RequireRole(auth.RoleAdmin, invalidateAfter(h.Compliance.MarkIntended, caches.compliance)))))
+	mux.HandleFunc("DELETE /api/compliance/exceptions", authH.RequireAuth(authH.RequireSession(auth.RequireRole(auth.RoleAdmin, invalidateAfter(h.Compliance.RevokeIntended, caches.compliance)))))
 	mux.HandleFunc("GET /api/compliance/controls/{id}/resources", authH.RequireAuth(h.Compliance.ControlResources))
-	mux.HandleFunc("GET /api/compliance/frameworks", authH.RequireAuth(h.Compliance.ListFrameworks))
+	mux.HandleFunc("GET /api/compliance/frameworks", authH.RequireAuth(cachedRead(caches.compliance, h.Compliance.ListFrameworks)))
 	mux.HandleFunc("GET /api/compliance/frameworks/{id}", authH.RequireAuth(h.Compliance.GetFramework))
 	// The auditor export is a bulk read of failing resources per requirement:
 	// analysts and admins, not viewers.
@@ -497,13 +502,13 @@ func newMux(h Handlers) *http.ServeMux {
 	mux.HandleFunc("GET /api/connectors", authH.RequireAuth(h.Connector.List))
 	// Open to an admin key so an agent can register a connector; mode,
 	// environment, disk-scan, purge and delete stay session-only below.
-	mux.HandleFunc("POST /api/connectors", authH.RequireAuth(auth.RequireRole(auth.RoleAdmin, h.Connector.Create)))
-	mux.HandleFunc("DELETE /api/connectors/{id}", authH.RequireAuth(authH.RequireSession(auth.RequireRole(auth.RoleAdmin, h.Connector.Delete))))
-	mux.HandleFunc("POST /api/connectors/{id}/purge", authH.RequireAuth(authH.RequireSession(auth.RequireRole(auth.RoleAdmin, h.Connector.Purge))))
-	mux.HandleFunc("POST /api/connectors/{id}/sync", authH.RequireAuth(auth.RequireRole(auth.RoleAdmin, h.Connector.TriggerSync)))
-	mux.HandleFunc("PUT /api/connectors/{id}/mode", authH.RequireAuth(authH.RequireSession(auth.RequireRole(auth.RoleAdmin, h.Connector.SetMode))))
-	mux.HandleFunc("PUT /api/connectors/{id}/environment", authH.RequireAuth(authH.RequireSession(auth.RequireRole(auth.RoleAdmin, h.Connector.SetEnvironment))))
-	mux.HandleFunc("PUT /api/connectors/{id}/eks-discovery", authH.RequireAuth(authH.RequireSession(auth.RequireRole(auth.RoleAdmin, h.Connector.SetEKSDiscovery))))
+	mux.HandleFunc("POST /api/connectors", authH.RequireAuth(auth.RequireRole(auth.RoleAdmin, invalidateAfter(h.Connector.Create, caches.queue, caches.findings, caches.compliance, caches.cost))))
+	mux.HandleFunc("DELETE /api/connectors/{id}", authH.RequireAuth(authH.RequireSession(auth.RequireRole(auth.RoleAdmin, invalidateAfter(h.Connector.Delete, caches.queue, caches.findings, caches.compliance, caches.cost)))))
+	mux.HandleFunc("POST /api/connectors/{id}/purge", authH.RequireAuth(authH.RequireSession(auth.RequireRole(auth.RoleAdmin, invalidateAfter(h.Connector.Purge, caches.queue, caches.findings, caches.compliance, caches.cost)))))
+	mux.HandleFunc("POST /api/connectors/{id}/sync", authH.RequireAuth(auth.RequireRole(auth.RoleAdmin, invalidateAfter(h.Connector.TriggerSync, caches.queue, caches.findings, caches.compliance, caches.cost))))
+	mux.HandleFunc("PUT /api/connectors/{id}/mode", authH.RequireAuth(authH.RequireSession(auth.RequireRole(auth.RoleAdmin, invalidateAfter(h.Connector.SetMode, caches.queue, caches.findings, caches.compliance, caches.cost)))))
+	mux.HandleFunc("PUT /api/connectors/{id}/environment", authH.RequireAuth(authH.RequireSession(auth.RequireRole(auth.RoleAdmin, invalidateAfter(h.Connector.SetEnvironment, caches.queue, caches.findings, caches.compliance, caches.cost)))))
+	mux.HandleFunc("PUT /api/connectors/{id}/eks-discovery", authH.RequireAuth(authH.RequireSession(auth.RequireRole(auth.RoleAdmin, invalidateAfter(h.Connector.SetEKSDiscovery, caches.queue, caches.findings, caches.compliance, caches.cost)))))
 	mux.HandleFunc("GET /api/connectors/{id}/org-accounts", authH.RequireAuth(h.Connector.OrgAccounts))
 	// Admin-only although it writes nothing: it makes live AWS calls with the
 	// org connector's credential.
@@ -526,9 +531,9 @@ func newMux(h Handlers) *http.ServeMux {
 		// confirms another admin's request or attests a stalled run's state.
 		mux.HandleFunc("GET /api/decisions/{id}/execution", authH.RequireAuth(auth.RequireRole(auth.RoleAdmin, h.Executor.PlanDecision)))
 		mux.HandleFunc("POST /api/decisions/{id}/execution/dry-run", authH.RequireAuth(auth.RequireRole(auth.RoleAdmin, h.Executor.DryRunDecision)))
-		mux.HandleFunc("POST /api/decisions/{id}/execution/request", authH.RequireAuth(auth.RequireRole(auth.RoleAdmin, h.Executor.RequestDecisionApproval)))
-		mux.HandleFunc("POST /api/decisions/{id}/execution/run", authH.RequireAuth(authH.RequireSession(auth.RequireRole(auth.RoleAdmin, h.Executor.RunDecision))))
-		mux.HandleFunc("POST /api/decisions/{id}/execution/mark-failed", authH.RequireAuth(authH.RequireSession(auth.RequireRole(auth.RoleAdmin, h.Executor.MarkStalledRunFailed))))
+		mux.HandleFunc("POST /api/decisions/{id}/execution/request", authH.RequireAuth(auth.RequireRole(auth.RoleAdmin, invalidateAfter(h.Executor.RequestDecisionApproval, caches.queue, caches.findings))))
+		mux.HandleFunc("POST /api/decisions/{id}/execution/run", authH.RequireAuth(authH.RequireSession(auth.RequireRole(auth.RoleAdmin, invalidateAfter(h.Executor.RunDecision, caches.queue, caches.findings)))))
+		mux.HandleFunc("POST /api/decisions/{id}/execution/mark-failed", authH.RequireAuth(authH.RequireSession(auth.RequireRole(auth.RoleAdmin, invalidateAfter(h.Executor.MarkStalledRunFailed, caches.queue, caches.findings)))))
 	}
 
 	// Cost data — live AWS Cost Explorer snapshots and anomaly detection.
@@ -541,7 +546,7 @@ func newMux(h Handlers) *http.ServeMux {
 		// Billed spend (actual, Cost Explorer) and idle-resource savings
 		// (estimated, list prices): the Cost page's two dollar sections.
 		mux.HandleFunc("GET /api/cost/summary", authH.RequireAuth(h.CostData.Summary))
-		mux.HandleFunc("GET /api/cost/opportunities", authH.RequireAuth(h.CostData.OpportunitiesList))
+		mux.HandleFunc("GET /api/cost/opportunities", authH.RequireAuth(cachedRead(caches.cost, h.CostData.OpportunitiesList)))
 	}
 	// Spend that suggests compromise (LLMjacking, cryptomining): whether the
 	// rules could judge each connector, and what they found. The findings

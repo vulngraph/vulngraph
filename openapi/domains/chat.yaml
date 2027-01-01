@@ -24,6 +24,9 @@ components:
           or `params`; these are navigation targets derived from tool results.
           A successful completed turn may emit named `disposition` events with a
           draft proposal for human review; no change is applied by chat.
+          Named `tool_start` events carry `id`, `name` and optionally `target`.
+          Named `tool_done` events carry the same fields plus `ok`, optional
+          `duration_ms`, and a compact `summary`; these never contain tool output.
           A turn that fails before any output is sent gets a 503 problem response
           instead of a 200. Blank turns in `messages` are ignored.
         requestBody:
@@ -67,6 +70,18 @@ components:
       properties:
         role: { type: string, enum: [user, assistant] }
         content: { type: string }
+
+    ChatToolEvent:
+      type: object
+      description: Tool activity metadata. The ok field is present on tool_done only.
+      required: [id, name]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        target: { type: string, maxLength: 120 }
+        ok: { type: boolean }
+        duration_ms: { type: integer, format: int64, minimum: 0 }
+        summary: { type: string, maxLength: 120 }
 
     ChatDisposition:
       type: object

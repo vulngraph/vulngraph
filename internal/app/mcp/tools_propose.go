@@ -40,15 +40,15 @@ func (h *Handler) WithProposals(p KnowledgeProposer) *Handler {
 		Name:        toolProposeKnowledge,
 		Annotations: annWrite,
 		Description: fmt.Sprintf("Propose a claim (the repo an asset deploys from, the accountable team, a runbook ...) for a person to "+
-			"review. relation, subject_kind (asset or account), subject_id and value are typed as for search_knowledge's claims. evidence "+
+			"review. relation, subject_kind (asset, account, repo or estate), subject_id and value are typed as for search_knowledge's claims; repo and estate require an unlimited credential. evidence "+
 			"lists up to %d references that show it, at least one {kind: asset|finding, id} you can read, plus optionally {kind: run, id} "+
 			"naming your investigation. A proposal is a LEAD until a person accepts it: only you see it back (use lead, status proposed), "+
 			"no other agent ever does, and it expires within %d days. You are told only that it was stored for review, with its id. "+
 			"Admin only.", note.MaxEvidence, mcpNoteMaxDays),
 		InputSchema: objSchema(map[string]any{
 			"relation":     strProp("deploys_from, module_source, accountable_team, reviewers, runbook, tracker, escalation or ground_rule"),
-			"subject_kind": strProp("asset or account"),
-			"subject_id":   strProp("the asset id or account id"),
+			"subject_kind": strProp("asset, account, repo or estate; repo and estate require an unlimited credential"),
+			"subject_id":   strProp("the asset id, account id, repo owner/name, or estate"),
 			"value": map[string]any{"type": "object", "description": "the typed value of the relation, for example {\"repo\":\"owner/name\",\"path\":\"dir\"} " +
 				"for deploys_from or {\"team\":\"payments\"} for accountable_team"},
 			"evidence": map[string]any{

@@ -182,7 +182,7 @@ func TestReadRoutes_AnySignedInUser(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code)
 	var list []map[string]any
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &list))
-	require.Len(t, list, 2, "the built-in and the installed skill, disabled included")
+	require.Len(t, list, 3, "the built-ins and the installed skill, disabled included")
 	for _, s := range list {
 		require.NotContains(t, s, "body", "the list carries no body")
 	}

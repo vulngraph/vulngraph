@@ -10,6 +10,11 @@ import { useDeleteOAuthClient, useIsAdmin, useOAuthClients, useOAuthGrants, useO
 // tool is added, removed, or reworded. TestEveryMCPToolIsDocumented fails when
 // a registered tool is missing here or from docs/agent-access.md.
 const MCP_TOOLS = [
+  { name: "get_context_bundle",   description: "One-call 6-layer security context bundle for a scope (lineage, exposure and IAM/OIDC trust, data and blast radius, active risk, ground rules and claims, and epistemic boundaries)." },
+  { name: "trace_paths",          description: "Deterministic security path tracing (inbound exposure, outbound privilege, data and secrets, federation/SSO, or point-to-point) with lower-bound and coverage honesty." },
+  { name: "check_assertions",     description: "Deterministic zero-LLM verification of security invariants (exposure, admin, privesc, encryption, KEV, must-fix, owner, OIDC subject constraints) returning pass, fail or unknown." },
+  { name: "get_context_coverage", description: "Report what the inventory, connectors, Kubernetes coverage, knowledge, ownership and graph have measured, with account-scope restrictions." },
+  { name: "diff_scope", description: "List recent inventory changes for scoped assets, including muted changes, with completeness and noise filtering." },
   { name: "graph_query",          description: "Answer a natural-language question about the asset graph: translates it to a query and runs it, returning matching assets + relationships." },
   { name: "get_asset_context",    description: "Asset details plus its blast radius (reachable assets, or what reaches it), and optionally its change history, for triaging an asset's vulnerabilities." },
   { name: "list_findings",        description: "List security findings with the Findings page filters (source, severity, resource, check, owner, environment, minimum score, must-fix, safe, resolved), sorted by score or detection time and paged with a cursor. Each row says whether it is suppressed or its exception expired." },
@@ -162,9 +167,6 @@ export function MCPSection() {
 
   return (
     <div>
-      <h2 className="mb-3 font-display text-sm text-text">
-        MCP — connect LLMs to your data
-      </h2>
       <Card>
         <p className="mb-3 text-[11px] leading-relaxed text-text-2">
           Vulngraph exposes a{" "}

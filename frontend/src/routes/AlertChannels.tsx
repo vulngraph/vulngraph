@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { Bell, Plus, Send, CheckCircle2, XCircle, MessageSquare, Webhook } from "lucide-react";
+import { Plus, Send, CheckCircle2, XCircle, MessageSquare, Webhook } from "lucide-react";
 import {
   useAlertChannels, useCreateAlertChannel, useUpdateAlertChannel,
   useDeleteAlertChannel, useTestAlertChannel, useIsAdmin,
@@ -444,9 +444,6 @@ export function AlertsSection() {
     <div>
       <div className="mb-5 flex items-center justify-between">
         <div>
-          <h2 className="flex items-center gap-2 text-[15px] font-semibold text-text">
-            <Bell className="h-4 w-4 text-teal" /> Alerts
-          </h2>
           <p className="mt-0.5 text-[12px] text-text-3">
             Push events to Slack or a webhook — confirmed phishing, new findings, agent decisions, saved query matches and expiring suppressions.
             Each channel routes only the events you choose.

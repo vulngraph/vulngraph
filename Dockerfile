@@ -64,7 +64,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     bash scripts/collect-licenses.sh go /licenses ./cmd/graph
 
 # ── 3) Runtime ──────────────────────────────────────────────────────────────────
-FROM debian:13-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+FROM debian:13-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
 # The upgrade takes Debian security fixes published since the pinned base image
 # was built; the image scan in CI fails on a package that has a fix and was
 # left behind.

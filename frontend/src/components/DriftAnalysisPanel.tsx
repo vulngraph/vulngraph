@@ -1,6 +1,6 @@
 import { useDriftAnalyses, type DriftAnalysis } from "../lib/queries";
 
-const DOCS_URL = "https://github.com/vulngraph/vulngraph/blob/main/docs/configuration.md";
+const DOCS_URL = "https://docs.vulngraph.ai/configuration/";
 
 type ScanState = "recommended" | "not_needed" | "unknown" | "not_analysed";
 

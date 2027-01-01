@@ -67,14 +67,17 @@ func TestChatStream_ErrorBeforeAnyTextIsAnErrorStatus(t *testing.T) {
 	require.NotContains(t, rec.Body.String(), "secret provider detail", "provider detail is logged, not sent")
 }
 
-// Tool-only first iteration streams nothing, so a failure on the second is
-// still answerable with a status.
-func TestChatStream_ErrorAfterToolOnlyIterationIsAnErrorStatus(t *testing.T) {
+// Tool activity starts the stream, so a later failure ends with an error event.
+func TestChatStream_ErrorAfterToolOnlyIterationIsAnErrorEvent(t *testing.T) {
 	rec := serveChat(t, &fakeLLM{turns: []fakeTurn{
 		{resp: &llm.Response{StopReason: llm.StopToolUse, ToolCalls: []llm.ToolCall{{ID: "c1", Name: "nope", Input: []byte(`{}`)}}}},
 		{err: errors.New("boom")},
 	}}, oneQuestion)
-	require.Equal(t, http.StatusServiceUnavailable, rec.Code)
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Contains(t, rec.Body.String(), "event: tool_start")
+	require.Contains(t, rec.Body.String(), "event: tool_done")
+	require.Contains(t, rec.Body.String(), `"ok":false`)
+	require.Contains(t, rec.Body.String(), `"type":"error"`)
 }
 
 func TestChatStream_ErrorMidStreamEndsWithErrorEventNotDone(t *testing.T) {

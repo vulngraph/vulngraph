@@ -38,7 +38,7 @@ export async function readEventStream(
     } catch {
       return false; // malformed event — skip it
     }
-    if (name === "action" || name === "disposition") {
+    if (name === "action" || name === "disposition" || name === "tool_start" || name === "tool_done") {
       onEvent?.(name, evt);
       return false;
     }

@@ -82,7 +82,7 @@ func (s *Service) linkTakeoverFindings(ctx context.Context, rep *OpportunityRepo
 func openTakeoverFindings(fs []finding.Finding) map[string]finding.Finding {
 	out := map[string]finding.Finding{}
 	for _, f := range fs {
-		if !takeoverCheckIDs[f.CheckID] || !f.ResolvedAt.IsZero() {
+		if !takeoverCheckIDs[f.CheckID] || f.Resolved() {
 			continue
 		}
 		if cur, ok := out[f.ResourceID]; !ok || f.ID < cur.ID {

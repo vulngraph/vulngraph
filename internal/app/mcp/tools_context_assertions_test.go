@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"github.com/vulngraph/vulngraph/internal/app/asset"
@@ -296,7 +297,7 @@ func TestAccountAssertionsKeepUnknownsAndFailures(t *testing.T) {
 	for i := range many {
 		many[i] = finding.Finding{ID: "routine", ResourceID: "a", MustFixClass: "routine"}
 	}
-	many = append(many, finding.Finding{ID: "urgent-1", ResourceID: "a", MustFixClass: "must_fix"})
+	many = append(many, finding.Finding{ID: "urgent-1", ResourceID: "a", MustFixClass: "must_fix", ResolvedAt: time.Unix(0, 0).UTC()})
 	h.findings = assertionsFindings{rows: many}
 	mf := run(h, "no_must_fix_findings")
 	require.Equal(t, "fail", mf.Verdict)

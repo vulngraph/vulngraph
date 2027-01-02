@@ -25,8 +25,9 @@ A kubernetes connector with config `mode: eks` reads an EKS cluster named by `re
 2. **Bound to the cluster before anything is collected.** TLS verifies the API server against
    DescribeCluster's CA (verification is never skipped). The endpoint must be that region's EKS
    domain on 443. `cluster_arn`, when set, must equal the ARN DescribeCluster returns (which pins
-   the account). The API server's own OIDC issuer must equal DescribeCluster's, and an issuer that
-   cannot be read refuses the sync. The kube-system UID then goes through the same scope gate as
+   the account). When readable, the API server's OIDC issuer must equal DescribeCluster's. A 403
+   on the discovery document uses the issuer from DescribeCluster instead; other discovery errors
+   refuse the sync. The kube-system UID then goes through the same scope gate as
    an in-cluster read (`collect.ObserveKubernetesIdentity`), and the scope is `cluster_name` as
    before, so a remote and an in-cluster connector cannot share a scope or stand in for each
    other's cluster.
@@ -38,8 +39,9 @@ A kubernetes connector with config `mode: eks` reads an EKS cluster named by `re
    A failed sweep's error names its cause (no access entry for role X, the access entry lacks a
    read, the endpoint is private or not admitted, TLS does not verify, the token stopped working
    mid-sync). Unlike in-cluster, where a forbidden best-effort list is a tolerated coverage gap,
-   any 401, 403 or unanswered request in a remote sweep makes it partial, with the refused
-   resources named, so no deletion is decided from a read the access entry cut short.
+   any 401, resource 403 or unanswered request in a remote sweep makes it partial, with the refused
+   resources named, so no deletion is decided from a read the access entry cut short. A 403 on the
+   issuer document alone does not make the sweep partial when DescribeCluster supplies the issuer.
 
 ## Consequences
 

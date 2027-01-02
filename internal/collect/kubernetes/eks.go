@@ -19,6 +19,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/sts"
 	"github.com/aws/smithy-go"
 	"golang.org/x/oauth2"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/transport"
 
@@ -34,8 +35,8 @@ import (
 // signs short-lived bearer tokens (eks_token.go). The read is bound to the
 // cluster three ways before anything is collected: TLS verifies the API
 // server against the CA DescribeCluster returned (never skipped), the
-// endpoint must be that region's EKS domain, and the API server's own OIDC
-// issuer must equal the one DescribeCluster names. The kube-system UID is then
+// endpoint must be that region's EKS domain, and, when readable, the API server's
+// own OIDC issuer must equal the one DescribeCluster names. The kube-system UID is then
 // verified by the same scope gate as an in-cluster read
 // (collect.ObserveKubernetesIdentity), so a remote connector and an in-cluster
 // one can neither share a scope nor stand in for each other's cluster.
@@ -254,6 +255,13 @@ func openEKS(ctx context.Context, cp eksControlPlane, t eksTarget, cl eksCluster
 	real := &realK8s{cs: cs, dyn: dyn, clusterName: t.name, remote: s}
 	issuer, err := real.ServiceAccountIssuer(ctx)
 	if err != nil {
+		if apierrors.IsForbidden(err) {
+			s.mu.Lock()
+			delete(s.denied, openIDConfigurationPath)
+			s.mu.Unlock()
+			real.issuerFallback = cl.Issuer
+			return real, nil
+		}
 		return nil, s.explain(fmt.Errorf("cannot verify the API server's identity (get %s): %w", openIDConfigurationPath, err))
 	}
 	if strings.TrimRight(issuer, "/") != strings.TrimRight(cl.Issuer, "/") {

@@ -428,12 +428,6 @@ jobs:
           bash deploy/clickhouse-cloud/make-dsns_test.sh
           python3 -m unittest discover -s deploy/clickhouse-cloud -p 'scram_verifier_test.py'
 
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version-file: .tool-versions
-      - name: Verify PR labeling and fork safety
-        run: node --test scripts/pr_labels.test.mjs
-
       # frontend/src/generated/graph-schema.json is a committed derivation of the
       # graphschema registry, the single source of truth. Nothing regenerated
       # or diffed it, so a registry edit that forgot `go run ./cmd/graphschema-gen`

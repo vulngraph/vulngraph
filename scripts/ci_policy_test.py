@@ -75,7 +75,7 @@ def release_verification_errors(release):
 QUEUE_THROUGHPUT_IF = "    if: github.event_name != 'pull_request' && needs.changes.outputs.needs_throughput == 'true'\n"
 
 
-def performance_policy_errors(ci, pipeline, trends):
+def performance_policy_errors(ci, pipeline):
     """The soak gates throughput-relevant merges (amd64) and every push to main, never a pull request."""
     errors = []
     caller = re.search(r"^  pipeline-throughput:\n(.*?)(?=^  \w)", ci, re.M | re.S)
@@ -86,9 +86,9 @@ def performance_policy_errors(ci, pipeline, trends):
         errors.append("performance runner must run for the merge queue, main or by hand")
     if "cancel-in-progress: false" not in pipeline or "github.sha" not in pipeline.split("\njobs:", 1)[0]:
         errors.append("performance runs must be grouped per commit and never cancelled")
-    if re.search(r"^  (push|schedule|pull_request):", pipeline + "\n" + trends, re.M):
+    if re.search(r"^  (push|schedule|pull_request):", pipeline, re.M):
         errors.append("performance runs only through CI or by hand")
-    if "  workflow_dispatch:" not in pipeline or "  workflow_dispatch:" not in trends:
+    if "  workflow_dispatch:" not in pipeline:
         errors.append("manual measurements must remain available")
     return errors
 
@@ -119,7 +119,8 @@ class CIPolicyTest(unittest.TestCase):
         source = (WORKFLOWS / "cancel-superseded-queue.yaml").read_text()
         self.assertIn("  push:\n    branches: [main]\n", source)
         self.assertIn("  merge_group:\n    types: [checks_requested]\n", source)
-        self.assertEqual({"actions": "write", "contents": "read"}, explicit_permissions(source, ""))
+        self.assertIn("\npermissions: {}\n", source)
+        self.assertEqual({"actions": "write", "contents": "read"}, explicit_permissions(workflow_jobs(source)["cancel"], "    "))
         self.assertIn("runs-on: ubuntu-24.04", source)
         self.assertIn("timeout-minutes: 5", source)
         self.assertNotIn("actions/checkout", source)
@@ -188,7 +189,6 @@ else:
     def setUpClass(cls):
         cls.ci = (WORKFLOWS / "ci.yaml").read_text()
         cls.pipeline = (WORKFLOWS / "pipeline-throughput.yaml").read_text()
-        cls.trends = (WORKFLOWS / "performance-trends.yaml").read_text()
         cls.release = (WORKFLOWS / "release.yaml").read_text()
         aggregate = cls.ci.split("  required:\n", 1)[1]
         cls.jobs = re.search(r"needs: \[(.*?)\]", aggregate)[1].split(", ")
@@ -287,7 +287,7 @@ else:
         return block[1]
 
     def test_actual_event_policy(self):
-        self.assertEqual([], performance_policy_errors(self.ci, self.pipeline, self.trends))
+        self.assertEqual([], performance_policy_errors(self.ci, self.pipeline))
 
     def test_invariant_report_directory_exists_before_suite(self):
         job = self.job_block("invariants")
@@ -299,14 +299,14 @@ else:
         runner_if = "    if: github.event_name == 'merge_group' || github.event_name == 'push' || github.event_name == 'workflow_dispatch'\n"
         mutations = [
             # The soak back on pull requests only, or off main.
-            (self.ci.replace("  pipeline-throughput:\n    needs: changes\n" + QUEUE_THROUGHPUT_IF, "  pipeline-throughput:\n    needs: changes\n    if: github.event_name == 'pull_request'\n"), self.pipeline, self.trends),
-            (self.ci, self.pipeline.replace(runner_if, "    if: github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch'\n"), self.trends),
-            (self.ci, self.pipeline.replace("cancel-in-progress: false", "cancel-in-progress: true"), self.trends),
-            (self.ci, self.pipeline, self.trends.replace("on:\n", "on:\n  schedule:\n    - cron: '0 0 * * *'\n")),
+            (self.ci.replace("  pipeline-throughput:\n    needs: changes\n" + QUEUE_THROUGHPUT_IF, "  pipeline-throughput:\n    needs: changes\n    if: github.event_name == 'pull_request'\n"), self.pipeline),
+            (self.ci, self.pipeline.replace(runner_if, "    if: github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch'\n")),
+            (self.ci, self.pipeline.replace("cancel-in-progress: false", "cancel-in-progress: true")),
+            (self.ci, self.pipeline.replace("on:\n", "on:\n  schedule:\n    - cron: '0 0 * * *'\n")),
         ]
         for i, sources in enumerate(mutations):
             with self.subTest(mutation=i):
-                self.assertNotEqual((self.ci, self.pipeline, self.trends), sources)
+                self.assertNotEqual((self.ci, self.pipeline), sources)
                 self.assertTrue(performance_policy_errors(*sources))
 
     def test_inventory_covers_every_aggregated_job(self):

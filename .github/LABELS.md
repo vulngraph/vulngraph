@@ -5,23 +5,11 @@ type and the relevant component labels; connector changes also get a provider.
 For example, a Kubernetes empty-list fix gets `bug`, `area/connectors`, and
 `provider/kubernetes`.
 
-## Automatic PR labels
+## PR labels
 
-The [PR labels workflow](workflows/pr-labels.yaml) adds component and provider
-labels from [changed paths](labeler.yml), and a change type from the title or
-branch prefix. It handles fork PRs without checking out or executing their code.
-PR text is read as data, never interpolated into a script.
-
-GitHub runs the label workflow from `main` when CI is requested for a pull
-request. The labeler queries the base repository for an open PR targeting
-`main` whose current head repository, branch and commit match the CI request.
-This also works for forks. The job reads PR metadata through the API and
-executes only the pinned actions in the default-branch workflow.
-
-Title-only edits and ready-for-review transitions can go through the scheduled
-sweep. It also picks up PRs without a matching CI request. GitHub may delay
-the 15-minute schedule. To label immediately, run **Actions → PR labels → Run
-workflow** on `main`, entering a PR number (or 0 for all open PRs).
+Maintainers apply change-type, component, and provider labels during triage.
+Starting a PR title with a conventional prefix still helps reviewers categorize
+the change:
 
 | Title or branch prefix | Change type | Meaning |
 | ---------------------- | ----------- | ------- |
@@ -67,11 +55,9 @@ their history. Check the change type, component, and provider labels, then remov
 These labels are not a review approval and never bypass CI or branch protection.
 GitHub's contributor badges identify authors; the label taxonomy describes work.
 
-New and reopened issues receive `needs-triage` from the
-[issue labels workflow](workflows/issue-labels.yaml), once per issue. The bug
-and feature issue forms apply `bug` and `enhancement`; an issue opened without a
-form has no change type. Component and provider labels on issues are manual:
-add them during triage, then remove `needs-triage`.
+The bug and feature issue forms apply `bug` and `enhancement`; an issue opened
+without a form has no change type. Component and provider labels on issues are
+manual: add them during triage, then remove `needs-triage`.
 
 | Label | Meaning |
 | ----- | ------- |

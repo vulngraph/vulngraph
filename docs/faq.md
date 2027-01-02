@@ -16,9 +16,10 @@ call. Its own inference cost is separate. Agents connect with OAuth or an API ke
 to some tools and accounts ([agent access](agent-access.md)). Cheaper hosted and local models still need task-specific
 quality checks; see [cost controls](llm-providers.md#controlling-inference-cost).
 
-**What leaves my network?** Only what [the egress list](configuration.md#network-egress) shows, each
-with a switch. By default that is package names and versions to OSV and monitored domains to
-certificate-transparency search. `OFFLINE_MODE=true` turns off the ones that can be.
+**What leaves my network?** See [the egress list](configuration.md#network-egress). By default, OSV receives
+package coordinates and image source-commit hashes when available; monitored domains go to certificate-transparency
+search. `OFFLINE_MODE=true` turns off the default-on feeds and other listed switchable calls, not configured
+integrations. The takeover check's DNS lookups have no switch.
 
 **Why Postgres and ClickHouse?** Postgres holds transactional state: users, connectors, jobs and approvals.
 ClickHouse holds assets, edges, findings and the audit log at scale, and the graph engine is rebuilt from it.

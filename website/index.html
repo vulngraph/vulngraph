@@ -61,11 +61,11 @@
     </section>
 
     <section class="wrap section agents" id="agents" aria-labelledby="agents-title">
-      <div class="section-heading"><h2 id="agents-title">MCP for agents</h2><p>Connect Claude, Cursor, Codex or your own client to <code>POST /api/mcp</code>. Agents read the graph without holding cloud credentials.</p></div>
+      <div class="section-heading"><h2 id="agents-title">MCP for agents</h2><p>Connect Claude, Cursor, Codex or your own client to <code>POST /api/mcp</code>. Select <code>?profile=full|context|triage</code> for the tools it needs.</p></div>
       <div class="cards">
-        <article><h3>OAuth or scoped API keys</h3><p>Approve clients in the browser with OAuth, or mint a role-scoped key under Settings.</p><a href="https://docs.vulngraph.ai/agent-access/#connect-a-client-with-oauth">Connect a client</a></article>
+        <article><h3>OAuth or scoped API keys</h3><p>Approve clients with OAuth, or mint a role-scoped key under Settings → Access.</p><a href="https://docs.vulngraph.ai/agent-access/#connect-a-client-with-oauth">Connect a client</a></article>
         <article><h3>Tool and account limits</h3><p>Restrict each key to specific tools and cloud accounts; the graph engine hides out-of-scope assets, including in Cypher.</p><a href="https://docs.vulngraph.ai/agent-access/#limit-an-agent-to-some-tools-or-accounts">Agent limits</a></article>
-        <article><h3>Team knowledge and proposals</h3><p>Attach declared deploy repos, runbooks and ground rules to resources, and queue fix proposals for human review.</p><a href="https://docs.vulngraph.ai/agent-access/#proposals-and-the-agent-queue">Proposals and queue</a></article>
+        <article><h3>Security context</h3><p>Five primitives return context bundles, paths, assertions, drift and coverage.</p><a href="https://docs.vulngraph.ai/context-primitives-spec/">Security context primitives</a></article>
       </div>
     </section>
 

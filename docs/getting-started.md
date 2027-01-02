@@ -47,8 +47,9 @@ customer exports and a GitHub repository. It makes no cloud calls and needs no c
 Every page is in the left sidebar, grouped as Triage (Findings, Decisions, Posture, Drift), Inventory (Graph,
 Assets, Identity, Data, Domains, Cost), Agent and System. The Agent and System entries are the sections of the
 Settings page, so where these docs say **Settings → Connectors**, open **Connectors** under System. On a phone
-the sidebar opens from the menu button at the top left. The theme switcher is in the top bar and under
-**Settings → Appearance**: Light · Vulngraph, Light · Neutral, Dark, or System, which follows your operating
+the sidebar opens from the menu button at the top left. The **Theme** switcher is in the top bar on desktop
+and in the sidebar on narrow screens. It offers
+Light · Vulngraph, Light · Neutral, Dark, or System, which follows your operating
 system. At phone width tables keep their key columns and the page never scrolls sideways.
 
 **Search** in the top bar (or **⌘K**, **Ctrl K** or **/**) finds pages by name and, from two characters,
@@ -122,6 +123,10 @@ Google Workspace account from environment credentials and stores nothing.
 
 Inventory, checks, scanning and scoring work without an LLM. An LLM adds the plain-English query box,
 the chat panel, remediation proposals and the triage of look-alike domains.
+
+The chat panel has Normal, Wide and Expanded widths and a drag handle for a custom width. Its live
+tool trail shows “Checked N sources”. Chat can draft Suppress Finding, Accept Risk Verdict and Compliance
+Exception dispositions; an admin must confirm them.
 
 Put the provider in `deploy/docker-compose/app.env` (git-ignored) and run `docker compose up -d` again:
 

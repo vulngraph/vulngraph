@@ -1,7 +1,7 @@
 # Examples
 
 Every image on this page, except the two agent recordings, which say otherwise, is Vulngraph running against the bundled demo account, Acme. Its data
-is fictional. Load it yourself with the **demo** connector ([`demo.md`](demo.md)). Where a step uses an
+is fictional. Load it yourself with the [demo connector](getting-started.md#2-explore-the-demo). Where a step uses an
 LLM, the page says so, and the domain-monitor verdicts are fixed sample text.
 
 ## Walkthrough: from the Urgent tab to a fix
@@ -304,6 +304,7 @@ With an LLM configured, the chat panel answers the same question in words. It re
 read-only tools (`list_findings`, `list_connectors`, `run_cypher`, and `get_cloudtrail_events` for who made a
 change). This recording asks "What changed in my environment since the last sync?". The model says there is no
 sync-to-sync diff tool, infers the changes from first-seen times, and flags what it could not check.
+That remark is historical: MCP now offers `diff_scope` for scoped drift comparisons.
 
 ![The chat panel answering what changed: 14 new LiteLLM vulnerabilities with the known-exploited ones, two images that could not be scanned, and what it did not verify](images/chat-changes-dark.gif)
 
@@ -347,6 +348,10 @@ verdicts below are fixed sample text, not model output.
 A workflow that can assume a cloud role through OIDC is a path from a repository into the account.
 This query returns each repository's workflows, the role they federate into, any role that role can
 escalate to, and the token scopes the workflow's jobs request.
+
+Vulngraph also checks GitHub OIDC trust policies and scores CI-to-cloud workflows using graph context,
+including repository fork status (`is_fork`). Workflow ownership can come from the parent repository's
+`CODEOWNERS` rules.
 
 ```cypher
 MATCH (repo:Repo)-[w:GitHubWorkflow]->(wf:Asset)

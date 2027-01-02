@@ -40,6 +40,9 @@ worker and serve pods federate their service account, so no cloud secret is stor
 
 ## AWS, one account
 
+To discover Kubernetes connectors for EKS clusters, see [Automatic EKS discovery](#automatic-eks-discovery)
+and its discovery and endpoint options.
+
 1. **Deploy the read-only role in the account you want to scan.** Use
    [`deploy/aws/graph-readonly-role.yaml`](../deploy/aws/graph-readonly-role.yaml). It grants `SecurityAudit`
    and `ViewOnlyAccess` plus the few reads those policies miss, and nothing that writes. Set `HubRoleArn` to
@@ -517,6 +520,8 @@ through a GitHub App you own.
 4. Create the connector: provider **google_workspace**, `service_account_json` and `admin_email`.
 
 ## Kubernetes
+
+AWS connectors can create EKS child connectors through [Automatic EKS discovery](#automatic-eks-discovery).
 
 No credentials are stored. The worker reads the cluster it runs in, using its own service account. Apply the
 read-only RBAC in [Kubernetes connector RBAC](../deploy/README.md#kubernetes-connector-rbac), then create a

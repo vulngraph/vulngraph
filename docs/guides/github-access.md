@@ -4,7 +4,7 @@ In the demo, a review workflow in the public `acme-corp/community-tools` reposit
 
 ## Follow the token
 
-1. [Sync the demo connector](../demo.md#in-the-ui). In **Graph → Browse all queries**, choose **GitHub Apps & workflows**. Run the workflow-token-to-deployed-service investigation, or paste its Cypher below.
+1. [Sync the demo connector](../getting-started.md#2-explore-the-demo). In **Graph → Browse all queries**, choose **GitHub Apps & workflows**. Run the workflow-token-to-deployed-service investigation, or paste its Cypher below.
 2. Read the path from left to right. Identify the source workflow, the App installation grant, the other repository, the service it deploys and the service’s runtime identity.
 
 ```cypher
@@ -21,7 +21,7 @@ LIMIT 25
 
 Open **Token scope evidence and unresolved targets**. Compare the installation-wide declaration with the current-repository token. Look at scope, permissions and conditions. A workflow declaration alone cannot tell you that a token was minted or used. [Token evidence query](../queries.md#token-scope-evidence-and-unresolved-targets)
 
-In **Findings → Supply chain**, search for `Demo:`. Read the private-key finding alongside the token scope. Narrowing a token can limit that token while the App key used to mint it still warrants a separate review. The demo findings are labeled, synthetic examples. [Demo evidence](../demo.md#in-the-ui)
+In **Findings → Supply chain**, search for `Demo:`. Read the private-key finding alongside the token scope. Narrowing a token can limit that token while the App key used to mint it still warrants a separate review. The demo findings are labeled, synthetic examples. [Explore the demo](../getting-started.md#2-explore-the-demo)
 
 ## Review a real installation
 

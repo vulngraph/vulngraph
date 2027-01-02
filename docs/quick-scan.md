@@ -40,7 +40,7 @@ vulngraph scan aws --region eu-west-1
 
 To see what the output looks like first, `vulngraph scan demo` scans Acme, a fictional AWS account
 bundled with the binary (no credentials, no network). Its findings, and the attack path they
-sit on, are described in [`docs/demo.md`](demo.md).
+sit on, are described in the [examples](examples.md).
 
 ## Providers
 

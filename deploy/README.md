@@ -811,7 +811,7 @@ graph, raise `graphEngine.memoryMB` alongside the worker's memory limit.
 With split workers, add `sync`, `enrich` or `respond` processes when their
 queues age, and `reenrich_bulk` processes when `ReenrichBulkOldestPendingSeconds`
 grows ([Queue metrics for autoscaling](#queue-metrics-for-autoscaling)).
-Measurements are in [`docs/performance/`](https://github.com/vulngraph/vulngraph/tree/main/docs/performance) in the repo.
+Workload definitions and profiles are in [`docs/performance/`](https://github.com/vulngraph/vulngraph/tree/main/docs/performance) in the repo.
 
 ## Network policy
 

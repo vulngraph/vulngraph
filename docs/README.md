@@ -56,9 +56,6 @@ resources and their relationships.
 - [Investigate GitHub Apps and Actions](guides/github-access.md)
 - [Trace deployment origin](guides/deployment-origin.md)
 - [Worked examples](examples.md)
-- [Product security](use-cases/product-security.md)
-- [Cloud security](use-cases/cloud-security.md)
-- [Detection and response](use-cases/detection-response.md)
 - [Agent access and optional AI](agent-access.md): connect an agent with OAuth or a key, limit it to some tools and accounts, and let it propose fixes
 - [Security context primitives](context-primitives-spec.md): bounded paths, assertions, coverage and scoped context for MCP clients
 - [Notes on assets and findings](notes.md)
@@ -94,9 +91,6 @@ covers adding a source; ADRs record design decisions.
 - [Contributing](../CONTRIBUTING.md)
 - [Connector SDK](connector-sdk.md)
 - [Architecture decisions](adr/README.md)
-- [Graph engine regression suite](graph-engine-parity.md)
-- [Invariant suite](invariants.md)
-- [Feature specifications](specs/README.md)
 - [Governance](../GOVERNANCE.md)
 
 </section>
@@ -111,5 +105,4 @@ Source permissions, coverage and background job completion affect freshness.
 
 Read [posture check coverage](cspm-coverage.md) for check coverage, [ATT&CK coverage](attack-coverage.md) for the MITRE techniques each check labels, [known limitations](known-limitations.md)
 for current boundaries, and the [roadmap](https://github.com/vulngraph/vulngraph/blob/main/ROADMAP.md)
-for planned work. The [full documentation index](reference.md) includes operational guides
-and specifications beyond the main navigation.
+for planned work.

@@ -36,6 +36,12 @@ not opt in.
 ClickHouse is the source of truth for inventory, findings and graph edges; Postgres holds users,
 connectors and the job queue. The graph and its snapshot never need a backup: ClickHouse reproduces them.
 
+Native ClickHouse connections default to LZ4 compression unless the URL explicitly sets `compress`.
+The HTTP server uses bounded, singleflight TTL read caches for `/api/compliance`,
+`/api/compliance/frameworks`, `/api/findings/clusters` and `/api/cost/opportunities`;
+`/api/queue` is not cached. Complete verified image extractions are cached by digest and extraction
+fingerprint, while advisory queries run again on a cache hit.
+
 ## Lanes
 
 `GRAPH_LANES` takes a comma-separated list of presets and queue names (`control,engine`,
@@ -562,7 +568,7 @@ and 10 enrich slots, which [worker admission](worker-capacity.md) lowers under m
 ([Queue metrics for autoscaling](../deploy/README.md#queue-metrics-for-autoscaling)), not by CPU. Size an
 engine against its build peak (the load set plus the old and new graph during a swap), not its node count.
 
-Measurements are in [`docs/performance/`](https://github.com/vulngraph/vulngraph/tree/main/docs/performance) in the repo.
+Workload definitions and profiles are in [`docs/performance/`](https://github.com/vulngraph/vulngraph/tree/main/docs/performance) in the repo.
 
 In the one-process layout, grow by giving the worker more CPU and memory and by sizing ClickHouse
 ([Worker capacity and backpressure](worker-capacity.md)). A worker restart then means a short graph outage,

@@ -13,7 +13,8 @@ It has two halves:
   included. They need nothing but the repository.
 - **The integration suite**, `TestInvariantSuite` in `cmd/graph`, runs the
   production worker and serve in one process against a scripted estate. It runs
-  in CI's `invariants` job in the merge queue and on `main`.
+  in CI's `invariants` job when `needs_go_heavy` is true: on pull requests and merge-queue batches
+  with relevant changes, and on pushes to `main`.
 
 ## Run it locally
 

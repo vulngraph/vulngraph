@@ -1,7 +1,7 @@
 import unittest
 from types import SimpleNamespace
 
-from docs_links import DOCS, on_page_markdown, on_post_page, published_link
+from docs_links import DOCS, is_excluded, on_page_markdown, on_post_page, published_link
 
 
 class DocumentationLinksTest(unittest.TestCase):
@@ -11,6 +11,14 @@ class DocumentationLinksTest(unittest.TestCase):
     def test_repository_file_and_directory_links_resolve(self):
         self.assertEqual("https://github.com/vulngraph/vulngraph/blob/main/README.md#quickstart", published_link("../README.md#quickstart", DOCS / "index.md"))
         self.assertEqual("https://github.com/vulngraph/vulngraph/tree/main/internal", published_link("../internal", DOCS / "index.md"))
+
+    def test_excluded_docs_link_to_repository(self):
+        self.assertEqual("https://github.com/vulngraph/vulngraph/blob/main/docs/adr/117-per-scope-sync.md#scope", published_link("adr/117-per-scope-sync.md#scope", DOCS / "index.md"))
+        self.assertEqual("https://github.com/vulngraph/vulngraph/blob/main/docs/invariants.md", published_link("invariants.md", DOCS / "index.md"))
+        self.assertEqual("https://github.com/vulngraph/vulngraph/tree/main/docs/adr", published_link("adr/", DOCS / "index.md"))
+        self.assertEqual("getting-started.md", published_link("getting-started.md", DOCS / "index.md"))
+        self.assertFalse(is_excluded(DOCS / "adr-example.md"))
+        self.assertFalse(is_excluded(DOCS / "invariants.md.extra"))
 
     def test_external_and_missing_links_are_not_disguised(self):
         for url in ("missing.md", "https://example.com/x", "#heading", "../../../../outside.md"):

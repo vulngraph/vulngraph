@@ -3,7 +3,9 @@
 **Does it need write access to my cloud?** No. Connectors start read-only and the executor rejects any
 action on a read-only connector before it makes a cloud call. Write access needs an admin to switch a
 connector to `read_write`, give its role the permissions, and then approve each action, with a second
-admin for destructive ones.
+admin for destructive ones. The optional executor is for emergency containment; read-only connectors
+hide non-runnable cloud-write controls. Your own agent can instead open an IaC PR under your review
+rules, link it and check the outcome after a cloud sync.
 
 **Do I need an LLM?** No. Inventory, checks, scanning and scoring work without one. An LLM adds the
 plain-English query box, chat and fix proposals, and it only proposes
@@ -13,7 +15,8 @@ plain-English query box, chat and fix proposals, and it only proposes
 interfaces. `LLM_FAST_MODEL` currently selects only CT phishing triage; it does not automatically
 reroute every feature. An external agent can call deterministic tools without a second Vulngraph model
 call. Its own inference cost is separate. Agents connect with OAuth or an API key and can be limited
-to some tools and accounts ([agent access](agent-access.md)). Cheaper hosted and local models still need task-specific
+to some tools and accounts. Start with `?profile=developer`; Finding Detail's **Continue with my agent**
+copies a prompt, and an admin can teach missing context inline ([agent access](agent-access.md)). Cheaper hosted and local models still need task-specific
 quality checks; see [cost controls](llm-providers.md#controlling-inference-cost).
 
 **What leaves my network?** See [the egress list](configuration.md#network-egress). By default, OSV receives

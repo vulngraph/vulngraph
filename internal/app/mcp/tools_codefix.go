@@ -31,7 +31,7 @@ const (
 
 // codeFixInstructions is the server-instructions procedure for code fixes.
 const codeFixInstructions = "To fix a finding in code, call plan_code_fix and follow its gate: pr_review means GitHub's own " +
-	"review is the approval, so open the pull request with your own GitHub access; vulngraph_approval means file " +
+	"review is the approval, so open the pull request with your own GitHub access, tell the reviewer any gate warnings, and never merge it; vulngraph_approval means file " +
 	"propose_code_fix and wait for a person before you open it. Then record the pull request with link_pull_request. " +
 	"Vulngraph never opens or merges a pull request, and a merged pull request is not proof of a fix until the resource is seen changed after it. " +
 	"Name your branch as the plan's tag says, or add its trailer to the pull request body, and Vulngraph finds and links it itself. " +
@@ -168,8 +168,23 @@ func planView(p codefix.Plan) map[string]any {
 		if s.Use != "" {
 			sources[i]["use"] = s.Use
 		}
+		if s.Address != "" {
+			sources[i]["address"] = s.Address
+		}
+		if s.ModulePath != "" {
+			sources[i]["module_path"] = s.ModulePath
+		}
+		if s.ModuleSource != "" {
+			sources[i]["module_source"] = s.ModuleSource
+		}
 	}
 	out["sources"] = sources
+	if p.OwnershipConflict != "" {
+		out["ownership_conflict"] = p.OwnershipConflict
+	}
+	if len(p.MissingContext) > 0 {
+		out["missing_context"] = p.MissingContext
+	}
 	if p.Abstain {
 		out["reason"] = p.Reason
 		out["next"] = "No fix location is established: say so, report the sources above and why, and ask a person. Do not guess a repo."
@@ -188,10 +203,14 @@ func planView(p codefix.Plan) map[string]any {
 		"source": p.Review.Source, "admin_enforced": string(p.Review.AdminEnforced), "dismisses_stale_reviews": p.Review.DismissesStale,
 		"requires_last_push_approval": p.Review.RequireLastPush, "bypass_actors_known": p.Review.BypassKnown, "bypass_actors": p.Review.BypassCount,
 	}
-	out["gate"] = map[string]any{"kind": p.Gate.Kind, "reason": p.Gate.Reason}
+	gate := map[string]any{"kind": p.Gate.Kind, "reason": p.Gate.Reason}
+	if len(p.Gate.Warnings) > 0 {
+		gate["warnings"] = p.Gate.Warnings
+	}
+	out["gate"] = gate
 	if p.Gate.Kind == codefix.GatePRReview {
 		out["next"] = fmt.Sprintf("GitHub's review is the approval. Open a pull request against %s that changes %s, with your own GitHub access, "+
-			"then call link_pull_request with its URL and finding_id. Vulngraph opens nothing.", p.DefaultBranch, p.Target.Path)
+			"then call link_pull_request with its URL and finding_id. Tell the human reviewer any gate warnings; do not merge. Vulngraph opens nothing.", p.DefaultBranch, p.Target.Path)
 	} else {
 		out["next"] = "A person must approve this plan first: call propose_code_fix with a summary, wait for the decision in get_agent_queue, " +
 			"and only after it is approved open the pull request (the proposal's answer carries the tag to put on it) and call " +
@@ -247,9 +266,9 @@ func (h *Handler) WithCodeFix(cf CodeFix, proposer CodeFixProposer) *Handler {
 		Description: "Where and how to fix a finding in code, and who approves. It changes no repo or finding; for an admin agent allowed link_pull_request it stores a tag (a branch name and trailer) where GitHub's review is the approval. Returns the target repo and path " +
 			"(from fix_location and the declared deploys_from and module_source claims, each with its use), the reviewers " +
 			"(the CODEOWNERS team), the ground rules, the observed review requirement of the repo's default branch, and gate: " +
-			"pr_review (GitHub enforces an approving review that binds administrators, dismisses stale approvals or requires approval of the " +
-			"last push, and has no bypass actors, all observed on a recent sync, so open the pull request yourself) or vulngraph_approval (a " +
-			"person approves the plan in Vulngraph first; anything not observed lands here). When no repo and file is established it abstains, with the reason: do not " +
+			"pr_review (an approving review and stale-review or last-push protection were observed and the bypass list was read, so open the pull request yourself; " +
+			"gate warnings say when actors can bypass or administrator enforcement was not observed) or vulngraph_approval (a " +
+			"person approves the plan in Vulngraph first when required protection or bypass visibility is missing). When no repo and file is established it abstains, with the reason: do not " +
 			"guess. Vulngraph never opens a pull request. Not available to a credential limited to some accounts.",
 		InputSchema: objSchema(map[string]any{
 			"finding_id": strProp("the finding to fix (preferred)"),

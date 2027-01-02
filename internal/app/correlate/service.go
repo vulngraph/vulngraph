@@ -375,13 +375,14 @@ func outranks(a, b asset.Edge) bool {
 // is modified.
 func mergeDuplicate(base, other asset.Edge) asset.Edge {
 	prov := mergeProvenance(base.Properties["provenance"], other.Properties["provenance"])
+	pathAmbiguous := base.Properties["path_ambiguous"] == "true" || other.Properties["path_ambiguous"] == "true"
 	var add []string
 	for _, k := range declarationKeys {
 		if _, ok := base.Properties[k]; !ok && other.Properties[k] != "" {
 			add = append(add, k)
 		}
 	}
-	if prov == base.Properties["provenance"] && len(add) == 0 {
+	if prov == base.Properties["provenance"] && len(add) == 0 && !pathAmbiguous {
 		return base
 	}
 	props := make(map[string]string, len(base.Properties)+len(add)+1)
@@ -393,6 +394,10 @@ func mergeDuplicate(base, other asset.Edge) asset.Edge {
 	}
 	if prov != "" {
 		props["provenance"] = prov
+	}
+	if pathAmbiguous {
+		delete(props, "path")
+		props["path_ambiguous"] = "true"
 	}
 	base.Properties = props
 	return base

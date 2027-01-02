@@ -171,7 +171,7 @@ var metadataProjectedKeys = []string{
 	"workflow_id", "coverage", "condition",
 	"account_id", "address", "allowed", "custom_name", "denied", "deny_world", "direction",
 	"destination_ranges", "firewall_rules_complete", "network_interfaces", "nsg_rules_complete", "network_interfaces_complete", "direct_public_ip",
-	"disabled", "drift", "exec_role", "external_ip_configured", "federated_provider", "group_policies", "group_policies_complete",
+	"disabled", "drift", "exec_role", "external_ip_configured", "federated_provider", "file_path", "group_policies", "group_policies_complete",
 	"container_ports", "iam_role_arn", "ipv4_prefixes", "in_public_subnet", "in_public_subnet_v6", "iam.gke.io/gcp-service-account", "image", "images", "ingress", "ingress_rules", "ip_address_type",
 	"instances", "internet_exportable", "ipv6_addresses", "kind", "listener_forwarding", "listeners", "live_type", "load_balancer_arns", "manifest_key", "match", "module_path", "module_ref", "module_source", "namespace",
 	"oci_primary_ipv4_path", "effective_rules", "effective_revision", "network_owner",

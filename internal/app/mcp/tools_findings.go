@@ -50,12 +50,14 @@ func (h *Handler) registerListFindings(findings FindingLister) {
 			"count is the rows on this page, never the size of the set. " +
 			"A page over the response cap is shortened: response_truncated says how many rows were kept, count is then those rows, and next_cursor is left out (next_cursor_dropped) because it would skip the dropped rows, so follow its how_to_page rather than stopping. " +
 			"dependents is present only when dependents_known is true: false means NOT MEASURED (the read failed, or the graph does not model what depends on that type), never 'nothing depends on it'; dependents_lower_bound true means at least that many. " +
+			"For repo, repo_complete false and repo_truncated true mean the graph lookup was bounded or its row count was unknown; even a complete graph lookup covers only modelled lineage, not the entire estate. " +
 			"Rows leave out the long free text (description, remediation, metadata): get_finding_context returns them for one finding.",
 		InputSchema: objSchema(map[string]any{
 			"source":           strProp("filter by source (cspm, supply_chain, iac, aws_guardduty, ...; nuclei is historical); an unknown source is refused with the known ones"),
 			"provider":         strProp("filter by provider, as the Findings page provider filter: aws, azure, cloudflare, gcp, github, google, kubernetes, oci, okta or unknown (every provider the inventory carries). A finding belongs to the provider its source names (aws_guardduty, gcp_scc, azure_defender, ghas_*, ci_access), else to the provider of the asset it is on, and a package finding to the provider of every image, host or repository that ships it; unknown is the findings that resolve to no provider"),
 			"severity":         strProp("filter by severity: critical, high, medium, low or info"),
 			"resource_id":      strProp("only findings on this resource id"),
+			"repo":             strProp("only findings on this repository or on assets the graph links to it via defined_in / deployment lineage (org/name); refused to account-limited credentials"),
 			"check_id":         strProp("only findings of this check"),
 			"ids":              strProp("only these exact finding ids, comma-separated (at most 500): a review-queue cluster's finding_ids, the set the UI's cluster link opens"),
 			"cluster":          strProp("only the findings of the review-queue cluster with this cluster_key (from get_review_queue), read again from a queue scan of its action class, whatever its size, as the UI's cluster link opens; it may differ from an earlier get_review_queue answer when decisions changed since or that answer's scan was cut. Not with ids; refused to a credential limited to some accounts. cluster_complete false means the queue scan was cut, so the cluster may hold more"),
@@ -110,7 +112,13 @@ func (h *Handler) registerListFindings(findings FindingLister) {
 				return nil, fmt.Errorf("list_findings: %w", err)
 			}
 			f.ResourceAccountIn = scopeAccounts(ctx)
-			fs, err := findings.List(ctx, f)
+			var fs []finding.Finding
+			var repoComplete *bool
+			if _, present := args["repo"]; present {
+				fs, repoComplete, err = h.listRepoFindings(ctx, findings, args, f)
+			} else {
+				fs, err = findings.List(ctx, f)
+			}
 			if errors.Is(err, finding.ErrBadCursor) {
 				return nil, fmt.Errorf("list_findings: %w: invalid cursor", errInvalidParams)
 			}
@@ -122,6 +130,10 @@ func (h *Handler) registerListFindings(findings FindingLister) {
 				rows[i].Description, rows[i].Remediation, rows[i].Metadata = "", "", nil
 			}
 			out := map[string]any{"findings": rows, "count": len(fs)}
+			if repoComplete != nil {
+				out["repo_complete"] = *repoComplete
+				out["repo_truncated"] = !*repoComplete
+			}
 			if complete != nil {
 				out["cluster_complete"] = *complete
 			}

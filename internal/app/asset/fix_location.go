@@ -38,10 +38,13 @@ type FixLocation struct {
 	TagOwner *FixTagOwner `json:"tag_owner,omitempty"`
 	// Repos are the defined_in candidates, strongest first, at most
 	// MaxFixRepoCandidates. Truncated means more claims were left out.
-	Repos          []FixRepo `json:"repos,omitempty"`
-	Truncated      bool      `json:"truncated,omitempty"`
-	Conflict       bool      `json:"conflict,omitempty"`
-	ConflictReason string    `json:"conflict_reason,omitempty"`
+	Repos                   []FixRepo `json:"repos,omitempty"`
+	Truncated               bool      `json:"truncated,omitempty"`
+	Conflict                bool      `json:"conflict,omitempty"`
+	ConflictReason          string    `json:"conflict_reason,omitempty"`
+	OwnershipConflictReason string    `json:"ownership_conflict_reason,omitempty"`
+	LocationConflict        bool      `json:"location_conflict,omitempty"`
+	LocationConflictReason  string    `json:"location_conflict_reason,omitempty"`
 	// Winner is the ResolveOwnership answer: the single source of truth for
 	// routing. Source "none" is an affirmative "no tier named an owner".
 	Winner *FixWinner `json:"winner,omitempty"`
@@ -56,12 +59,15 @@ type FixTagOwner struct {
 
 // FixRepo is one repo claiming to declare the asset.
 type FixRepo struct {
-	Repo        string `json:"repo"`
-	Path        string `json:"path,omitempty"`   // declaring file, when the edge knows it
-	Confidence  string `json:"confidence"`       // the defined_in edge's confidence
-	Source      string `json:"source,omitempty"` // the correlator rule that drew the edge
-	InInventory bool   `json:"in_inventory"`     // false: the repo's CODEOWNERS could not be consulted
-	Codeowners  string `json:"codeowners"`       // one of the Codeowners* states
+	Repo         string `json:"repo"`
+	Path         string `json:"path,omitempty"` // declaring file, when the edge knows it
+	Address      string `json:"address,omitempty"`
+	ModulePath   string `json:"module_path,omitempty"`
+	ModuleSource string `json:"module_source,omitempty"`
+	Confidence   string `json:"confidence"`       // the defined_in edge's confidence
+	Source       string `json:"source,omitempty"` // the correlator rule that drew the edge
+	InInventory  bool   `json:"in_inventory"`     // false: the repo's CODEOWNERS could not be consulted
+	Codeowners   string `json:"codeowners"`       // one of the Codeowners* states
 	// Team is the CODEOWNERS owner as it is reached (OwnerContact): an email
 	// stays an email, so whoever reads the plan can contact it.
 	Team    string `json:"codeowners_team,omitempty"`
@@ -100,6 +106,7 @@ func ResolveFixLocation(a Asset, ev OwnershipEvidence, tagKeys []string) FixLoca
 		path := e.Properties["path"]
 		r := FixRepo{
 			Repo: clipFix(e.DstID), Path: clipFix(path), Confidence: edgeConfidence(e),
+			Address: clipFix(e.Properties["address"]), ModulePath: clipFix(e.Properties["module_path"]), ModuleSource: clipFix(e.Properties["module_source"]),
 			Source: clipFix(e.Properties["rule"]), Codeowners: CodeownersUnknown,
 		}
 		if repo, ok := ev.Repos[e.DstID]; ok {
@@ -114,8 +121,11 @@ func ResolveFixLocation(a Asset, ev OwnershipEvidence, tagKeys []string) FixLoca
 		}
 		fl.Repos = append(fl.Repos, r)
 	}
+	fl.OwnershipConflictReason = strings.Join(reasons, "; ")
 	if _, equal := StrongestEdge(ev.DefinedIn, DefiningRepo); equal > 1 {
-		reasons = append(reasons, fmt.Sprintf("%d repos hold equal-strength defined_in claims", equal))
+		fl.LocationConflict = true
+		fl.LocationConflictReason = fmt.Sprintf("%d repos hold equal-strength defined_in claims", equal)
+		reasons = append(reasons, fl.LocationConflictReason)
 	}
 	if len(reasons) > 0 {
 		fl.Conflict, fl.ConflictReason = true, strings.Join(reasons, "; ")

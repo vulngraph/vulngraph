@@ -74,8 +74,8 @@ func reviewPosture(m map[string]string, req asset.ReviewRequirement, rules branc
 	}
 	adminKnown := req.AdminEnforced == asset.ReviewRequired || req.AdminEnforced == asset.ReviewNotRequired
 	switch {
-	case !required && rulesObserved, required && req.Source != asset.ReviewSourceBranchProtection:
-		// A ruleset review binds administrators; no review has nothing to exempt them from.
+	case !required && rulesObserved, required && req.AdminEnforced == asset.ReviewRequired:
+		// A rule proven to bind administrators, or no review to exempt them from.
 		m[metaReviewAdminsExempt] = "false"
 	case required && complete && rules.ReviewBypassKnown && adminKnown:
 		m[metaReviewAdminsExempt] = strconv.FormatBool(req.AdminEnforced == asset.ReviewNotRequired)

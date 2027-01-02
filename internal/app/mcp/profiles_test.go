@@ -64,6 +64,15 @@ func TestProfilesNarrowListAndCalls(t *testing.T) {
 	require.Equal(t, codeForbidden, resp.Error.Code)
 	resp = profileRPC(t, profileRequest(t, h, limited, "/api/mcp?profile=triage", "", list))
 	require.ElementsMatch(t, []string{"list_findings", "add_note"}, toolNames(resp))
+
+	developer, ok := ProfileTools("developer")
+	require.True(t, ok)
+	require.Len(t, developer, 11)
+	resp = profileRPC(t, profileRequest(t, h, adminCtx(), "/api/mcp?profile=developer", "", list))
+	require.ElementsMatch(t, developer, toolNames(resp))
+	triage, _ := ProfileTools("triage")
+	require.Contains(t, triage, "propose_code_fix")
+	require.Contains(t, triage, "link_pull_request")
 }
 
 func TestProfilesInvalidAndCopies(t *testing.T) {
@@ -71,7 +80,7 @@ func TestProfilesInvalidAndCopies(t *testing.T) {
 	for _, url := range []string{"/api/mcp?profile=unknown", "/api/mcp?profile=", "/api/mcp?profile=full&profile=context"} {
 		r := profileRequest(t, h, viewerCtx(), url, "", `{}`)
 		require.Equal(t, http.StatusBadRequest, r.Code)
-		require.Contains(t, r.Body.String(), "full, context, triage")
+		require.Contains(t, r.Body.String(), "full, context, triage, developer")
 	}
 	r := profileRequest(t, h, viewerCtx(), "/api/mcp", "other", `{}`)
 	require.Equal(t, http.StatusBadRequest, r.Code)
@@ -83,5 +92,9 @@ func TestProfilesInvalidAndCopies(t *testing.T) {
 	one, _ := ProfileTools("context")
 	one[0] = "modified"
 	two, _ := ProfileTools("context")
+	require.NotEqual(t, one[0], two[0])
+	one, _ = ProfileTools("developer")
+	one[0] = "modified"
+	two, _ = ProfileTools("developer")
 	require.NotEqual(t, one[0], two[0])
 }

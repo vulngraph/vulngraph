@@ -48,7 +48,7 @@ export const NAV_GROUPS: NavGroup[] = [
     label: "Triage",
     items: [
       { id: "findings", label: "Findings", icon: ShieldAlert, to: "/investigate/findings" },
-      { id: "decisions", label: "Decisions", icon: Activity, to: "/decisions", shortcut: "d" },
+      { id: "decisions", label: "Inbox", icon: Activity, to: "/decisions", shortcut: "d" },
       { id: "posture", label: "Posture", icon: ShieldCheck, to: "/compliance", shortcut: "c" },
       { id: "drift", label: "Drift", icon: GitCompare, to: "/investigate/drift" },
     ],

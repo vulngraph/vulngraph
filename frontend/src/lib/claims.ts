@@ -3,7 +3,8 @@
 // value is caught before the round trip; the server stays the authority.
 import type { AddNoteRequest, Note, NoteGap, NoteRelation, NoteSubjectKind } from "./api";
 
-export type ClaimRelation = Exclude<NoteRelation, "note">;
+// Environment is declared by the inline finding card, not the general form.
+export type ClaimRelation = Exclude<NoteRelation, "note" | "environment">;
 
 export const CLAIM_RELATIONS: ClaimRelation[] = [
   "deploys_from",
@@ -286,7 +287,10 @@ export type ValuePart = { label: string; text: string; href?: string };
 export function valueParts(n: Pick<Note, "relation" | "value">): ValuePart[] {
   const v = (n.value ?? {}) as Record<string, unknown>;
   const s = (k: string) => (typeof v[k] === "string" ? (v[k] as string) : "");
-  switch (n.relation) {
+  // Environment is added by the notes API; generated types may lag the server.
+  switch (n.relation as string) {
+    case "environment":
+      return [{ label: "environment", text: s("label") === s("tier") || !s("tier") ? s("label") : `${s("label")} (→ ${s("tier")})` }];
     case "deploys_from":
     case "module_source":
       return [
@@ -319,6 +323,8 @@ export function checkText(n: Pick<Note, "check">, ago: (iso: string) => string):
       return `verified ${ago(n.check.checked_at)}`;
     case "contradicted":
       return "evidence contradicts this — verify first";
+    case "unobserved":
+      return "Declared (not independently observed)";
     default:
       return "cannot be verified";
   }

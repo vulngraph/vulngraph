@@ -82,21 +82,22 @@ func TestNoteClaimRecheck_AccountClaimNeverFreshOnUnreadEvidence(t *testing.T) {
 		setup func(*fakeClaimAccounts)
 		w     func(*NoteClaimRecheckWorker)
 		want  string
+		state string
 	}{
-		{"read error", func(a *fakeClaimAccounts) { a.err = errors.New("clickhouse down") }, nil, "could not be read"},
-		{"no attributed resources", func(a *fakeClaimAccounts) { a.att["111"] = accountAttribution() }, nil, "no IaC-attributed"},
-		{"no current rollup", func(*fakeClaimAccounts) {}, nil, "no current IaC rollup"},
+		{"read error", func(a *fakeClaimAccounts) { a.err = errors.New("clickhouse down") }, nil, "could not be read", note.CheckUnknown},
+		{"no attributed resources", func(a *fakeClaimAccounts) { a.att["111"] = accountAttribution() }, nil, noEvidence, note.CheckUnobserved},
+		{"no current rollup", func(*fakeClaimAccounts) {}, nil, "no current IaC rollup", note.CheckUnknown},
 		{"rollup truncated", func(a *fakeClaimAccounts) {
 			att := accountAttribution(asset.AttributionGroup{Repo: "acme/infra", Resources: 10})
 			att.Truncated = true
 			a.att["111"] = att
-		}, nil, "too many repos"},
+		}, nil, "too many repos", note.CheckUnknown},
 		{"connector not swept recently", func(a *fakeClaimAccounts) {
 			att := accountAttribution(asset.AttributionGroup{Repo: "acme/infra", Resources: 10})
 			att.NewestSeen = recheckNow.Add(-72 * time.Hour)
 			a.att["111"] = att
-		}, nil, "not seen"},
-		{"no source configured", func(*fakeClaimAccounts) {}, func(w *NoteClaimRecheckWorker) { w.accounts = nil }, "no account evidence source"},
+		}, nil, "not seen", note.CheckUnknown},
+		{"no source configured", func(*fakeClaimAccounts) {}, func(w *NoteClaimRecheckWorker) { w.accounts = nil }, "no account evidence source", note.CheckUnknown},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -107,7 +108,7 @@ func TestNoteClaimRecheck_AccountClaimNeverFreshOnUnreadEvidence(t *testing.T) {
 				tc.w(w)
 			}
 			require.NoError(t, recheck(t, w))
-			require.Equal(t, note.CheckUnknown, store.checks["c1"].State)
+			require.Equal(t, tc.state, store.checks["c1"].State)
 			require.Contains(t, store.checks["c1"].Reason, tc.want)
 		})
 	}
@@ -158,4 +159,15 @@ func TestNoteClaimRecheck_AccountThresholds(t *testing.T) {
 			require.Equal(t, tc.want, store.checks["c1"].State, store.checks["c1"].Reason)
 		})
 	}
+}
+
+func TestAccountClaimUnobservedPathNeedsCompleteEvidence(t *testing.T) {
+	c := accountClaimOn("c", "111", note.RelationDeploysFrom, `{"repo":"example/infra","path":"db/main.tf"}`)
+	att := accountAttribution(asset.AttributionGroup{Repo: "example/infra", Resources: 10})
+	require.Equal(t, note.CheckUnobserved, judgeAccountClaim(c, att, recheckNow).State)
+	att.Truncated = true
+	require.Equal(t, note.CheckUnknown, judgeAccountClaim(c, att, recheckNow).State)
+	att.Truncated = false
+	att.Groups = append(att.Groups, asset.AttributionGroup{Repo: "example/other", Resources: 1})
+	require.Equal(t, note.CheckUnknown, judgeAccountClaim(c, att, recheckNow).State)
 }

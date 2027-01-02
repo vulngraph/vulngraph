@@ -74,6 +74,7 @@ func TestResolveFixLocation(t *testing.T) {
 			ev:   OwnershipEvidence{DefinedIn: []Edge{definedIn("acme/infra", "high", "tf/vpc.tf")}, Repos: repos},
 			check: func(t *testing.T, fl FixLocation) {
 				assert.True(t, fl.Conflict)
+				assert.False(t, fl.LocationConflict)
 				assert.Contains(t, fl.ConflictReason, `"payments"`)
 				assert.Contains(t, fl.ConflictReason, `"net"`)
 				assert.Equal(t, OwnerSourceTag, fl.Winner.Source)
@@ -94,10 +95,23 @@ func TestResolveFixLocation(t *testing.T) {
 			ev:   OwnershipEvidence{DefinedIn: []Edge{definedIn("acme/other", "low", ""), definedIn("acme/infra", "low", "")}, Repos: repos},
 			check: func(t *testing.T, fl FixLocation) {
 				assert.True(t, fl.Conflict)
+				assert.True(t, fl.LocationConflict)
+				assert.Contains(t, fl.LocationConflictReason, "2 repos")
 				assert.Contains(t, fl.ConflictReason, "2 repos hold equal-strength")
 				require.Len(t, fl.Repos, 2)
 				assert.Equal(t, "acme/infra", fl.Repos[0].Repo, "ties order by repo id")
 				assert.Equal(t, OwnerSourceNone, fl.Winner.Source)
+			},
+		},
+		{
+			name: "ownership and location conflicts remain distinct",
+			a:    Asset{ID: "r", Tags: map[string]string{"team": "payments"}},
+			ev:   OwnershipEvidence{DefinedIn: []Edge{definedIn("acme/other", "high", ""), definedIn("acme/infra", "high", "tf/vpc.tf")}, Repos: repos},
+			check: func(t *testing.T, fl FixLocation) {
+				assert.True(t, fl.LocationConflict)
+				assert.Contains(t, fl.LocationConflictReason, "2 repos")
+				assert.Contains(t, fl.OwnershipConflictReason, `"payments"`)
+				assert.Contains(t, fl.OwnershipConflictReason, `"net"`)
 			},
 		},
 		{
@@ -136,6 +150,18 @@ func TestResolveFixLocation(t *testing.T) {
 			tt.check(t, ResolveFixLocation(tt.a, tt.ev, nil))
 		})
 	}
+}
+
+func TestResolveFixLocationTerraformContext(t *testing.T) {
+	e := definedIn("example/infra", "medium", "deploy.tf")
+	e.Properties["address"] = "aws_security_group.db"
+	e.Properties["module_path"] = "module.db"
+	e.Properties["module_source"] = strings.Repeat("x", 500)
+	fl := ResolveFixLocation(Asset{ID: "sg"}, OwnershipEvidence{DefinedIn: []Edge{e}}, nil)
+	require.Len(t, fl.Repos, 1)
+	assert.Equal(t, "aws_security_group.db", fl.Repos[0].Address)
+	assert.Equal(t, "module.db", fl.Repos[0].ModulePath)
+	assert.LessOrEqual(t, utf8.RuneCountInString(fl.Repos[0].ModuleSource), maxFixFieldRunes+1)
 }
 
 func TestServiceFixLocation(t *testing.T) {

@@ -969,3 +969,36 @@ test("agent counters do not claim zero while their reads are pending", async () 
   release();
   expect(await screen.findByText("Agent proposals: 0 · Agent queue: 0")).toBeInTheDocument();
 });
+
+test("admins can review pending knowledge proposals from the inbox", async () => {
+  server.use(meHandler("admin"), http.get("/api/notes", ({ request }) => {
+    const params = new URL(request.url).searchParams;
+    return HttpResponse.json(params.get("claims") === "proposed" ? (params.get("origin") === "file" ? [{ id: "p2" }] : [{ id: "p1" }]) : []);
+  }));
+  renderApp("/decisions");
+  expect(await screen.findByRole("heading", { name: "Inbox" })).toBeInTheDocument();
+  const section = await screen.findByRole("region", { name: "Knowledge proposals" });
+  expect(await within(section).findByText("2 awaiting review")).toBeInTheDocument();
+  expect(within(section).getByRole("link", { name: "Review →" })).toHaveAttribute("href", "/settings?sub=knowledge&tab=proposals");
+});
+
+test("proposal counts at the server cap are presented as a lower bound", async () => {
+  server.use(meHandler("admin"), http.get("/api/notes", ({ request }) => {
+    const params = new URL(request.url).searchParams;
+    return HttpResponse.json(params.get("claims") === "proposed" && params.get("origin") === "agent" ? Array.from({ length: 100 }, (_, id) => ({ id: String(id) })) : []);
+  }));
+  renderApp("/decisions");
+  expect(await screen.findByText("At least 100 awaiting review")).toBeInTheDocument();
+});
+
+test("the inbox explains consequences of risk and agent approvals", async () => {
+  const proposals = [
+    { id: "p1", status: "pending", revision: 1, kind: "code_fix", params: { repo: "example/repo" }, reviews: [], plan: "Open a PR", created_at: "2026-01-01T00:00:00Z" },
+    { id: "p2", status: "pending", revision: 1, kind: "cloud_action", params: {}, reviews: [], plan: "Change a resource", created_at: "2026-01-01T00:00:00Z" },
+  ];
+  server.use(meHandler("viewer"), http.get("/api/agent/proposals", () => HttpResponse.json({ items: proposals })), http.get("/api/queue", () => HttpResponse.json({ items: [triageItems[0]] })));
+  renderApp("/decisions");
+  expect(await screen.findByText(/Records human verdict in Vulngraph/)).toBeInTheDocument();
+  expect(screen.getByText(/Approves agent to open a PR against the planned path/)).toBeInTheDocument();
+  expect(screen.getByText(/Approves agent to execute a single scoped cloud action/)).toBeInTheDocument();
+});

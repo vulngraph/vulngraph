@@ -544,10 +544,11 @@ func ScoreKnown(f Finding) bool {
 
 // Filter narrows a ListFindings query. Zero values mean "no filter".
 type Filter struct {
-	Source     string
-	Severity   Severity
-	ResourceID string // only findings on this resource (for graph-aware enrichment)
-	CheckID    string // only findings from this check (drill-down from a cluster)
+	Source      string
+	Severity    Severity
+	ResourceID  string   // only findings on this resource (for graph-aware enrichment)
+	ResourceIDs []string // only findings on any of these resources
+	CheckID     string   // only findings from this check (drill-down from a cluster)
 	// CheckIDIn narrows to an exact set of checks (a Posture control's checks).
 	CheckIDIn []string
 	// IDIn narrows to an exact set of findings: a link from a set that counts

@@ -348,7 +348,7 @@ func writeInputError(w http.ResponseWriter, err error) bool {
 	case errors.As(err, &invalid):
 		out = errs.InvalidInput(invalid.Detail)
 	case errors.Is(err, ErrInvalidRelation):
-		out = errs.InvalidInput("relation must be note, deploys_from, module_source, accountable_team, reviewers, runbook, tracker, escalation or ground_rule")
+		out = errs.InvalidInput("relation must be note, deploys_from, module_source, accountable_team, reviewers, runbook, tracker, escalation, ground_rule or environment")
 	case errors.Is(err, ErrTooManyClaims):
 		out = errs.Conflict("this subject, or the estate as a whole, already has the maximum number of claims (50 per subject, 2000 in all); delete one or wait for one to expire")
 	case errors.Is(err, ErrInvalidCursor):

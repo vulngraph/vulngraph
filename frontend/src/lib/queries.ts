@@ -527,6 +527,29 @@ export function useAssetClaims(assetId: string) {
   return useClaimPages({ kind: "asset", id: assetId });
 }
 
+// Read every page before treating a subject's claim as absent.
+export function useSubjectClaims(kind: "asset" | "account", id: string, enabled: boolean) {
+  return useQuery({
+    queryKey: ["notes", "subject-claims", kind, id],
+    enabled: enabled && !!id,
+    queryFn: async () => {
+      const items: Note[] = [];
+      const seen = new Set<string>();
+      let cursor = "";
+      do {
+        const q = new URLSearchParams({ claims: "all", limit: "100", subject_kind: kind, subject_id: id });
+        if (cursor) q.set("cursor", cursor);
+        let next = "";
+        items.push(...await api.get<Note[]>(`/api/notes?${q}`, { onHeaders: (h) => { next = h.get("X-Next-Cursor") ?? ""; } }));
+        if (next && seen.has(next)) throw new Error("Repeated claims cursor");
+        if (next) seen.add(next);
+        cursor = next;
+      } while (cursor);
+      return items;
+    },
+  });
+}
+
 export function useAddClaim() {
   const qc = useQueryClient();
   return useMutation({

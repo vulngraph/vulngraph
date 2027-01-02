@@ -56,6 +56,7 @@ func TestPGRepo_ClaimLifecycle(t *testing.T) {
 	require.Len(t, deploys.ContentHash, 64)
 	team := declare(RelationAccountableTeam, SubjectAccount, account, `{"team":"payments"}`, account)
 	rule := declare(RelationGroundRule, SubjectEstate, EstateSubjectID, `{"text":"two reviewers"}`, "*")
+	environment := declare(RelationEnvironment, SubjectAccount, account, `{"label":"customer-dedicated","tier":"prod"}`, account)
 
 	notes, err := svc.ForSubject(ctx, SubjectAsset, assetID)
 	require.NoError(t, err)
@@ -68,13 +69,17 @@ func TestPGRepo_ClaimLifecycle(t *testing.T) {
 	for _, c := range claims {
 		ids[c.ID] = true
 	}
-	require.True(t, ids[deploys.ID] && ids[team.ID] && ids[rule.ID])
+	require.True(t, ids[deploys.ID] && ids[team.ID] && ids[rule.ID] && ids[environment.ID])
 	require.False(t, ids[plain.ID])
 
 	byRelation, err := svc.ListByRelation(ctx, RelationAccountableTeam, SubjectAccount, account)
 	require.NoError(t, err)
 	require.Len(t, byRelation, 1)
 	require.Equal(t, UseVerifyFirst, byRelation[0].Use, "an account-level checked relation is verify_first until its account check exists")
+	byEnvironment, err := svc.ListByRelation(ctx, RelationEnvironment, SubjectAccount, account)
+	require.NoError(t, err)
+	require.Len(t, byEnvironment, 1)
+	require.Equal(t, UseAnswer, byEnvironment[0].Use)
 
 	t.Run("recheck listing puts never-checked claims first, then the oldest check", func(t *testing.T) {
 		long := time.Now().Add(time.Hour)
@@ -194,6 +199,11 @@ func TestPGRepo_ClaimLifecycle(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, CheckContradicted, checks[deploys.ID].State)
 		require.WithinDuration(t, at, checks[deploys.ID].ChangedAt, time.Millisecond)
+
+		require.NoError(t, svc.SaveCheck(ctx, AnchorCheck{NoteID: deploys.ID, State: CheckUnobserved, CheckedAt: at, ChangedAt: at}))
+		checks, err = svc.Checks(ctx, []string{deploys.ID})
+		require.NoError(t, err)
+		require.Equal(t, CheckUnobserved, checks[deploys.ID].State)
 
 		require.Error(t, svc.SaveCheck(ctx, AnchorCheck{NoteID: deploys.ID, State: "changed", CheckedAt: at}), "the state check constraint holds")
 	})

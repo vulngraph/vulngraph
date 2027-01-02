@@ -75,8 +75,8 @@ test("the search matches pages by name before typing two characters, and Escape 
   fireEvent.click(screen.getByRole("button", { name: "Search" }));
   const dialog = await screen.findByRole("dialog", { name: "Search" });
   const input = within(dialog).getByRole("textbox", { name: "Search" });
-  fireEvent.change(input, { target: { value: "dec" } });
-  const page = await within(dialog).findByRole("option", { name: /Decisions/ });
+  fireEvent.change(input, { target: { value: "inb" } });
+  const page = await within(dialog).findByRole("option", { name: /Inbox/ });
   fireEvent.click(page);
   await waitFor(() => expect(router.state.location.pathname).toBe("/decisions"));
 

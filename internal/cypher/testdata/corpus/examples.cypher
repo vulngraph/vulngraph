@@ -578,8 +578,8 @@ ORDER BY repo LIMIT 200
 MATCH (a:Asset)-[:ExposedToInternet]->(:Asset {id: 'internet'})
 WHERE a.type IN ['api_gateway', 'azure_function', 'azure_sql_database', 'azure_sql_server', 'azure_storage_account',
     'azure_webapp', 'cloud_function', 'cloudrun_service', 'cloudsql_instance', 'container_image', 'dynamodb_table',
-    'ecs_service', 'elasticache_cluster', 'gce_instance', 'gcp_forwarding_rule', 'k8s_service', 'lambda_function',
-    'load_balancer', 'rds_instance', 's3_bucket', 'secretsmanager_secret', 'ssm_parameter']
+    'ec2_instance', 'ecs_service', 'elasticache_cluster', 'gce_instance', 'gcp_forwarding_rule', 'k8s_service', 'lambda_function',
+    'load_balancer', 'rds_instance', 's3_bucket', 'secretsmanager_secret', 'security_group', 'ssm_parameter']
   AND NOT (a)-[:DefinedInAsset]->(:Repo)
 RETURN a
 ORDER BY a.score DESC

@@ -44,7 +44,7 @@ Two local-only notes:
 The demo is a fictional AWS account, Acme, with a public web server, two services, a database, a bucket of
 customer exports and a GitHub repository. It makes no cloud calls and needs no credentials. With the demo connector, disk scanning reads a bundled disk image with the same scanner and pipeline used for cloud snapshots; no cloud snapshot is read.
 
-Every page is in the left sidebar, grouped as Triage (Findings, Decisions, Posture, Drift), Inventory (Graph,
+Every page is in the left sidebar, grouped as Triage (Findings, Inbox, Posture, Drift), Inventory (Graph,
 Assets, Identity, Data, Domains, Cost), Agent and System. The Agent and System entries are the sections of the
 Settings page, so where these docs say **Settings → Connectors**, open **Connectors** under System. On a phone
 the sidebar opens from the menu button at the top left. The **Theme** switcher is in the top bar on desktop
@@ -54,14 +54,14 @@ system. At phone width tables keep their key columns and the page never scrolls 
 
 **Search** in the top bar (or **⌘K**, **Ctrl K** or **/**) finds pages by name and, from two characters,
 findings, assets and repositories; arrow keys move and Enter opens. **?** lists every keyboard shortcut,
-including the single keys that open pages (**h** for Home, **d** for Decisions and so on). Hovering a link
+including the single keys that open pages (**h** for Home, **d** for Inbox and so on). Hovering a link
 to an asset, or one of a findings list's first rows, starts loading it, so the page usually opens on its data.
 
 | Page | What it shows |
 |---|---|
 | Home | The estate at a glance: the Urgent findings (the Findings Urgent tab), findings in the top score band (a band, not the Urgent set), connectors synced, posture (failing, partially assessed and not assessed controls apart) and the decisions waiting for a person |
 | Findings | Three tabs, each with its count. **Urgent** (the default unless it is empty) is the evidence-based [must-fix](capabilities.md#prioritisation) class: a real attack path that is exploitable, an active threat, or a live leaked key, with a "why urgent" chip on each row. It is not the score band Home's top-band card counts; when it is empty it says no finding is currently urgent, counts the unclassified and elevated ones and links the elevated set, never that nothing is reachable. **Quick wins** lists low-risk fixes with evidence that the resource is not internet-facing or production; unknown never qualifies. **All** is every open finding, ranked by score; a link from another page that names a filter opens it. Old `?view=mustFix` and `?view=startHere` links open Urgent and Quick wins. A grouped row shows a fix only when every instance shares it, otherwise "fixes differ per instance". An AWS role's or user's blast radius reads "at least N", and so does a walk cut at its 500-asset budget. A finding page leads with a **Where** card: what is affected, where it lives, whether it runs, internet exposure, what it reaches, where it came from, its owner and the fix, each reading "unknown:" with the reason when the evidence is missing; the severity reasoning and risk story are under **How this was decided** |
-| Decisions | What was proposed, the exact plan, and who approved, denied or asked for changes. A read-only `observe` decision is labelled **Read-only**; the safe-to-fix band grades only state-changing ones |
+| Inbox (`/decisions`) | What was proposed, its consequence, and who approved, denied or asked for changes; Knowledge proposals link to human review. A read-only `observe` decision is labelled **Read-only**; the safe-to-fix band grades only state-changing ones |
 | Posture | Which clouds are assessed, then the failing controls ranked by severity and resources, each with its failing checks, the resources they fail on and the fix. Controls that cannot be assessed yet are grouped apart with the reason and what unblocks it (a stale connector is named, with why); controls for clouds with no connector are out of scope and collapsed at the bottom. Framework tags filter the page and show coverage, not a score. An admin can mark a failing resource intended for a control (a reason and an expiry), and the control lists it. The NIST requirements section opens collapsed with its counts and pages failing first when expanded. Only live evidence fails a control; a check found only in a repository's Terraform or manifests is shown as "declared in code", never as a failure |
 | Drift | Inventory changes in the window: new assets, new exposures, exposures removed and changed assets. Routine churn is grouped into one row per kind, type, account, region and name pattern (dozens of `vol-#` volumes, autoscaler nodes; only generated digits and ids are masked, so names that differ in letters stay apart), with exact counts, findings and worst risk per row; expand a row for its members or switch to the flat list. Filter by kind, provider, account, region, asset type, findings, exposure and text; the filters live in the URL. An admin can hide a group, or a whole type, from this page for up to a year (30 days by default); the dialog says how many current changes the rule covers. Hiding never touches findings, scores or alerts, a new exposure is hidden only by a confirmed rule for one account, and the page always says how many changes are hidden. A new asset reads "created" or "launched" only when its own creation time is within a day of first being seen; otherwise "first seen", which may also mean newly readable |
 | Graph | Plain-English questions, read-only Cypher, a row of **Quick starts** (the Kubernetes ones, **Exposed K8s workloads** and **Full supply chain attack path**, appear only with a Kubernetes connector) and the full query library ([query cookbook](queries.md)). The results table shows a node's **Graph risk** (its propagated graph score, what the quick starts filter on) and its **Worst finding** apart. With an LLM configured, **Ask AI** answers a question in words built from the rows the query returned, and says which part of the question the graph could not apply. Every result has a **Graph / Table** switch; a result of 40 or more nodes opens as a table |
@@ -89,6 +89,11 @@ What you should see, and when:
 Then try the [examples](examples.md): ask the graph a question, see why the escalation is Elevated, trace a package
 to its repository. The [query cookbook](queries.md) lists every ready-made query.
 
+On Finding Detail, **Continue with my agent** copies a prompt for your MCP client. An admin can use
+**Teach Vulngraph** to add missing environment or repository context inline. Start a coding agent with
+`?profile=developer`; it can plan and open a code-fix PR using its own access, then link it for later
+live verification ([agent access](agent-access.md#code-fixes-through-pull-requests)).
+
 To see the checks without the stack at all: `docker compose exec serve /graph scan demo`, or install the CLI
 ([quick scan](quick-scan.md#install)) and run `vulngraph scan demo`.
 
@@ -96,6 +101,9 @@ To see the checks without the stack at all: `docker compose exec serve /graph sc
 
 Every collector is read-only. [Connecting your accounts](connecting.md) walks through each provider step by step. Create the connector under **Settings → Connectors → Add connector**, then
 **Sync now**. The first sync takes a few minutes for a large account; the graph follows shortly after.
+
+Cloud-write containment is optional and requires an explicitly enabled execution role and human approval;
+read-only connectors hide the non-runnable cloud-write controls. Code PRs use your agent's own access instead.
 
 | Provider | What you provide | Grants and setup |
 |---|---|---|

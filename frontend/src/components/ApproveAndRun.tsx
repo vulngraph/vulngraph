@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { AlertTriangle, CheckCircle2, Clock, Loader2, Play, Users, XCircle } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Clock, Loader2, Play, Users } from "lucide-react";
 import { errorMessage, type DecisionAuditRow, type DecisionDryRun, type DecisionExecutionPlan } from "../lib/api";
 import {
   liveRequest,
@@ -19,15 +19,13 @@ export function ApproveAndRun({ decisionId }: { decisionId: string }) {
   const [cursors, setCursors] = useState<string[]>([""]);
   const plan = useDecisionExecution(decisionId, true, cursors[cursors.length - 1]);
 
+  // A guidance-only plan has no runnable connector for this decision.
+  if (!plan.data || (plan.data.state === "guidance_only" && !plan.data.run)) return null;
+
   return (
     <section aria-label="Run this fix">
       <div className="mb-1.5 text-[11px] uppercase tracking-wide text-text-3">Run this fix</div>
       <div className="space-y-2.5 rounded border border-border-subtle bg-surface-2 px-3 py-2.5 text-[12px]">
-        {plan.isPending ? (
-          <p className="text-text-3">Checking whether this fix can run from Vulngraph…</p>
-        ) : plan.isError ? (
-          <p role="alert" className="text-red">Couldn't load the run plan: {errorMessage(plan.error)}</p>
-        ) : (
           <>
             <RunState decisionId={decisionId} plan={plan.data} />
             <AuditTrail plan={plan.data} />
@@ -35,11 +33,10 @@ export function ApproveAndRun({ decisionId }: { decisionId: string }) {
               <div className="flex items-center gap-2 text-[11px] text-amber">
                 {plan.data.audit_truncated && <span>More audit rows are available.</span>}
                 {cursors.length > 1 && <button onClick={() => setCursors(cursors.slice(0, -1))}>Previous</button>}
-                {plan.data.audit_truncated && plan.data.next_cursor && <button onClick={() => setCursors([...cursors, plan.data.next_cursor!])}>Next</button>}
+                {plan.data.audit_truncated && plan.data.next_cursor && <button disabled={plan.isPlaceholderData} onClick={() => setCursors([...cursors, plan.data.next_cursor!])}>Next</button>}
               </div>
             )}
           </>
-        )}
       </div>
     </section>
   );
@@ -76,6 +73,12 @@ function RunState({ decisionId, plan }: { decisionId: string; plan: DecisionExec
       </Status>
     );
   }
+  if (plan.state === "guidance_only" && run) {
+    return <Status icon={<Clock className="h-3.5 w-3.5 text-amber" />} title={`Run ${run.status.replaceAll("_", " ")}`}>
+      <span className="block text-text-2">{run.plan}</span>
+      {run.error && <span className="block text-red">{run.error}</span>}
+    </Status>;
+  }
   if (liveRequest(run)) {
     return run!.requested_by_you ? (
       <Status icon={<Clock className="h-3.5 w-3.5 text-amber" />} title="Waiting for a second admin">
@@ -87,14 +90,6 @@ function RunState({ decisionId, plan }: { decisionId: string; plan: DecisionExec
       </Status>
     ) : (
       <SecondAdminConfirm decisionId={decisionId} plan={plan} />
-    );
-  }
-  if (plan.state === "guidance_only") {
-    return (
-      <Status icon={<XCircle className="h-3.5 w-3.5 text-text-3" />} title="Guidance only">
-        <span className="block text-text-2">{plan.reason}</span>
-        <span className="block text-[11px] text-text-3">Run it by hand with the command above, or in IaC.</span>
-      </Status>
     );
   }
   return <RunFlow decisionId={decisionId} plan={plan} />;

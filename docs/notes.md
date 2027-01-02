@@ -45,6 +45,7 @@ state of the latest recheck.
 |---|---|---|
 | `deploys_from`, `module_source` | `{repo, path?, ref?}`: `repo` is `owner/name` (neither part `.` or `..`, case-insensitive), `path` is relative with no `..` and not `.` (leave it out for the whole repo) | an asset or an account |
 | `accountable_team` | `{team}` | an asset or an account |
+| `environment` | `{label, tier}`: a team-defined label such as `customer-dedicated` or `sandbox`, and `tier` `prod`, `staging` or `dev` | an asset or an account |
 | `reviewers` | `{teams: [...]}`, 1 to 10 teams | an asset or an account |
 | `runbook` | `{url}`, https only, no credentials | anything |
 | `tracker` | `{system, key}`, system is `linear`, `jira`, `github` or `other` | anything |
@@ -68,6 +69,11 @@ decides: a limited credential sees it only when the audience is `*` or one of it
 **`verify_by`.** When a person should look at the claim again. It defaults to 90 days (never past
 the expiry) and must be at or before `expires_at`. Past it, the claim is `verify_first`.
 
+An `environment` claim is a declaration, not an observed environment classification: `NeedsCheck`
+is false, so it relies on `verify_by`, not an hourly graph check. The UI renders the value as
+`<label> (→ <tier>)` when the label and tier differ, otherwise just the label. An agent's proposed environment remains a `lead` until a person confirms it.
+`propose_knowledge`, `search_knowledge` and `list_notes` expose the typed relation and value.
+
 **`use`.** Computed, never stored:
 
 | `use` | Meaning | When |
@@ -77,20 +83,20 @@ the expiry) and must be at or before `expires_at`. Past it, the claim is `verify
 | `lead` | An unconfirmed hint, never a fact | the claim is `proposed` (an agent's proposal is always a `lead` unless it is `withheld`, whatever the graph says; an account claim read from a repo's file is a `lead` until a person accepts it or the account rollup agrees, see [Repo files](#repo-files-vulngraphcontextyaml)) |
 | `withheld` | Not served to assistants | the claim expired, or an asset claim's check says `missing` or `unknown`, or the repo file a claim was read from could not be read |
 
-Anything that cannot be confirmed is never `answer`.
+A current, human-confirmed claim with an `unobserved` check can be an `answer`, cited as a declaration rather than independently verified evidence. A proposed claim remains a lead unless the account evidence confirms a repo-file declaration.
 
 **The recheck.** An hourly worker job (`note_claim_recheck`) compares each `deploys_from`,
 `module_source`, `accountable_team` and `reviewers` claim on an asset with the asset's
 `fix_location`, and the same claims on an account with how the account's resources split across
-repos and teams, every time, and records one of four states (the state is computed afresh from the
-current evidence, never latched):
+repos and teams, every time, and records one of five states:
 
 | `check.state` | Meaning |
 |---|---|
 | `fresh` | The evidence agrees with the declared value. `deploys_from` and `module_source`: a repo candidate has the declared repo (and, if the claim has a path, a declaring file at or under it). `accountable_team`: the routed owner, or the CODEOWNERS team of a strongest repo candidate, is the declared team. `reviewers`: a declared team is a CODEOWNERS team of a repo candidate. |
 | `contradicted` | The evidence is readable and names something else: other repos, another path, another team. |
 | `missing` | The asset is gone from inventory. |
-| `unknown` | The read failed, the asset or account was not seen in recent syncs (48 hours, which is not read as a deletion), or the evidence names nothing to compare ("no observed evidence to compare": no repo candidates, no team). |
+| `unobserved` | Readable evidence neither confirms nor contradicts the declaration. A current human-confirmed claim can be answered with its citation, explicitly as declared. |
+| `unknown` | The read failed, evidence is incomplete or unread, or the asset or account was not seen in recent syncs (48 hours, which is not read as a deletion). A previously contradicted claim with no current `defined_in` edges stays unknown. |
 
 A claim whose evidence has not been read yet is `verify_first` until the next hourly run, so a
 claim is never an answer on the strength of the graph at some earlier moment. A claim on the
@@ -120,14 +126,16 @@ looking current. An account with nothing attributed has no rows and reads the sa
 |---|---|
 | leads and holds at least 50% (`AccountFreshShare`) | `fresh` |
 | anything else readable: another repo or team holds at least 50%, or the declared value holds less | `contradicted`, with the reason ("the declared repo deploys only N% of this account") |
+| current complete repo evidence names no repo, or names the declared repo without its path | `unobserved` |
 | no rollup, nothing attributed, more than 200 repos, a failed read, or the account not seen in 48 hours | `unknown` |
 | teams: a CODEOWNERS team could be read for fewer than 50% of the attributed resources | `unknown` |
 
 A team's share is taken over the resources whose team could be read, but only when those are at least
 half of the account's attributed resources; otherwise the check is `unknown`. For `reviewers` the shares
-of the declared teams are added together. Terraform state edges carry no file path, so a path-qualified
-`deploys_from` or `module_source` claim on an account whose resources are declared only by Terraform
-state reads `unknown` ("observed but not its path"); only manifest edges name a file. `use` for an account
+of the declared teams are added together. Terraform state edges carry a path when the complete repository read
+identifies a unique declaring file (or the local call site for a remote module). Ambiguous or incomplete
+reads leave the path empty. A path-qualified claim with no observed path can be `unobserved`.
+`use` for an account
 claim follows the same rule as for an asset claim, except that an `unknown` check is `verify_first`, not
 `withheld`: an account the graph cannot compare is not a claim gone bad.
 
@@ -156,9 +164,10 @@ assets and findings and returns only plain notes.
 
 An agent that establishes a fact the graph cannot (the repo an asset deploys from, the accountable team) can
 **propose** it with the MCP tool `propose_knowledge`, and a person decides. A proposal is a claim row with
-`author_kind` `agent` and `status` `proposed`; it carries the `relation`, `subject_kind` (`asset` or `account`),
+`author_kind` `agent` and `status` `proposed`; it carries the `relation`, `subject_kind` (`asset`, `account`, `repo` or `estate`),
 `subject_id` and typed `value` of a claim, an optional remark of at most 500 characters (no control or invisible
-formatting characters) and **evidence**.
+formatting characters) and **evidence**. Account-limited credentials cannot propose repo or estate subjects;
+relation-specific subject rules still apply.
 
 - **Evidence is required.** At least one `{kind: asset|finding, id}` that resolves and that the proposing
   credential may read (up to 5 references in all), and optionally `{kind: run, id}`, a free-form investigation id of
@@ -179,7 +188,7 @@ formatting characters) and **evidence**.
   A *principal* is the key, the registered federated agent identity or the OAuth grant behind the credential: every
   token of one identity is one principal, so exchanging for a new token resets no quota, citation or count of distinct
   credentials, and the principal that proposed a claim keeps reading its own lead.
-- **Only a person accepts.** In Settings → Knowledge & Skills → Proposals & Leads, "Proposed by agents" (admin only) shows each proposal's
+- **Only a person accepts.** Inbox (`/decisions`) surfaces Knowledge proposals and links to their review. In Settings → Knowledge & Skills → Proposals & Leads, "Proposed by agents" (admin only) shows each proposal's
   value, its evidence as links, the proposing key's name and owner, what the graph says now, and any declared claim
   it contradicts. **Accept** is `POST /api/notes/{id}/confirm` with `{"if_hash": "<content_hash>"}`: without the hash
   the request is a 400, with another it is a 409 (the claim is not the one reviewed). It records `confirmed_by` and
@@ -348,6 +357,10 @@ note beside it can explain the context. A source test fails the build if the sco
 the notes domain.
 
 ## Where notes appear
+
+On Finding Detail, **Teach Vulngraph** lets an admin fill missing context inline, including an
+environment using a single preset click. **Continue with my agent** copies a prompt for the finding;
+it does not open a pull request or modify the cloud.
 
 - The asset page and the finding page show a Notes section, with an add form, Confirm and Delete
   for admins.

@@ -106,6 +106,85 @@ func TestAdd_ClaimValues(t *testing.T) {
 	}
 }
 
+func TestEnvironmentClaim(t *testing.T) {
+	for _, tc := range []struct {
+		name, kind, id, value, want, detail string
+	}{
+		{"custom prod", SubjectAsset, "a-1", `{"label":" customer-dedicated ","tier":"prod"}`, `{"label":"customer-dedicated","tier":"prod"}`, ""},
+		{"qa account", SubjectAccount, "111", `{"label":"qa","tier":"staging"}`, `{"label":"qa","tier":"staging"}`, ""},
+		{"sandbox", SubjectAsset, "a-1", `{"label":"sandbox","tier":"dev"}`, `{"label":"sandbox","tier":"dev"}`, ""},
+		{"64 unicode characters", SubjectAsset, "a-1", `{"label":"` + strings.Repeat("é", 64) + `","tier":"prod"}`, `{"label":"` + strings.Repeat("é", 64) + `","tier":"prod"}`, ""},
+		{"65 characters", SubjectAsset, "a-1", `{"label":"` + strings.Repeat("a", 65) + `","tier":"prod"}`, "", "at most 64"},
+		{"omitted label", SubjectAsset, "a-1", `{"tier":"prod"}`, "", "label and tier"},
+		{"omitted tier", SubjectAsset, "a-1", `{"label":"qa"}`, "", "label and tier"},
+		{"empty label", SubjectAsset, "a-1", `{"label":" ","tier":"prod"}`, "", "label and tier"},
+		{"control within label", SubjectAsset, "a-1", `{"label":"qa\nb","tier":"dev"}`, "", "control"},
+		{"control at label edge", SubjectAsset, "a-1", `{"label":"qa\t","tier":"dev"}`, "", "control"},
+		{"invisible label", SubjectAsset, "a-1", `{"label":"qa\u200b","tier":"dev"}`, "", "invisible"},
+		{"bad tier", SubjectAsset, "a-1", `{"label":"qa","tier":"qa"}`, "", "tier must be"},
+		{"tier case", SubjectAsset, "a-1", `{"label":"qa","tier":"PROD"}`, "", "tier must be"},
+		{"tier spaces", SubjectAsset, "a-1", `{"label":"qa","tier":" prod "}`, "", "tier must be"},
+		{"unknown field", SubjectAsset, "a-1", `{"label":"qa","tier":"dev","extra":true}`, "", "does not match"},
+		{"non-string field", SubjectAsset, "a-1", `{"label":7,"tier":"dev"}`, "", "does not match"},
+		{"estate", SubjectEstate, "estate", `{"label":"qa","tier":"staging"}`, "", "cannot attach"},
+		{"repo", SubjectRepo, "example/repo", `{"label":"qa","tier":"staging"}`, "", "cannot attach"},
+		{"finding", SubjectFinding, "f-1", `{"label":"qa","tier":"staging"}`, "", "cannot attach"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, _ := clockedService(newFakeRepo())
+			got, err := svc.Add(context.Background(), claimReq(RelationEnvironment, tc.kind, tc.id, tc.value))
+			if tc.detail != "" {
+				require.Error(t, err)
+				require.Contains(t, err.Error(), tc.detail)
+				return
+			}
+			require.NoError(t, err)
+			require.JSONEq(t, tc.want, string(got.Value))
+			require.Equal(t, testNow.Add(DefaultVerifyAfter), got.VerifyBy)
+			require.False(t, NeedsCheck(got))
+			require.Equal(t, UseAnswer, Use(got, nil, testNow, CheckFreshWithin))
+			require.Equal(t, UseVerifyFirst, Use(got, nil, got.VerifyBy, CheckFreshWithin))
+			require.Equal(t, UseWithheld, Use(got, nil, got.ExpiresAt, CheckFreshWithin))
+		})
+	}
+}
+
+func TestEnvironmentProposalNeedsIndependentConfirmation(t *testing.T) {
+	for _, tc := range []struct{ kind, id string }{{SubjectAsset, "a-1"}, {SubjectAccount, "111"}} {
+		t.Run(tc.kind, func(t *testing.T) {
+			r := newProposalRig()
+			in := Proposal{Relation: RelationEnvironment, SubjectKind: tc.kind, SubjectID: tc.id,
+				Value:    json.RawMessage(`{"label":"customer-dedicated","tier":"prod"}`),
+				Evidence: []Evidence{{EvidenceAsset, "a-1"}}, Author: "mcp:u1@b.example"}
+			_, err := r.svc.Propose(credCtx(t, "k1", "u1"), in)
+			require.NoError(t, err)
+			proposed := r.onlyRow(t)
+			require.Equal(t, StatusProposed, proposed.Status)
+			require.Equal(t, testNow.Add(AgentMaxExpiry), proposed.ExpiresAt)
+			require.Equal(t, proposed.ExpiresAt, proposed.VerifyBy)
+			require.False(t, NeedsCheck(proposed))
+			require.Equal(t, UseLead, Use(proposed, nil, testNow, CheckFreshWithin))
+			own, err := r.svc.KnowledgeFor(credCtx(t, "k1", "u1"), "a-1", "111", nil)
+			require.NoError(t, err)
+			require.Len(t, own.Claims, 1)
+			require.Equal(t, UseLead, own.Claims[0].Use)
+			other, err := r.svc.KnowledgeFor(credCtx(t, "k2", "u2"), "a-1", "111", nil)
+			require.NoError(t, err)
+			require.Nil(t, other)
+			_, err = r.svc.Confirm(personCtx("u1"), proposed.ID, "u1@b.example", proposed.ContentHash)
+			require.ErrorIs(t, err, ErrOwnProposal)
+			confirmed, err := r.svc.Confirm(personCtx("u2"), proposed.ID, "u2@b.example", proposed.ContentHash)
+			require.NoError(t, err)
+			require.Equal(t, StatusConfirmed, confirmed.Status)
+			require.Equal(t, UseAnswer, Use(confirmed, nil, testNow, CheckFreshWithin))
+			other, err = r.svc.KnowledgeFor(credCtx(t, "k2", "u2"), "a-1", "111", nil)
+			require.NoError(t, err)
+			require.Len(t, other.Claims, 1)
+			require.Equal(t, UseAnswer, other.Claims[0].Use)
+		})
+	}
+}
+
 func TestAdd_ClaimRejectsBodyAndNoteRejectsClaimFields(t *testing.T) {
 	svc, _ := clockedService(newFakeRepo())
 	withBody := claimReq(RelationRunbook, SubjectAsset, "a-1", `{"url":"https://a.example.com"}`)

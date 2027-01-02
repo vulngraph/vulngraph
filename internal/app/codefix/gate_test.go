@@ -54,19 +54,20 @@ func TestDecideGate(t *testing.T) {
 
 func TestDecideGate_EveryBindingFactMustBeObserved(t *testing.T) {
 	for _, tc := range []struct {
-		name   string
-		mutate func(r *asset.ReviewRequirement)
-		want   string
+		name    string
+		mutate  func(r *asset.ReviewRequirement)
+		want    string
+		warning string
 	}{
-		{"all observed", func(*asset.ReviewRequirement) {}, GatePRReview},
-		{"last-push approval instead of stale dismissal", func(r *asset.ReviewRequirement) { r.DismissesStale, r.RequireLastPush = false, true }, GatePRReview},
-		{"administrators not bound", func(r *asset.ReviewRequirement) { r.AdminEnforced = asset.ReviewNotRequired }, GateVulngraphApproval},
-		{"administrator enforcement not observed", func(r *asset.ReviewRequirement) { r.AdminEnforced = asset.ReviewUnknown }, GateVulngraphApproval},
-		{"administrator enforcement zero value", func(r *asset.ReviewRequirement) { r.AdminEnforced = "" }, GateVulngraphApproval},
-		{"stale approvals survive a push", func(r *asset.ReviewRequirement) { r.DismissesStale, r.RequireLastPush = false, false }, GateVulngraphApproval},
-		{"bypass list not read", func(r *asset.ReviewRequirement) { r.BypassKnown = false }, GateVulngraphApproval},
-		{"bypass actors exist", func(r *asset.ReviewRequirement) { r.BypassCount = 1 }, GateVulngraphApproval},
-		{"bypass count set but not known", func(r *asset.ReviewRequirement) { r.BypassKnown, r.BypassCount = false, 0 }, GateVulngraphApproval},
+		{"all observed", func(*asset.ReviewRequirement) {}, GatePRReview, ""},
+		{"last-push approval instead of stale dismissal", func(r *asset.ReviewRequirement) { r.DismissesStale, r.RequireLastPush = false, true }, GatePRReview, ""},
+		{"administrators not bound", func(r *asset.ReviewRequirement) { r.AdminEnforced = asset.ReviewNotRequired }, GatePRReview, "admin may be able to merge without review"},
+		{"administrator enforcement not observed", func(r *asset.ReviewRequirement) { r.AdminEnforced = asset.ReviewUnknown }, GatePRReview, "admin may be able to merge without review"},
+		{"administrator enforcement zero value", func(r *asset.ReviewRequirement) { r.AdminEnforced = "" }, GatePRReview, "admin may be able to merge without review"},
+		{"stale approvals survive a push", func(r *asset.ReviewRequirement) { r.DismissesStale, r.RequireLastPush = false, false }, GateVulngraphApproval, ""},
+		{"bypass list not read", func(r *asset.ReviewRequirement) { r.BypassKnown = false }, GateVulngraphApproval, ""},
+		{"bypass actors exist", func(r *asset.ReviewRequirement) { r.BypassCount = 2 }, GatePRReview, "2 bypass actor(s)"},
+		{"bypass count set but not known", func(r *asset.ReviewRequirement) { r.BypassKnown, r.BypassCount = false, 2 }, GateVulngraphApproval, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := required(1, false, asset.ReviewSourceBranchProtection)
@@ -74,6 +75,31 @@ func TestDecideGate_EveryBindingFactMustBeObserved(t *testing.T) {
 			g := DecideGate(r, asset.CodeownersAbsent)
 			require.Equal(t, tc.want, g.Kind, g.Reason)
 			assert.NotEmpty(t, g.Reason)
+			if tc.warning == "" {
+				assert.Empty(t, g.Warnings)
+			} else {
+				require.Len(t, g.Warnings, 1)
+				assert.Contains(t, g.Warnings[0], tc.warning)
+				assert.NotContains(t, g.Reason, "has no bypass actors")
+				assert.NotContains(t, g.Reason, "binds administrators")
+			}
 		})
 	}
+}
+
+func TestDecideGate_BreakGlassWarningsDoNotOverrideFailClosedChecks(t *testing.T) {
+	r := required(1, false, asset.ReviewSourceRuleset)
+	r.BypassCount, r.AdminEnforced = 3, asset.ReviewNotRequired
+	g := DecideGate(r, asset.CodeownersAbsent)
+	require.Equal(t, GatePRReview, g.Kind)
+	require.Len(t, g.Warnings, 2)
+	assert.Contains(t, g.Warnings[0], "3 bypass actor(s)")
+	assert.Contains(t, g.Warnings[1], "admin may be able to merge without review")
+
+	assert.Equal(t, GateVulngraphApproval, DecideGate(r, asset.CodeownersMatched).Kind)
+	r.BypassKnown = false
+	assert.Equal(t, GateVulngraphApproval, DecideGate(r, asset.CodeownersAbsent).Kind)
+	r.BypassKnown = true
+	r.DismissesStale = false
+	assert.Equal(t, GateVulngraphApproval, DecideGate(r, asset.CodeownersAbsent).Kind)
 }

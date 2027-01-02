@@ -302,6 +302,8 @@ func (g *graphFake) GetInventory(_ context.Context, id string) (asset.Asset, err
 	return g.a, nil
 }
 
+func (g *graphFake) BlastCorrelated(context.Context, string) error { return nil }
+
 func (g *graphFake) FixLocation(context.Context, asset.Asset, []string) (asset.FixLocation, error) {
 	if g.fixError != nil {
 		return asset.FixLocation{Reason: "unreadable"}, g.fixError

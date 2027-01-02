@@ -1,5 +1,5 @@
 import { http, HttpResponse } from "msw";
-import { fireEvent, screen, within } from "@testing-library/react";
+import { act, fireEvent, screen, within } from "@testing-library/react";
 import { expect, test } from "vitest";
 import { server } from "../test/setup";
 import { meHandler } from "../test/handlers";
@@ -150,6 +150,39 @@ test("the header actions wrap instead of widening the page", async () => {
   const actions = screen.getByRole("button", { name: "Ask AI →" }).parentElement!;
   expect(actions).toHaveClass("flex-wrap");
   expect(actions).not.toHaveClass("shrink-0");
+  expect(within(actions).getByRole("button", { name: "Continue with my agent" })).toBeInTheDocument();
+  expect(await screen.findByText("Teach Vulngraph")).toBeInTheDocument();
+});
+
+test("navigating between findings resets agent and teach-card state", async () => {
+  const original = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: undefined });
+  let body: Record<string, unknown> | undefined;
+  server.use(
+    meHandler("admin"),
+    http.get("/api/findings/:id", ({ params }) => HttpResponse.json({ ...context, id: params.id, title: `Finding ${params.id}`, resource_id: `resource-${params.id}`, environment: "unknown", code_links_known: true, provenance: { account_id: `account-${params.id}` } })),
+    http.post("/api/notes", async ({ request }) => { body = await request.json() as Record<string, unknown>; return HttpResponse.json({ id: "note-1" }); }),
+    http.post("/api/graph/cypher", () => HttpResponse.json({ nodes: [], edges: [], truncated: false })),
+  );
+  try {
+    const { router } = renderApp("/investigate/findings/f1");
+    fireEvent.change(await screen.findByLabelText("Repository"), { target: { value: "example/first" } });
+    fireEvent.click(screen.getByRole("button", { name: "Continue with my agent" }));
+    expect(await screen.findByRole("textbox", { name: "Agent prompt" })).toBeInTheDocument();
+    await act(async () => { await router.navigate({ to: "/investigate/findings/$id", params: { id: "f2" } }); });
+    expect(await screen.findByRole("heading", { name: "Finding f2" })).toBeInTheDocument();
+    const repo = await screen.findByLabelText("Repository");
+    expect(repo).toHaveValue("");
+    expect(screen.queryByRole("textbox", { name: "Agent prompt" })).not.toBeInTheDocument();
+    fireEvent.change(repo, { target: { value: "example/second" } });
+    fireEvent.click(screen.getAllByLabelText("Apply to whole account")[1]);
+    fireEvent.click(screen.getByRole("button", { name: "Save repo" }));
+    await screen.findByText(/Saved — code-fix plans/);
+    expect(body).toMatchObject({ subject_kind: "account", subject_id: "account-f2", value: { repo: "example/second" } });
+  } finally {
+    if (original) Object.defineProperty(navigator, "clipboard", original);
+    else delete (navigator as { clipboard?: Clipboard }).clipboard;
+  }
 });
 
 test("belief panel is absent when a finding has no belief (404)", async () => {

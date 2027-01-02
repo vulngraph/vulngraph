@@ -14,8 +14,14 @@ var contextProfile = []string{
 }
 
 var triageExtra = []string{
-	"investigate_resource", "get_alert_context", "plan_code_fix", "propose_knowledge", "add_note", "report_incorrect",
+	"investigate_resource", "get_alert_context", "plan_code_fix", "propose_code_fix", "link_pull_request", "propose_knowledge", "add_note", "report_incorrect",
 	"live_aws_describe", "get_cloudtrail_events", "get_graph_schema", "validate_cypher", "list_graph_examples", "search_knowledge", "list_notes",
+}
+
+var developerProfile = []string{
+	"list_findings", "get_finding_context", "get_asset_context", "get_context_bundle",
+	"plan_code_fix", "propose_code_fix", "link_pull_request", "propose_knowledge",
+	"search_assets", "list_skills", "get_skill",
 }
 
 // ProfileTools returns a copy of a named profile's allowlist. Full has no
@@ -29,6 +35,8 @@ func ProfileTools(profile string) ([]string, bool) {
 		return slices.Clone(contextProfile), true
 	case "triage":
 		return append(slices.Clone(contextProfile), triageExtra...), true
+	case "developer":
+		return slices.Clone(developerProfile), true
 	default:
 		return nil, false
 	}

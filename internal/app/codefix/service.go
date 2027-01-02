@@ -216,6 +216,7 @@ func (s *Service) Plan(ctx context.Context, sub Subject) (Plan, error) {
 	}
 	a, err := s.assets.GetInventory(ctx, plan.AssetID)
 	if errors.Is(err, asset.ErrNotFound) {
+		plan.MissingContext = []string{"asset_inventory"}
 		return abstain(plan, "the asset is not in inventory"), nil
 	}
 	if err != nil {
@@ -224,10 +225,13 @@ func (s *Service) Plan(ctx context.Context, sub Subject) (Plan, error) {
 	fl, err := s.assets.FixLocation(ctx, a, s.tagKeys)
 	if err != nil || !fl.Known {
 		log.FromContext(ctx).Warn().Err(err).Str("asset_id", a.ID).Msg("codefix: fix location unavailable")
+		plan.MissingContext = []string{"fix_location"}
 		return abstain(plan, "the fix location could not be read, so where the fix goes is not established"), nil
 	}
-	if fl.Conflict {
-		return abstain(plan, "the evidence for where to fix it conflicts: "+fl.ConflictReason), nil
+	if fl.OwnershipConflictReason != "" {
+		plan.OwnershipConflict = fl.OwnershipConflictReason
+	} else if fl.Conflict && !fl.LocationConflict {
+		plan.OwnershipConflict = fl.ConflictReason
 	}
 	declared := s.declared(ctx, a, fl, &plan)
 	if err := s.choose(ctx, &plan, fl, declared); err != nil {
@@ -253,6 +257,7 @@ func (s *Service) declared(ctx context.Context, a asset.Asset, fl asset.FixLocat
 	if err != nil || (k != nil && !k.Known) {
 		log.FromContext(ctx).Warn().Err(err).Str("asset_id", a.ID).Msg("codefix: declared knowledge unavailable")
 		plan.DeclaredKnown = false
+		plan.MissingContext = append(plan.MissingContext, "declared_knowledge")
 		return nil
 	}
 	if k == nil {
@@ -283,7 +288,7 @@ func (s *Service) declared(ctx context.Context, a asset.Asset, fl asset.FixLocat
 func (s *Service) choose(ctx context.Context, plan *Plan, fl asset.FixLocation, declared []declaredRepo) error {
 	var graph []asset.FixRepo
 	for _, r := range fl.Repos {
-		plan.Sources = append(plan.Sources, Source{Kind: SourceFixLocation, Repo: r.Repo, Path: r.Path, Confidence: r.Confidence})
+		plan.Sources = append(plan.Sources, Source{Kind: SourceFixLocation, Repo: r.Repo, Path: r.Path, Address: r.Address, ModulePath: r.ModulePath, ModuleSource: r.ModuleSource, Confidence: r.Confidence})
 		r.Path = agentwork.NormalizeCodeFixPath(r.Path)
 		if r.Confidence == fl.Repos[0].Confidence && r.Path != "" {
 			graph = append(graph, r)
@@ -295,6 +300,11 @@ func (s *Service) choose(ctx context.Context, plan *Plan, fl asset.FixLocation, 
 		if d.use == note.UseAnswer {
 			answers = append(answers, d)
 		}
+	}
+	if fl.LocationConflict {
+		plan.MissingContext = append(plan.MissingContext, "fix_location_repo")
+		*plan = abstainPlan(*plan, "the evidence for where to fix it conflicts: "+fl.LocationConflictReason)
+		return nil
 	}
 	var target Target
 	switch {
@@ -310,12 +320,21 @@ func (s *Service) choose(ctx context.Context, plan *Plan, fl asset.FixLocation, 
 			}
 		}
 	case len(answers) == 1 && agentwork.NormalizeCodeFixPath(answers[0].path) != "":
+		if len(fl.Repos) > 0 && !note.SameRepo(answers[0].repo, fl.Repos[0].Repo) {
+			*plan = abstainPlan(*plan, fmt.Sprintf("a person declared %s but the graph's evidence names %s: report both rather than choose", answers[0].repo, fl.Repos[0].Repo))
+			return nil
+		}
 		target = Target{Repo: answers[0].repo, Path: agentwork.NormalizeCodeFixPath(answers[0].path), Source: SourceDeclared}
 	case len(answers) > 1:
 		*plan = abstainPlan(*plan, "more than one declared repo is attested")
 		return nil
 	default:
 		*plan = abstainPlan(*plan, "no repo and file is established: the graph names no strongest repo with a path, and no attested declaration does")
+		if len(fl.Repos) > 0 || len(answers) > 0 {
+			plan.MissingContext = append(plan.MissingContext, "fix_location_path")
+		} else {
+			plan.MissingContext = append(plan.MissingContext, "fix_location_repo")
+		}
 		return nil
 	}
 	for i := range plan.Sources {
@@ -324,6 +343,7 @@ func (s *Service) choose(ctx context.Context, plan *Plan, fl asset.FixLocation, 
 	}
 	repoAsset, err := s.assets.GetInventory(ctx, target.Repo)
 	if errors.Is(err, asset.ErrNotFound) {
+		plan.MissingContext = append(plan.MissingContext, "repo_inventory")
 		*plan = abstainPlan(*plan, "the repo is not in the GitHub inventory, so its review rule cannot be observed and a pull request there cannot be read")
 		return nil
 	}
@@ -331,6 +351,7 @@ func (s *Service) choose(ctx context.Context, plan *Plan, fl asset.FixLocation, 
 		return fmt.Errorf("Plan: repo: %w", err)
 	}
 	if err := s.soleHost(ctx, target.Repo); err != nil {
+		plan.MissingContext = append(plan.MissingContext, "repo_host")
 		*plan = abstainPlan(*plan, err.Error())
 		return nil
 	}

@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import { Bot, Search, X } from "lucide-react";
 import type { Decision } from "../lib/api";
-import { useAgentProposals, useAgentWorkItems, useDecisionsInfinite, useDecisionsSummary, useIsAdmin, useQueue } from "../lib/queries";
+import { useAgentProposals, useAgentWorkItems, useClaimProposals, useDecisionsInfinite, useDecisionsSummary, useIsAdmin, useQueue } from "../lib/queries";
 import { Button, ErrorNote, Loading, PageHeader } from "../components/ui";
 import { DecisionDetailPanel, parseAuditDetail } from "../components/DecisionDetailPanel";
 import { AgentProposals, AgentQueue } from "../components/AgentWork";
@@ -220,8 +220,8 @@ export function Decisions() {
   return (
     <div>
       <PageHeader
-        title="Decisions"
-        subtitle="The agent's reasoning log — what it planned, why it escalated, and what happened."
+        title="Inbox"
+        subtitle="Review what needs your input: proposed fixes, knowledge confirmations and risk verdicts, plus decision history."
       />
 
       {/* View switcher */}
@@ -262,6 +262,7 @@ export function Decisions() {
       {/* Queue View — approval queue free of historical log spam */}
       {queueView && (
         <div>
+          {isAdmin && <KnowledgeProposals />}
           {/* Agent proposals & agent queue */}
           {showAgentWork ? (
             <div className="mb-4">
@@ -276,6 +277,10 @@ export function Decisions() {
                   </button>
                 </div>
               )}
+              {hasAgentItems && <div className="mb-2 space-y-1 text-[11px] text-text-3">
+                <p>Code fix: Approves agent to open a PR against the planned path (agent never merges).</p>
+                <p>Cloud action: Approves agent to execute a single scoped cloud action.</p>
+              </div>}
               {agentProposals.isError ? <ErrorNote message={(agentProposals.error as Error).message} /> : <AgentProposals />}
               {agentWorkItems.isError ? <ErrorNote message={(agentWorkItems.error as Error).message} /> : <AgentQueue />}
             </div>
@@ -470,10 +475,11 @@ export function Decisions() {
             )}
             {sortedQueue.length > 0 && (
               <div className="space-y-5">
-                {queueViewMode === "campaign" ? <CampaignCards items={sortedQueue.flatMap(({ group }) => group)} isAdmin={isAdmin} incomplete={scanWindowIncomplete} /> : sortedQueue.map(({ group, isGroup }) => isGroup ? (
-                  <PatternGroupCard key={group.map((q) => q.cluster_key).join("::")} group={group} isAdmin={isAdmin} />
-                ) : (
-                  <QueueCard key={group[0].cluster_key} item={group[0]} isAdmin={isAdmin} />
+                {queueViewMode === "campaign" ? <><p className="text-[11px] text-text-3">Risk verdict: Records human verdict in Vulngraph (does not modify cloud resources).</p><CampaignCards items={sortedQueue.flatMap(({ group }) => group)} isAdmin={isAdmin} incomplete={scanWindowIncomplete} /></> : sortedQueue.map(({ group, isGroup }) => (
+                  <div key={group.map((q) => q.cluster_key).join("::")}>
+                    <p className="mb-1 text-[11px] text-text-3">Records human verdict in Vulngraph (does not modify cloud resources).</p>
+                    {isGroup ? <PatternGroupCard group={group} isAdmin={isAdmin} /> : <QueueCard item={group[0]} isAdmin={isAdmin} />}
+                  </div>
                 ))}
               </div>
             )}
@@ -750,6 +756,23 @@ export function Decisions() {
         onClose={() => setSelectedDecision(null)}
       />
     </div>
+  );
+}
+
+// Only mounted for admins: the proposal endpoint is session-admin-only.
+function KnowledgeProposals() {
+  const q = useClaimProposals("agent");
+  const files = useClaimProposals("file");
+  return (
+    <section aria-label="Knowledge proposals" className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border-subtle bg-surface px-3 py-2 text-xs">
+      <div>
+        <span className="font-medium text-text">Knowledge proposals</span>
+        {(q.isLoading || files.isLoading) && <span className="ml-2 text-text-3">Loading…</span>}
+        {(q.isError || files.isError) && <span role="alert" className="ml-2 text-red">Could not load all proposals.</span>}
+        {q.data && files.data && <span className="ml-2 text-text-3">{q.data.length === 100 || files.data.length === 100 ? "At least " : ""}{q.data.length + files.data.length} awaiting review</span>}
+      </div>
+      <Link to="/settings" search={{ sub: "knowledge", tab: "proposals" } as Record<string, string>} className="text-teal hover:underline">Review →</Link>
+    </section>
   );
 }
 

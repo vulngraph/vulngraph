@@ -43,7 +43,7 @@
   "examples.cypher dns-points-to": "ok [\"d\",\"r\",\"t\"] rows=46 sha=9393e43b2b70b6cf",
   "examples.cypher dns-to-exposed": "ok [\"d\",\"r\",\"target\"] rows=40 sha=008f2ae957d72c83",
   "examples.cypher expiring-certs-on-exposed": "ok [\"a\",\"id\",\"days_until_expiry\",\"expired\"] rows=0 sha=e3b0c44298fc1c14",
-  "examples.cypher exposed-assets-no-declaring-repo": "ok [\"a\"] rows=1 sha=be1fb351b61805ac",
+  "examples.cypher exposed-assets-no-declaring-repo": "ok [\"a\"] rows=5 sha=1d4c2fd4e8291ee7",
   "examples.cypher exposed-databases": "ok [\"entry\",\"c1\",\"src\",\"a\",\"dst\",\"c2\",\"db\"] rows=11 sha=27343f5cfdc04cdc",
   "examples.cypher exposed-high-risk": "ok [\"a\",\"e\"] rows=30 sha=ee4052a9e672b68c",
   "examples.cypher exposed-running-as-escalating-identity": "ok [\"a\",\"r\",\"role\"] rows=6 sha=41f3940f11b457cd",

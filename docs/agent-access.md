@@ -53,14 +53,29 @@ permissions as authorization for an agent to exercise them.
 
 ### Tool profiles
 
-Select `?profile=context`, `?profile=triage`, or `?profile=full` on each MCP
+Select `?profile=context`, `?profile=triage`, `?profile=developer`, or `?profile=full` on each MCP
 request, or send `X-Vulngraph-MCP-Profile` with the profile name. A query
-parameter takes precedence over the header. `full` is the default; `context`
-limits the tool list to read-only context tools; `triage` adds investigation,
-proposal and live-read tools. A profile only narrows access: credential tool
+parameter takes precedence over the header. `full` is the default and exposes all registered tools;
+`context` limits the list to context and graph reads; `triage` adds investigation,
+knowledge, `plan_code_fix`, `propose_code_fix`, `link_pull_request` and live-read tools.
+`developer` has up to 11 tools focused on findings, context and code-fix workflows. A profile only narrows access: credential tool
 and account limits, role gates, and optional service availability still apply.
 An unknown profile is rejected with HTTP 400. The profile does not change MCP
 resources or authorize a write.
+
+### MCP prompts and repo-first triage
+
+`prompts/list` lists two built-in prompts, and `prompts/get` returns one with its required argument:
+`fix-finding` takes `finding_id`; `review-this-repo` takes `repo` as `org/name`. Availability is
+filtered by the profile and caller capability: the fix prompt requires access to `plan_code_fix`,
+the repo prompt to `list_findings` and repo scope. A prompt does not grant access to its tools.
+
+Use `list_findings(repo="org/name")` to find findings on that repo and resources linked through
+modeled deployment or `defined_in` relationships. It is refused to account-limited credentials and
+cannot be combined with `resource_id`. Several bounded graph lookups collect the resource IDs;
+one batched finding query reads them, not a query per resource. The lookup retains at most 100 IDs
+including the repo. `repo_complete: false` / `repo_truncated: true` signal a bound or unknown graph
+row count. Even a complete lookup covers modeled lineage only; page the findings separately.
 
 ## Connect a client with OAuth
 
@@ -708,7 +723,7 @@ an asset with no claims returns: no key, no count, and no `withheld_known`.
 something, who to escalate to or which rules apply: it lists the `ground_rule`, `runbook`, `tracker` and
 `escalation` claims on the estate and on accounts you may see (at most 60, the estate's first), each with
 `use`, `declared_by`, `verify_by` and its latest check, in the same shape as `knowledge.claims`. `search_knowledge`
-finds any claim: `relation`, `subject_kind` (`asset`, `account`, `estate`) and `subject_id` narrow it, `text` is
+finds any claim: `relation`, `subject_kind` (`asset`, `account`, `repo`, `estate`) and `subject_id` narrow it, `text` is
 matched as words against the claim's value (so `infra` finds `acme/infra`), at most 20 are listed and
 `truncated` says more matched. An asset claim whose check is `missing` or `unknown` is not listed (`withheld_known` says
 one you may see exists), and `claims` is always a list: `known: true` with an empty list means none visible to
@@ -716,12 +731,20 @@ you match. Both read the claims fresh on every call, so a claim whose audience o
 credential disappears on the next read. A claim store that cannot be read is an error, never an empty answer.
 Plain notes are not searched.
 
+The `environment` relation attaches to an asset or account with `value: {"label": "customer-dedicated", "tier": "prod"}`
+(tiers are `prod`, `staging` or `dev`). It is returned by `search_knowledge` and `list_notes`,
+and can be submitted through `propose_knowledge`. It is a declaration, not an independently
+observed environment; it has no hourly check and its `verify_by` defaults to 90 days, bounded by expiry.
+
 ### Proposing knowledge
 
 An agent that establishes a fact the graph cannot observe can propose it for a person to decide. `propose_knowledge`
 (admin-role keys only, like `add_note`; also open to a credential limited to some accounts, for subjects in them) takes
-`relation`, `subject_kind` (`asset` or `account`), `subject_id` and `value` (typed as for a claim), `evidence` and an
+`relation`, `subject_kind` (`asset`, `account`, `repo` or `estate`), `subject_id` and `value` (typed as for a claim), `evidence` and an
 optional `note` of at most 500 characters:
+
+Account-limited credentials cannot propose repo or estate subjects. Each relation also has its own
+permitted subject kinds ([Notes](notes.md#declared-knowledge-claims)).
 
 ```json
 {"relation": "deploys_from", "subject_kind": "asset", "subject_id": "arn:aws:rds:eu-west-1:111122223333:db:orders",
@@ -739,7 +762,8 @@ credential cannot read is refused with the same invalid-params error as one that
 A proposal is a **lead until a person accepts it**. It is stored `proposed`, expires within 30 days, and only the
 credential that made it reads it back (in `knowledge`, `fix_location`'s declared fields, `search_knowledge` and the
 ground-rules resource), as `use: lead` with `status: proposed`. No other agent or credential ever sees it, so do not
-treat a proposal as established or act on it as if accepted. A person reviews it in Settings → Knowledge & Skills → Proposals & Leads and
+treat a proposal as established or act on it as if accepted. Inbox (`/decisions`) surfaces knowledge proposals;
+a person reviews them in Settings → Knowledge & Skills → Proposals & Leads and
 accepts it with the claim's `content_hash` ([Notes](notes.md#agent-proposals-agents-learn-people-accept)); the admin
 who owns the key that proposed it cannot accept it. Until then an agent cannot decide anything about it: the review is
 not the proposal queue and cannot be routed to another agent. Each principal (a key, a federated identity or an OAuth grant: every token of one identity counts as one) may hold 200
@@ -793,7 +817,7 @@ score, a finding or a suppression. The design is in [ADR 104](adr/104-agent-prop
    or Codex agent signed in with its own key, say). That agent claims it, reads the proposal with
    `get_proposal` and answers with `submit_review`. A proposal's own agent never reviews it, and a
    revision has at most 10 reviews. People can queue a review from the proposal in the UI too.
-3. **A person decides.** In **Decisions → Agent proposals** an admin on a signed-in session approves,
+3. **A person decides.** In **Inbox → Agent proposals** an admin on a signed-in session approves,
    denies, or asks for changes with a reason. Nobody decides a proposal their own key or agent identity
    made, and an admin who has not yet held admin for the minimum age
    (`EXECUTOR_APPROVER_MIN_ACCOUNT_AGE`, a day by default) cannot approve. Approving re-resolves the
@@ -822,7 +846,7 @@ score, a finding or a suppression. The design is in [ADR 104](adr/104-agent-prop
    mints a single-use grant from that approval and runs the change as `execute_action` would, intent
    row first. A refusal or a failure is final for that revision.
 
-People also hand work to agents: **Decisions → Agent queue** queues an investigation of a finding or an
+People also hand work to agents: **Inbox → Agent queue** queues an investigation of a finding or an
 asset, for any agent or one named agent, with instructions. An agent claims it (`claim_work_item`,
 for 30 minutes at a time), investigates, may propose a fix with the item's `work_item_id`, and finishes
 it with `complete_work_item`, whose result a person reads in the queue. Unfinished items expire after
@@ -850,14 +874,18 @@ and tracks the pull request to done. The design is in [ADR 107](adr/107-code-fix
    the reviewers, the ground rules and the gate. The target is the graph's strongest repo with a path, or
    an attested declared claim (`use` answer); when they disagree, when two repos tie, or when a declaration
    is only a lead, it abstains and says why. It is not available to a credential limited to some accounts.
+   `sources` preserves available Terraform `address`, `module_path` and `module_source` even when a `.tf`
+   path is unknown. `missing_context` names gaps such as `fix_location_path`; `ownership_conflict` reports a
+   team disagreement separately from a location conflict, which can make the plan abstain.
 2. **The gate is decided from what the collector observed** of the repo's default branch: classic branch
-   protection and the active rulesets that no one may bypass. `pr_review`: at least one approving review by
-   people is required and, where CODEOWNERS covers the planned path, a code owner's review too; the rule binds
-   administrators, a push after an approval cannot ride on it (stale approvals are dismissed, or the last push
-   needs approval), and no actor may bypass it. GitHub's review is the approval, so the agent opens the pull
-   request at once. `vulngraph_approval`: anything else, including a branch with no protection, a rule or a
-   bypass list that could not be read, and a repo not seen within the restamp interval plus the sync backoff ceiling plus a sync interval (20h by default) (it fails closed). The agent files `propose_code_fix`, a
-   person approves the plan in **Decisions → Agent proposals** ("Open a pull request in `acme-corp/infra` to
+   protection and active rulesets. `pr_review` requires an approving review, stale-review or last-push
+   protection, a readable bypass list, and a code owner's review where CODEOWNERS covers or may cover the path.
+   GitHub's review is the approval, so the agent can open the pull request. `gate.warnings` reports observed
+   bypass actors and administrator enforcement not observed; tell the reviewer and verify merge protection.
+   `vulngraph_approval`: missing required protection, a rule or bypass list that could not be read, or a repo
+   not seen within the restamp interval plus the sync backoff ceiling plus a sync interval (20h by default)
+   fails closed. The agent files `propose_code_fix`, a
+   person approves the plan in **Inbox → Agent proposals** ("Open a pull request in `acme-corp/infra` to
    fix ..."), and only then is the agent told it may open the pull request. Approving a code fix runs
    nothing: it never reaches the executor.
 3. **Link.** The agent calls `link_pull_request` with the pull request URL and the `finding_id` (or the
@@ -890,8 +918,8 @@ and tracks the pull request to done. The design is in [ADR 107](adr/107-code-fix
    `known: false` means they could not be read, never "none". A credential limited to some accounts
    sees none that name a repo and none in other accounts.
 
-The observed review rule is as old as the last GitHub sweep, and one older than that is not
-relied on. A rule administrators are not bound by, or that anyone may bypass, never opens the `pr_review` gate.
+The observed review rule is as old as the last GitHub sweep. Stale or unread protection cannot
+open the gate; a known bypass or unobserved administrator enforcement appears in `gate.warnings`.
 
 ## Choose where inference runs
 

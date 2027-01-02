@@ -100,6 +100,46 @@ func TestPlanCodeFix_VulngraphApprovalPointsAtAProposal(t *testing.T) {
 	assert.Contains(t, resultText(t, resp), "propose_code_fix")
 }
 
+func TestPlanCodeFix_ReviewWarningsAndFailClosed(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		mutate        func(*asset.ReviewRequirement)
+		want, warning string
+		codeowners    string
+	}{
+		{"protected", func(*asset.ReviewRequirement) {}, codefix.GatePRReview, "", asset.CodeownersAbsent},
+		{"bypass actors", func(r *asset.ReviewRequirement) { r.BypassCount = 2 }, codefix.GatePRReview, "2 bypass actor(s)", asset.CodeownersAbsent},
+		{"admin enforcement unknown", func(r *asset.ReviewRequirement) { r.AdminEnforced = asset.ReviewUnknown }, codefix.GatePRReview, "admin may be able to merge without review", asset.CodeownersAbsent},
+		{"bypass list unknown", func(r *asset.ReviewRequirement) { r.BypassKnown = false }, codefix.GateVulngraphApproval, "", asset.CodeownersAbsent},
+		{"no stale protection", func(r *asset.ReviewRequirement) { r.RequireLastPush = false }, codefix.GateVulngraphApproval, "", asset.CodeownersAbsent},
+		{"unknown review", func(r *asset.ReviewRequirement) { r.State = asset.ReviewUnknown }, codefix.GateVulngraphApproval, "", asset.CodeownersAbsent},
+		{"review not required", func(r *asset.ReviewRequirement) { r.State = asset.ReviewNotRequired }, codefix.GateVulngraphApproval, "", asset.CodeownersAbsent},
+		{"zero reviews", func(r *asset.ReviewRequirement) { r.Count = 0 }, codefix.GateVulngraphApproval, "", asset.CodeownersAbsent},
+		{"unknown codeowners coverage", func(*asset.ReviewRequirement) {}, codefix.GateVulngraphApproval, "", asset.CodeownersUnknown},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := goodPlan(codefix.GatePRReview)
+			tc.mutate(&p.Review)
+			p.Gate = codefix.DecideGate(p.Review, tc.codeowners)
+			resp := rpcCtx(t, viewerCtx(), codeFixHandler(&fakeCodeFix{plan: p}, &fakeProposer{}), agentToolCall("plan_code_fix", `{"finding_id":"f1"}`))
+			require.Nil(t, resp.Error)
+			text := resultText(t, resp)
+			assert.Contains(t, text, `"kind":"`+tc.want+`"`)
+			if tc.warning != "" {
+				assert.Contains(t, text, `"warnings":[`)
+				assert.Contains(t, text, tc.warning)
+				assert.Contains(t, text, "Open a pull request")
+				assert.Contains(t, text, "Tell the human reviewer any gate warnings; do not merge")
+			} else {
+				assert.NotContains(t, text, `"warnings"`)
+			}
+			if tc.want == codefix.GateVulngraphApproval {
+				assert.Contains(t, text, "propose_code_fix")
+			}
+		})
+	}
+}
+
 func TestPlanCodeFix_AbstainsWithAReasonAndNoTarget(t *testing.T) {
 	cf := &fakeCodeFix{plan: codefix.Plan{Abstain: true, Reason: "no repo and file is established", FindingID: "f1"}}
 	resp := rpcCtx(t, viewerCtx(), codeFixHandler(cf, &fakeProposer{}), agentToolCall("plan_code_fix", `{"finding_id":"f1"}`))
@@ -110,6 +150,20 @@ func TestPlanCodeFix_AbstainsWithAReasonAndNoTarget(t *testing.T) {
 	for _, absent := range []string{`"target"`, `"gate"`, `"reviewers"`, `"review"`} {
 		assert.NotContains(t, text, absent, "an abstention carries nothing that reads as an answer")
 	}
+}
+
+func TestPlanViewCarriesTerraformContextAndConflicts(t *testing.T) {
+	p := codefix.Plan{Abstain: true, MissingContext: []string{"fix_location_path"}, OwnershipConflict: "different team", Sources: []codefix.Source{{
+		Kind: codefix.SourceFixLocation, Repo: "example/infra", Address: "aws_security_group.db", ModulePath: "module.net", ModuleSource: "registry/example/net",
+	}}}
+	v := planView(p)
+	assert.Equal(t, "different team", v["ownership_conflict"])
+	assert.Equal(t, []string{"fix_location_path"}, v["missing_context"])
+	s := v["sources"].([]map[string]any)[0]
+	assert.Equal(t, "aws_security_group.db", s["address"])
+	assert.Equal(t, "module.net", s["module_path"])
+	assert.Equal(t, "registry/example/net", s["module_source"])
+	assert.NotContains(t, planView(codefix.Plan{}), "missing_context")
 }
 
 func TestPlanCodeFix_MapsErrors(t *testing.T) {

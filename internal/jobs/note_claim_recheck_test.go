@@ -92,12 +92,15 @@ func (f *fakeClaimStore) SaveCheck(_ context.Context, c note.AnchorCheck) error 
 }
 
 type fakeClaimAssets struct {
-	assets   map[string]asset.Asset
-	getErr   map[string]error
-	fixes    map[string]asset.FixLocation
-	fixErr   map[string]error
-	getCalls map[string]int
+	assets         map[string]asset.Asset
+	getErr         map[string]error
+	fixes          map[string]asset.FixLocation
+	fixErr         map[string]error
+	getCalls       map[string]int
+	correlationErr error
 }
+
+func (f *fakeClaimAssets) BlastCorrelated(context.Context, string) error { return f.correlationErr }
 
 func (f *fakeClaimAssets) GetInventory(_ context.Context, id string) (asset.Asset, error) {
 	f.getCalls[id]++
@@ -148,6 +151,38 @@ func deploysClaim(id, assetID, repo, path string) note.Note {
 
 func teamClaim(id, relation, value string) note.Note {
 	return note.Note{ID: id, SubjectKind: note.SubjectAsset, SubjectID: "a-1", Relation: relation, Value: json.RawMessage(value)}
+}
+
+func TestUnreadCodeownersIsUnknown(t *testing.T) {
+	fl := asset.FixLocation{Known: true, Repos: []asset.FixRepo{{Confidence: "high", Codeowners: asset.CodeownersUnknown}}}
+	for _, relation := range []string{note.RelationAccountableTeam, note.RelationReviewers} {
+		obs := (claimEvidence{fix: fl}).judge(teamClaim("claim", relation, `["example/team"]`), recheckNow)
+		require.Equal(t, note.CheckUnknown, obs.State)
+	}
+}
+
+func TestContradictedClaimWithoutEdgesStaysUnknown(t *testing.T) {
+	w, store, assets := newRecheckFixture()
+	store.claims = []note.Note{claimOn("claim", "a-1")}
+	store.checks["claim"] = note.AnchorCheck{NoteID: "claim", State: note.CheckContradicted, CheckedAt: recheckNow.Add(-time.Hour)}
+	assets.assets["a-1"] = liveAsset("a-1")
+	assets.fixes["a-1"] = asset.FixLocation{Known: true}
+	for range 2 {
+		require.NoError(t, w.Work(context.Background(), nil))
+		require.Equal(t, note.CheckUnknown, store.checks["claim"].State)
+		require.Equal(t, "no current defined_in edges to re-check a previously contradicted claim", store.checks["claim"].Reason)
+		advance(time.Minute)
+	}
+}
+
+func TestUnobservedClaimWithStaleCorrelationIsUnknown(t *testing.T) {
+	w, store, assets := newRecheckFixture()
+	store.claims = []note.Note{claimOn("claim", "a-1")}
+	assets.assets["a-1"] = liveAsset("a-1")
+	assets.fixes["a-1"] = asset.FixLocation{Known: true}
+	assets.correlationErr = errors.New("stale sweep")
+	require.NoError(t, w.Work(context.Background(), nil))
+	require.Equal(t, note.CheckUnknown, store.checks["claim"].State)
 }
 
 func liveAsset(id string) asset.Asset {
@@ -227,7 +262,7 @@ func TestCompareClaims(t *testing.T) {
 		{"repo with a host prefix and .git", deploysClaim("c", "a", "acme/infra", ""), asset.FixLocation{Repos: []asset.FixRepo{repo("github.com/acme/infra.git", "", "high", "")}}, note.CheckFresh, ""},
 		{"one of several candidates is the declared repo", deploysClaim("c", "a", "acme/infra", ""), asset.FixLocation{Repos: []asset.FixRepo{repo("acme/legacy", "", "high", ""), repo("acme/infra", "", "low", "")}}, note.CheckFresh, ""},
 		{"repo differs", deploysClaim("c", "a", "acme/infra", ""), asset.FixLocation{Repos: []asset.FixRepo{repo("acme/legacy", "", "high", "")}}, note.CheckContradicted, "acme/legacy"},
-		{"no candidates", deploysClaim("c", "a", "acme/infra", ""), asset.FixLocation{}, note.CheckUnknown, noEvidence},
+		{"no candidates", deploysClaim("c", "a", "acme/infra", ""), asset.FixLocation{}, note.CheckUnobserved, noEvidence},
 		{"declared repo at another path among truncated candidates", deploysClaim("c", "a", "acme/infra", "stacks/db"), asset.FixLocation{Truncated: true, Repos: []asset.FixRepo{repo("acme/infra", "other/x.tf", "high", "")}}, note.CheckUnknown, "more repos"},
 		{"a match is still fresh when truncated", deploysClaim("c", "a", "acme/infra", ""), asset.FixLocation{Truncated: true, Repos: []asset.FixRepo{repo("acme/infra", "", "high", "")}}, note.CheckFresh, ""},
 		{"team not among truncated candidates", teamClaim("c", note.RelationAccountableTeam, `{"team":"net"}`), asset.FixLocation{Truncated: true, Winner: &asset.FixWinner{Team: "payments"}}, note.CheckUnknown, "more repos"},
@@ -237,7 +272,7 @@ func TestCompareClaims(t *testing.T) {
 		{"path agrees exactly", deploysClaim("c", "a", "acme/infra", "stacks/db/main.tf"), asset.FixLocation{Repos: []asset.FixRepo{repo("acme/infra", "stacks/db/main.tf", "high", "")}}, note.CheckFresh, ""},
 		{"declared directory contains the file", deploysClaim("c", "a", "acme/infra", "stacks/db"), asset.FixLocation{Repos: []asset.FixRepo{repo("acme/infra", "stacks/db/main.tf", "high", "")}}, note.CheckFresh, ""},
 		{"a sibling directory is not within", deploysClaim("c", "a", "acme/infra", "stacks/db"), asset.FixLocation{Repos: []asset.FixRepo{repo("acme/infra", "stacks/dbx/main.tf", "high", "")}}, note.CheckContradicted, "different path"},
-		{"path unobserved", deploysClaim("c", "a", "acme/infra", "stacks/db"), asset.FixLocation{Repos: []asset.FixRepo{repo("acme/infra", "", "high", "")}}, note.CheckUnknown, "not its path"},
+		{"path unobserved", deploysClaim("c", "a", "acme/infra", "stacks/db"), asset.FixLocation{Repos: []asset.FixRepo{repo("acme/infra", "", "high", "")}}, note.CheckUnobserved, "not its path"},
 		{"a second candidate at the declared path wins over a first at another", deploysClaim("c", "a", "acme/infra", "stacks/db"), asset.FixLocation{Repos: []asset.FixRepo{repo("acme/infra", "other/x.tf", "high", ""), repo("acme/infra", "stacks/db/x.tf", "low", "")}}, note.CheckFresh, ""},
 
 		{"team is the routed owner", teamClaim("c", note.RelationAccountableTeam, `{"team":"Payments"}`), asset.FixLocation{Winner: &asset.FixWinner{Team: "payments"}}, note.CheckFresh, ""},
@@ -247,12 +282,12 @@ func TestCompareClaims(t *testing.T) {
 		{"team is only on a weaker candidate", teamClaim("c", note.RelationAccountableTeam, `{"team":"net"}`),
 			asset.FixLocation{Winner: &asset.FixWinner{Team: "other"}, Repos: []asset.FixRepo{repo("a/b", "", "high", "other"), repo("c/d", "", "low", "net")}}, note.CheckContradicted, "other"},
 		{"team differs", teamClaim("c", note.RelationAccountableTeam, `{"team":"net"}`), asset.FixLocation{Winner: &asset.FixWinner{Team: "payments"}}, note.CheckContradicted, "payments"},
-		{"no team observed", teamClaim("c", note.RelationAccountableTeam, `{"team":"net"}`), asset.FixLocation{Winner: &asset.FixWinner{}}, note.CheckUnknown, noEvidence},
-		{"no winner and no repos", teamClaim("c", note.RelationAccountableTeam, `{"team":"net"}`), asset.FixLocation{}, note.CheckUnknown, noEvidence},
+		{"no team observed", teamClaim("c", note.RelationAccountableTeam, `{"team":"net"}`), asset.FixLocation{Winner: &asset.FixWinner{}}, note.CheckUnobserved, noEvidence},
+		{"no winner and no repos", teamClaim("c", note.RelationAccountableTeam, `{"team":"net"}`), asset.FixLocation{}, note.CheckUnobserved, noEvidence},
 
 		{"reviewers overlap", teamClaim("c", note.RelationReviewers, `{"teams":["a","net"]}`), asset.FixLocation{Repos: []asset.FixRepo{repo("a/b", "", "high", "net")}}, note.CheckFresh, ""},
 		{"reviewers do not overlap", teamClaim("c", note.RelationReviewers, `{"teams":["a","b"]}`), asset.FixLocation{Repos: []asset.FixRepo{repo("a/b", "", "high", "net")}}, note.CheckContradicted, "net"},
-		{"reviewers with no CODEOWNERS team", teamClaim("c", note.RelationReviewers, `{"teams":["a"]}`), asset.FixLocation{Winner: &asset.FixWinner{Team: "tag-team"}, Repos: []asset.FixRepo{repo("a/b", "", "high", "")}}, note.CheckUnknown, noEvidence},
+		{"reviewers with no CODEOWNERS team", teamClaim("c", note.RelationReviewers, `{"teams":["a"]}`), asset.FixLocation{Winner: &asset.FixWinner{Team: "tag-team"}, Repos: []asset.FixRepo{repo("a/b", "", "high", "")}}, note.CheckUnobserved, noEvidence},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -285,7 +320,7 @@ func TestNoteClaimRecheck_NeverFreshOnUnreadEvidence(t *testing.T) {
 		{"inventory read fails", func(a *fakeClaimAssets) { a.getErr["a-1"] = errors.New("pg down") }, note.CheckUnknown, "could not be read"},
 		{"fix location read fails", func(a *fakeClaimAssets) { a.fixErr["a-1"] = errors.New("ch down") }, note.CheckUnknown, "could not be read"},
 		{"fix location unknown without an error", func(a *fakeClaimAssets) { a.fixes["a-1"] = asset.FixLocation{Known: false} }, note.CheckUnknown, "could not be read"},
-		{"no repo evidence at all", func(a *fakeClaimAssets) { a.fixes["a-1"] = asset.FixLocation{Known: true} }, note.CheckUnknown, noEvidence},
+		{"no repo evidence at all", func(a *fakeClaimAssets) { a.fixes["a-1"] = asset.FixLocation{Known: true} }, note.CheckUnobserved, noEvidence},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

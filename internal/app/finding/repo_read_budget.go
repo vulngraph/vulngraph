@@ -35,7 +35,7 @@ func (r *CHRepo) withListBudget(ctx context.Context, f Filter) context.Context {
 }
 
 func unfilteredScorePage(f Filter) bool {
-	return f.SortByScore && f.Source == "" && f.ResourceID == "" && f.CheckID == "" &&
+	return f.SortByScore && f.Source == "" && f.ResourceID == "" && len(f.ResourceIDs) == 0 && f.CheckID == "" &&
 		len(f.CheckIDIn) == 0 && len(f.IDIn) == 0 && f.Category == "" && f.Provider == "" && f.Search == "" &&
 		len(f.CVEIn) == 0 && len(f.ResourceAccountIn) == 0 && f.Severity == "" && f.MinScore == 0 &&
 		!f.SafeOnly && !f.MustFixOnly && f.MustFixClass == "" && !f.Unenriched && f.Owner == "" && f.Environment == "" &&

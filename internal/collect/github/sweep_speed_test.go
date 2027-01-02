@@ -76,7 +76,9 @@ func TestTerraformCapIsStillTheTreesDerivation(t *testing.T) {
 	ctx, reads := withRepositoryReadCache(t.Context())
 	defer reads.close()
 
-	require.Len(t, c.fetchTerraformFiles(ctx, srv.URL, "tok", repo{FullName: "org/infra", DefaultBranch: "main"}), iacMaxFiles)
+	files, incomplete := c.fetchTerraformFiles(ctx, srv.URL, "tok", repo{FullName: "org/infra", DefaultBranch: "main"})
+	require.Len(t, files, iacMaxFiles)
+	require.True(t, incomplete)
 	_, complete := reads.observed()
 	require.True(t, complete, "the cap is deterministic for a tree: the read is that tree's derivation")
 	require.Equal(t, coveragePartial, reads.coverage()[kindTFResource], "and it says it is partial")

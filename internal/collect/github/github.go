@@ -75,7 +75,7 @@ type Collector struct {
 	// workflowFile fetches one file's content. Seam for tests; defaults to fetchFileContent.
 	workflowFile func(ctx context.Context, baseURL, token string, r repo, path string) (string, bool)
 	// tfStateFiles fetches a repo's *.tf file contents (filename -> content).
-	// Seam for tests; defaults to fetchTerraformFiles (shared with collectIaC).
+	// Seam for tests; nil reads through fetchTerraformFiles, shared with collectIaC.
 	tfStateFiles func(ctx context.Context, baseURL, token string, r repo) map[string]string
 	// tfStateObj reads Terraform state objects from S3 (live AWS capability).
 	// nil by default — TF-state ingest is a clean no-op until wired via
@@ -149,7 +149,6 @@ func New() *Collector {
 	c.manifestFile = c.fetchFileContent
 	c.workflowTree = c.workflowPathsChecked
 	c.workflowFile = c.fetchFileContent
-	c.tfStateFiles = c.fetchTerraformFiles
 	c.harvestFiles = c.fetchHarvestFiles
 	return c
 }

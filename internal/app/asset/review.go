@@ -43,21 +43,22 @@ const (
 // review by people before a pull request can merge, as the collector observed it.
 type ReviewRequirement struct {
 	State ReviewState
-	// Count is the approving reviews required, the largest any rule asks for.
+	// Count is the largest observed review count, or the largest count from
+	// rules that bind everyone when a zero-bypass ruleset exists.
 	Count int
 	// CodeOwner: a code owner's review is required, by any rule.
 	CodeOwner bool
 	Source    string
-	// AdminEnforced: no rule that counts lets administrators merge without the
-	// review. Unknown when no rule that counts was read.
+	// AdminEnforced: a review rule was observed to bind administrators.
+	// Unknown when that cannot be established.
 	AdminEnforced ReviewState
 	// DismissesStale: a push dismisses an approval it did not cover.
 	DismissesStale bool
 	// RequireLastPush: the last push must be approved by someone other than its pusher.
 	RequireLastPush bool
-	// BypassCount is how many actors may merge without the review: the classic
-	// rule's pull-request bypass allowances. It means something only when
-	// BypassKnown; a count that was not read is not zero.
+	// BypassCount is the largest observed bypass list on a review rule, not a
+	// count of actors able to bypass every rule. A zero-bypass ruleset binds
+	// everyone. It means something only when BypassKnown.
 	BypassCount int
 	BypassKnown bool
 }

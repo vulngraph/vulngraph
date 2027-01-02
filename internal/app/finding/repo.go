@@ -396,6 +396,11 @@ func listKeyProjectionQuery(f Filter, enrichmentKey bool) (string, []any, error)
 		matchConds = append(matchConds, "f.resource_id = ?")
 		matchArgs = append(matchArgs, f.ResourceID)
 	}
+	if len(f.ResourceIDs) > 0 {
+		ph, args := dbutil.CHIn(f.ResourceIDs)
+		matchConds = append(matchConds, "f.resource_id IN ("+ph+")")
+		matchArgs = append(matchArgs, args...)
+	}
 	if f.CheckID != "" {
 		matchConds = append(matchConds, "f.check_id = ?")
 		matchArgs = append(matchArgs, f.CheckID)
@@ -432,6 +437,11 @@ func listKeyProjectionQuery(f Filter, enrichmentKey bool) (string, []any, error)
 	if f.ResourceID != "" {
 		feScopeConds = append(feScopeConds, "resource_id = ?")
 		feScopeArgs = append(feScopeArgs, f.ResourceID)
+	}
+	if len(f.ResourceIDs) > 0 {
+		ph, args := dbutil.CHIn(f.ResourceIDs)
+		feScopeConds = append(feScopeConds, "resource_id IN ("+ph+")")
+		feScopeArgs = append(feScopeArgs, args...)
 	}
 	if f.CheckID != "" {
 		feScopeConds = append(feScopeConds, "check_id = ?")

@@ -12,6 +12,7 @@ reasons:
   unreviewed: "Not reviewed yet: it may cut a list or a count a surface reports as whole. Review it, then seed it in caps.yaml or give it another reason."
   work: "Bounds the work one call does (a batch, a page size, a concurrency, a retry, a byte or time budget), not the size of an answer a surface reports."
 sites:
+  "internal/app/mcp/tools_findings_repo.go const repoFindingAssetLimit": {reason: reported}
   "cmd/graph/diskscan_cloud.go const envelopeLifetimeCap": {reason: unreviewed, proposed: true}
   "internal/app/agentidentity/service.go slice Service.refuse issuer[:maxAuditIssuerLen]": {reason: unreviewed, proposed: true}
   "internal/app/agentwork/domain.go const MaxListLimit": {reason: unreviewed, proposed: true}

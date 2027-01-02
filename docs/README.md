@@ -5,11 +5,11 @@ hide:
   - toc
 ---
 
-# A self-hosted security graph
+# A self-hosted security graph and estate memory
 
-Vulngraph connects cloud inventory, identities, code and findings. Explore relationships in the browser, query the graph, or connect a client over MCP. A person approves each state-changing remediation.
+Vulngraph connects cloud inventory, identities, code and findings in a read-only-by-default graph. Your coding agent can use MCP for evidence, estate memory and fix context, open a pull request with its own access, and check its outcome after a cloud sync.
 
-Opt-in AWS `discover_eks` creates and reconciles EKS connectors. GitHub OIDC trust checks and CI-to-cloud scoring connect workflow findings to cloud identities. In Settings, Estate Context shows ownership, connector environments, Kubernetes coverage and declared knowledge. Finding detail has an Action Plan; optional AI Chat shows a live tool trail and offers disposition drafts for a person to confirm.
+Collection and scoring need no LLM; people confirm agent-proposed knowledge.
 
 [Run the local demo](getting-started.md#1-run-it-locally){ .md-button .md-button--primary }
 [Connect a real account](connecting.md){ .md-button }
@@ -20,7 +20,7 @@ Opt-in AWS `discover_eks` creates and reconciles EKS connectors. GitHub OIDC tru
 
 Follow a package through its image to a running service, then identify the repository that ships it.
 
-[Walk through the investigation](guides/deployment-origin.md)
+[Walk through the investigation](guides/deployment-origin.md) · [Worked examples](examples.md)
 
 [![Demo graph connecting the package, image, internet-facing service and source repository](images/supply-chain-dark.png)](guides/deployment-origin.md)
 
@@ -39,6 +39,7 @@ read-only access to your environment.
 - [Choosing a deployment](deployment-options.md): Compose, Helm, ECS Fargate or the CLI
 - [Self-hosting](self-hosting.md): what runs on each platform, its settings, and how to split and upgrade
 - [Connector setup and permissions](connecting.md)
+- [Connect your agent](agent-access.md)
 - [AWS organization onboarding](onboarding-aws-org.md)
 - [Configuration reference](configuration.md)
 - [CLI scan without a database](quick-scan.md)
@@ -47,21 +48,46 @@ read-only access to your environment.
 
 <section markdown>
 
-## Query and investigate
+## Observe: what is this, and what reaches it?
 
-Use the graph explorer, read-only Cypher, scheduled detections or MCP tools to inspect
-resources and their relationships.
-
-- [Queries and detections](queries.md)
-- [Investigate GitHub Apps and Actions](guides/github-access.md)
 - [Trace deployment origin](guides/deployment-origin.md)
-- [Worked examples](examples.md)
-- [Agent access and optional AI](agent-access.md): connect an agent with OAuth or a key, limit it to some tools and accounts, and let it propose fixes
-- [Security context primitives](context-primitives-spec.md): bounded paths, assertions, coverage and scoped context for MCP clients
-- [Notes on assets and findings](notes.md)
-- [Correctness reports and truth cases](correctness.md): report a wrong answer, pin it as a truth case, and re-check it after every deploy
-- [Runtime events](runtime-events.md): Falco, Tetragon, Sysdig Secure and GuardDuty EKS runtime events on workloads
+- [Investigate GitHub Apps and Actions](guides/github-access.md)
+- [Query cookbook](queries.md)
+- [Security context primitives](context-primitives-spec.md)
+- [Security spend anomalies](capabilities.md#security-spend-anomalies)
+- [Runtime events](runtime-events.md)
+
+</section>
+
+<section markdown>
+
+## Remember: what does the graph not know?
+
+- [Claims and notes](notes.md#declared-knowledge-claims)
+- [`.vulngraph/context.yaml`](notes.md#repo-files-vulngraphcontextyaml)
+- [Let agents propose knowledge](agent-access.md#proposing-knowledge)
+
+</section>
+
+<section markdown>
+
+## Evaluate: is it a problem, and where is the fix?
+
+- [Posture checks and CIEM](capabilities.md#posture-checks-and-ciem)
+- [Check coverage](cspm-coverage.md)
 - [Check a Terraform plan in CI](iac-plan.md)
+- [Plan a code fix](agent-access.md#code-fixes-through-pull-requests)
+- [Write a `SKILL.md`](skills.md#the-format-skillmd)
+
+</section>
+
+<section markdown>
+
+## Verify: did it change, and was the answer right?
+
+- [Track a PR to the live resource](agent-access.md#code-fixes-through-pull-requests)
+- [Report a wrong answer](correctness.md)
+- [Connector health](capabilities.md#sync-coverage-and-connector-health)
 
 </section>
 
@@ -80,22 +106,9 @@ Review permissions and deployment settings before connecting production environm
 
 </section>
 
-<section markdown>
-
-## Develop and contribute
-
-The architecture documentation describes the services and storage model. The connector SDK
-covers adding a source; ADRs record design decisions.
-
-- [Architecture](architecture.md)
-- [Contributing](../CONTRIBUTING.md)
-- [Connector SDK](connector-sdk.md)
-- [Architecture decisions](adr/README.md)
-- [Governance](../GOVERNANCE.md)
-
-</section>
-
 </div>
+
+**Develop:** [Architecture](architecture.md) · [Contributing](../CONTRIBUTING.md) · [Connector SDK](connector-sdk.md) · [Architecture decisions](adr/README.md) · [Governance](../GOVERNANCE.md)
 
 ## Scope and freshness
 

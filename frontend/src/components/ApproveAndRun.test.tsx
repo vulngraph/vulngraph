@@ -1,9 +1,9 @@
-import { http, HttpResponse } from "msw";
+import { delay, http, HttpResponse } from "msw";
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { expect, test } from "vitest";
 import { server } from "../test/setup";
 import { meHandler } from "../test/handlers";
-import { renderApp, renderWithClient } from "../test/render";
+import { renderApp, renderWithClient, testClient } from "../test/render";
 import type { DecisionExecutionPlan, DecisionRun } from "../lib/api";
 import { ApproveAndRun } from "./ApproveAndRun";
 
@@ -50,24 +50,61 @@ function servePlan(initial: DecisionExecutionPlan) {
 }
 
 test("an incomplete audit exposes the next page", async () => {
-  server.use(http.get(PLAN, ({ request }) => {
+  server.use(http.get(PLAN, async ({ request }) => {
     const cursor = new URL(request.url).searchParams.get("cursor");
+    if (cursor) await delay(100);
     return HttpResponse.json(plan({ run: run({}), audit_truncated: !cursor, next_cursor: cursor ? undefined : "next" }));
   }));
   renderWithClient(<ApproveAndRun decisionId="d1" />);
   expect(await screen.findByText("More audit rows are available.")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Next" }));
+  expect(screen.getByRole("region", { name: "Run this fix" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Next" })).toBeDisabled();
   expect(await screen.findByRole("button", { name: "Previous" })).toBeInTheDocument();
-  expect(screen.queryByText("More audit rows are available.")).not.toBeInTheDocument();
+  await waitFor(() => expect(screen.queryByText("More audit rows are available.")).not.toBeInTheDocument());
 });
 
-test("a fix that cannot run from Vulngraph says why and offers no run button", async () => {
-  servePlan(plan({ state: "guidance_only", reason: "2 connectors collect this resource (c1, c2). Vulngraph will not guess which one should change it." }));
-  renderWithClient(<ApproveAndRun decisionId="d1" />);
+test.each([
+  "Connector is read-only.",
+  "No connector currently collects this resource.",
+  "Connector has no execution role.",
+  "2 connectors collect this resource; Vulngraph will not guess.",
+])("a non-runnable plan renders no cloud-write UI: %s", async (reason) => {
+  server.use(http.get(PLAN, () => HttpResponse.json(plan({ state: "guidance_only", reason, connector_id: undefined }))));
+  const client = testClient();
+  const { container } = renderWithClient(<ApproveAndRun decisionId="d1" />, client);
+  await waitFor(() => expect(client.getQueryData(["decision-execution", "d1", ""])).toMatchObject({ state: "guidance_only" }));
+  await waitFor(() => expect(container).toBeEmptyDOMElement());
+});
 
-  expect(await screen.findByText("Guidance only")).toBeInTheDocument();
-  expect(screen.getByText(/Vulngraph will not guess/)).toBeInTheDocument();
+test("a no-longer-runnable plan preserves a past request and audit without write controls", async () => {
+  servePlan(plan({
+    state: "guidance_only", reason: "Connector is read-only.",
+    run: run({ status: "awaiting_second_admin", grant_expires_at: later }),
+    audit: [{ ts: "2026-10-08T10:00:00Z", actor: "alice@example.com", action: "executor.approve", details: "{}" }],
+  }));
+  const client = testClient();
+  renderWithClient(<ApproveAndRun decisionId="d1" />, client);
+  await waitFor(() => expect(client.getQueryData(["decision-execution", "d1", ""])).toMatchObject({ state: "guidance_only" }));
+  expect(await screen.findByText("Run awaiting second admin")).toBeInTheDocument();
+  expect(screen.getByText("Audit trail")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /confirm & run/i })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /approve & run/i })).not.toBeInTheDocument();
+});
+
+test.each(["running", "succeeded", "outcome_unknown", "failed"] as const)("guidance-only keeps %s history visible", async (status) => {
+  servePlan(plan({ state: "guidance_only", run: run({ status }), audit: [{ ts: "2026-10-08T10:00:00Z", actor: "user@example.com", action: "executor.execute", details: "{}" }] }));
+  renderWithClient(<ApproveAndRun decisionId="d1" />);
+  expect(await screen.findByText("Audit trail")).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: /run/i })).not.toBeInTheDocument();
+});
+
+test("an unavailable plan does not render cloud-write UI", async () => {
+  server.use(http.get(PLAN, () => new HttpResponse(null, { status: 500 })));
+  const client = testClient();
+  const { container } = renderWithClient(<ApproveAndRun decisionId="d1" />, client);
+  await waitFor(() => expect(client.getQueryState(["decision-execution", "d1", ""])?.status).toBe("error"));
+  expect(container).toBeEmptyDOMElement();
 });
 
 test("a reversible fix: dry run, then one admin's click runs it and the result shows", async () => {

@@ -474,20 +474,24 @@ func TestCollectTFState_ModulePathAttribution(t *testing.T) {
 	require.Len(t, byARN, 4, "ghost module and the address no local module declares are dropped")
 
 	remote := byARN["arn:aws:s3:::remote-bucket"]
+	require.Equal(t, "main.tf", remote["file_path"])
 	require.Equal(t, "module.net", remote["module_path"], "a root declaration of the same TYPE.NAME must not make a remote module instance local")
 	require.Equal(t, "git::https://github.com/org/tf-modules.git//vpc?ref=v3", remote["module_source"])
 	require.Equal(t, "v3", remote["module_ref"])
 
 	local := byARN["arn:aws:s3:::local-bucket"]
+	require.Equal(t, "modules/store/main.tf", local["file_path"])
 	require.Equal(t, "module.local", local["module_path"])
 	require.NotContains(t, local, "module_source")
 
 	chain := byARN["arn:aws:s3:::chain-bucket"]
+	require.Equal(t, "modules/outer/main.tf", chain["file_path"])
 	require.Equal(t, "module.outer.module.ext", chain["module_path"])
 	require.Equal(t, "registry/x/aws", chain["module_source"])
 	require.Equal(t, "1.0.0", chain["module_ref"])
 
 	root := byARN["arn:aws:s3:::root-bucket"]
+	require.Equal(t, "main.tf", root["file_path"])
 	require.NotContains(t, root, "module_path")
 	require.NotContains(t, root, "module_source")
 }
@@ -511,6 +515,7 @@ func TestCollectTFState_RootResourceMetadataUnchanged(t *testing.T) {
 		"address":       "aws_iam_role.app",
 		"state":         "state-bucket/org/repo/terraform.tfstate",
 		"state_address": "aws_iam_role.app",
+		"file_path":     "main.tf",
 		"target_arn":    "arn:aws:iam::123456789012:role/app",
 		"account_id":    "123456789012",
 	}, assets[0].Metadata)
@@ -593,4 +598,53 @@ func TestTFStateCoverage_BoundHitIsPartial(t *testing.T) {
 	_, _, cov := tfStateFromInputs(context.Background(), repos, func(repo) tfStateInputs { return in },
 		reader, nil, fakeConn("conn-1", true, nil), "123456789012")
 	require.Equal(t, coveragePartial, cov["org/repo"])
+}
+
+func TestTFStateUniqueDeclaringFiles(t *testing.T) {
+	files := map[string]string{
+		"root.tf":           "module \"local\" { source = \"./modules/sg\" }\nmodule \"remote\" { source = \"registry/example/sg\" }\nresource \"aws_s3_bucket\" \"data\" {}",
+		"modules/sg/one.tf": `resource "aws_security_group" "db" {}`,
+	}
+	in := parseTFStateInputs(files)
+	require.Equal(t, "root.tf", in.DeclaredFiles["aws_s3_bucket.data"])
+	require.Equal(t, "modules/sg/one.tf", moduleTFFile(in, "module.local", "aws_security_group.db", false, nil))
+	require.Equal(t, "root.tf", moduleTFFile(in, "module.remote", "aws_security_group.db", true, nil))
+	files["modules/sg/two.tf"] = files["modules/sg/one.tf"]
+	files["duplicate.tf"] = `resource "aws_s3_bucket" "data" {}` + "\nmodule \"remote\" { source = \"registry/example/sg\" }"
+	in = parseTFStateInputs(files)
+	require.Empty(t, in.DeclaredFiles["aws_s3_bucket.data"])
+	require.Empty(t, moduleTFFile(in, "module.local", "aws_security_group.db", false, nil))
+	require.Empty(t, moduleTFFile(in, "module.remote", "aws_security_group.db", true, nil))
+	require.Equal(t, in, parseTFStateInputs(files), "inputs are deterministic")
+	in.CapDropped = 1
+	require.Empty(t, moduleTFFile(in, "module.local", "aws_security_group.db", false, nil))
+}
+
+func TestTFStateIncompleteReadSuppressesPaths(t *testing.T) {
+	files := map[string]string{
+		"backend.tf": "terraform {\n backend \"s3\" {\n bucket = \"state-bucket\"\n key = \"state\"\n }\n}",
+		"a/sg.tf":    `resource "aws_security_group" "this" {}`,
+	}
+	reader := &fakeTFStateReader{data: map[string][]byte{"state-bucket/state": []byte(`{"resources":[{"mode":"managed","type":"aws_security_group","name":"this","instances":[{"attributes":{"id":"sg-test"}}]}]}`)}}
+	for _, tc := range []struct {
+		incomplete bool
+		dropped    int
+	}{{true, 0}, {false, 1}} {
+		in := parseTFStateInputs(files)
+		in.Incomplete, in.CapDropped = tc.incomplete, tc.dropped
+		rows, _, coverage := tfStateFromInputs(context.Background(), []repo{{FullName: "example/infra", DefaultBranch: "main"}}, func(repo) tfStateInputs { return in }, reader, nil, fakeConn("test", true, nil), "test")
+		require.Len(t, rows, 1)
+		require.Empty(t, rows[0].Metadata["file_path"])
+		require.Equal(t, "aws_security_group.this", rows[0].Metadata["address"])
+		require.Equal(t, coveragePartial, coverage["example/infra"])
+	}
+}
+
+func TestTFStateIncompleteEmptyInputsAreNotComplete(t *testing.T) {
+	for _, files := range []map[string]string{nil, {"main.tf": "# no backend"}, {"main.tf": tfBackendTF[:strings.Index(tfBackendTF, "resource")]}} {
+		in := parseTFStateInputs(files)
+		in.Incomplete = true
+		_, _, coverage := tfStateFromInputs(context.Background(), []repo{{FullName: "example/infra", DefaultBranch: "main"}}, func(repo) tfStateInputs { return in }, &fakeTFStateReader{}, nil, fakeConn("test", true, nil), "test")
+		require.Equal(t, coverageUnknown, coverage["example/infra"])
+	}
 }

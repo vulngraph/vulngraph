@@ -1,8 +1,9 @@
 # Vulngraph
 
-> A self-hosted security graph for cloud accounts. It maps cloud assets, IAM identities, container images,
-> packages and repositories into one graph and ranks findings by what an attacker can actually reach. Apache-2.0,
-> Go, Postgres, ClickHouse. Read-only by default; it never changes anything without a person's approval.
+> A self-hosted, read-only-by-default security graph and estate memory for cloud, code and identities.
+> MCP gives coding agents context and live post-deploy verification: use the developer profile and the
+> fix-finding or review-this-repo prompts. Human-confirmed claims remain distinct from observations.
+> Apache-2.0, Go, Postgres, ClickHouse. Optional cloud changes require a person's approval.
 
 Pre-1.0, one maintainer, built with AI coding assistance, used internally before this first public release. Connectors start read-only.
 

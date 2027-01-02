@@ -66,7 +66,7 @@ func (c *Collector) collectIaC(ctx context.Context, baseURL, token string, repos
 			sem <- struct{}{}
 			defer func() { <-sem }()
 
-			files := c.fetchTerraformFiles(ctx, baseURL, token, r)
+			files, _ := c.fetchTerraformFiles(ctx, baseURL, token, r)
 			if len(files) == 0 {
 				return
 			}
@@ -421,17 +421,18 @@ func (c *Collector) readRepoTree(ctx context.Context, baseURL, token string, r r
 // fetchTerraformFiles lists the repo's default-branch tree and fetches the
 // content of every Terraform file — *.tf and the variable files Terraform
 // loads on its own (iac.IsTerraformFile) — capped. Returns filename → content.
-func (c *Collector) fetchTerraformFiles(ctx context.Context, baseURL, token string, r repo) map[string]string {
+func (c *Collector) fetchTerraformFiles(ctx context.Context, baseURL, token string, r repo) (map[string]string, bool) {
 	tree, ok := c.repoTree(ctx, baseURL, token, r)
 	if !ok || tree.Tree == nil {
 		repositoryCache(ctx).degrade(coverageUnknown, kindTFResource)
-		return nil
+		return nil, true
 	}
 	if tree.Truncated {
 		repositoryCache(ctx).degrade(coveragePartial, kindTFResource)
 		log.FromContext(ctx).Warn().Str("repo", r.FullName).Msg("iac: repo tree truncated by GitHub — some .tf files not scanned")
 	}
 
+	incomplete := tree.Truncated
 	files := map[string]string{}
 	for _, e := range tree.Tree {
 		if e.Type != "blob" || (!iac.IsTerraformFile(e.Path) && !iac.IsCloudFormationCandidate(e.Path)) {
@@ -441,6 +442,7 @@ func (c *Collector) fetchTerraformFiles(ctx context.Context, baseURL, token stri
 			continue
 		}
 		if len(files) >= iacMaxFiles {
+			incomplete = true
 			// The cap stops every read of the same tree at the same file, so
 			// the partial read is still that tree's derivation.
 			repositoryCache(ctx).degrade(coveragePartial, kindTFResource)
@@ -449,12 +451,13 @@ func (c *Collector) fetchTerraformFiles(ctx context.Context, baseURL, token stri
 		}
 		content, ok := c.fetchFileContent(ctx, baseURL, token, r, e.Path)
 		if !ok {
+			incomplete = true
 			repositoryCache(ctx).degrade(coveragePartial, kindTFResource)
 			continue
 		}
 		files[e.Path] = content
 	}
-	return files
+	return files, incomplete
 }
 
 // testFixturePathSegments are path components that mark a Terraform file as

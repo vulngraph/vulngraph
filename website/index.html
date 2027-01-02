@@ -8,13 +8,13 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' https://img.shields.io; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Vulngraph is an open-source, self-hosted security graph on ClickHouse for cloud accounts, code repositories and identities, with a web UI and MCP endpoint.">
+  <meta name="description" content="Vulngraph is a self-hosted security graph, estate memory and live verification layer for coding agents.">
   <meta name="theme-color" content="#050507">
   <title>Vulngraph — Self-hosted security graph</title>
   <link rel="canonical" href="https://vulngraph.ai/">
   <meta property="og:type" content="website">
   <meta property="og:title" content="Vulngraph — Self-hosted security graph">
-  <meta property="og:description" content="Open-source security graph of your cloud, code and identities on ClickHouse, with a web UI and MCP endpoint.">
+  <meta property="og:description" content="Self-hosted security graph, estate memory and live verification for coding agents.">
   <meta property="og:url" content="https://vulngraph.ai/">
   <meta property="og:image" content="https://vulngraph.ai/assets/social-preview.png">
   <meta name="twitter:card" content="summary_large_image">
@@ -38,10 +38,10 @@
   </div>
   <main id="main">
     <section class="hero wrap" aria-labelledby="hero-title">
-      <h1 id="hero-title">Self-hosted security graph of your cloud, code and identities.</h1>
-      <p class="intro">Apache-2.0, one Go binary on ClickHouse and Postgres. Collects from AWS, GCP, Azure, Oracle Cloud, Kubernetes, GitHub, Okta, Google Workspace and Cloudflare into an in-memory graph, scores findings by exposure, exploitability and blast radius, and serves the same data over the web UI, Cypher and MCP.</p>
+      <h1 id="hero-title">A self-hosted security graph for your coding agents.</h1>
+      <p class="intro">Read-only cloud, code and identity context, estate memory and live verification. Vulngraph connects inventory and findings across sources, serves evidence over MCP, and tracks merged PRs against subsequent live syncs.</p>
       <div class="actions"><a class="button primary" href="#start">Run the demo</a><a class="button" href="https://docs.vulngraph.ai/architecture/">Architecture</a><a class="button" href="https://docs.vulngraph.ai/">Documentation</a></div>
-      <p class="hero-note">Collection, correlation, posture checks and scoring run without an LLM.</p>
+      <p class="hero-note">Collection, correlation, posture checks and scoring run without an LLM. Sources include AWS, GCP, Azure, Oracle Cloud, Kubernetes, GitHub, Okta, Google Workspace and Cloudflare.</p>
     </section>
 
     <section class="wrap shot" aria-label="The Assets page">
@@ -51,22 +51,33 @@
       </figure>
     </section>
 
-    <section class="wrap section" id="features" aria-labelledby="features-title">
-      <div class="section-heading"><h2 id="features-title">What it does</h2></div>
-      <div class="cards">
-        <article><h3>Prioritise by reachability</h3><p>Scores findings against internet exposure, KEV/EPSS exploitability and graph blast radius, showing the path and missing coverage behind each score.</p><a href="https://docs.vulngraph.ai/capabilities/">Capabilities</a></article>
-        <article><h3>Trace cloud back to code</h3><p>Links workloads, container images, packages and IAM roles back to the GitHub repositories, Terraform files and CODEOWNERS teams that ship them.</p><a href="https://docs.vulngraph.ai/guides/deployment-origin/">Deployment origin</a></article>
-        <article><h3>Human approval on every change</h3><p>Remediation plans wait in the Decisions queue. Only after a person approves does the executor run the action once, in a short-lived scoped session.</p><a href="https://docs.vulngraph.ai/security-hardening/">Security model</a></article>
+    <section class="wrap section" id="agents" aria-labelledby="agents-title">
+      <div class="section-heading"><h2 id="agents-title">What is in the graph, and how agents use it</h2><p>Six layers of collected and declared facts, queried through one MCP endpoint. Your agent does the reasoning, the code edits and the pull request.</p></div>
+      <div class="stack">
+        <div class="stack-col">
+          <h3>In the graph</h3>
+          <dl>
+            <div><dt>Code and CI/CD</dt><dd>Repos, Terraform <code>.tf</code> paths where known, Kubernetes manifests, GitHub Apps, workflows, OIDC trust</dd></div>
+            <div><dt>Supply chain</dt><dd>Images, packages, SBOMs, source commits; OSV, KEV, EPSS</dd></div>
+            <div><dt>Cloud and Kubernetes</dt><dd>Compute, load balancers, security groups, DNS, pods, RBAC, internet exposure</dd></div>
+            <div><dt>Identity, secrets and data</dt><dd>IAM, groups, escalation paths, exposed secrets, Bedrock AgentCore, data classes</dd></div>
+            <div><dt>Spend and runtime</dt><dd>Bedrock and EC2 spend that suggests stolen credentials; sampled Falco, Tetragon, Sysdig and GuardDuty events</dd></div>
+            <div class="declared"><dt>Estate memory <span>declared</span></dt><dd>Environment labels, owners and team rules, declared in the UI or in <code>.vulngraph/context.yaml</code></dd></div>
+          </dl>
+        </div>
+        <div class="stack-col">
+          <h3>Over MCP</h3>
+          <dl>
+            <div><dt>Observe</dt><dd>What is this, what reaches it, and what was not measured?<span class="tools"><code>get_context_bundle</code> <code>trace_paths</code> <code>diff_scope</code></span></dd></div>
+            <div><dt>Remember</dt><dd>The agent proposes a fact with evidence. It stays a lead until a person confirms it.<span class="tools"><code>propose_knowledge</code></span></dd></div>
+            <div><dt>Evaluate</dt><dd>Assertions return pass, fail or unknown. A fix plan names the repo and path, or says what is missing.<span class="tools"><code>check_assertions</code> <code>plan_code_fix</code></span></dd></div>
+            <div><dt>Verify</dt><dd>After the merge, a later sync of the live resource can show <em>resolved after PR #N merged</em> or <em>merged, resource unchanged</em>.<span class="tools"><code>link_pull_request</code></span></dd></div>
+          </dl>
+        </div>
+        <p class="stack-foot"><strong>Your agent</strong> Claude Code, Codex, Cursor or a CI job, with its own repository access. Vulngraph never opens or merges a pull request.</p>
       </div>
-    </section>
-
-    <section class="wrap section agents" id="agents" aria-labelledby="agents-title">
-      <div class="section-heading"><h2 id="agents-title">MCP for agents</h2><p>Connect Claude, Cursor, Codex or your own client to <code>POST /api/mcp</code>. Select <code>?profile=full|context|triage</code> for the tools it needs.</p></div>
-      <div class="cards">
-        <article><h3>OAuth or scoped API keys</h3><p>Approve clients with OAuth, or mint a role-scoped key under Settings → Access.</p><a href="https://docs.vulngraph.ai/agent-access/#connect-a-client-with-oauth">Connect a client</a></article>
-        <article><h3>Tool and account limits</h3><p>Restrict each key to specific tools and cloud accounts; the graph engine hides out-of-scope assets, including in Cypher.</p><a href="https://docs.vulngraph.ai/agent-access/#limit-an-agent-to-some-tools-or-accounts">Agent limits</a></article>
-        <article><h3>Security context</h3><p>Five primitives return context bundles, paths, assertions, drift and coverage.</p><a href="https://docs.vulngraph.ai/context-primitives-spec/">Security context primitives</a></article>
-      </div>
+      <p class="stack-note">Connect to <code>/api/mcp</code>. <code>?profile=developer</code> covers findings, <code>get_context_bundle</code> and code fixes; <code>?profile=context</code> covers paths, assertions, drift and coverage. Proposing knowledge and linking a pull request require an admin credential.</p>
+      <p class="stack-links"><a href="https://docs.vulngraph.ai/agent-access/">Agent access</a> <a href="https://docs.vulngraph.ai/notes/">Estate memory</a> <a href="https://docs.vulngraph.ai/capabilities/#security-spend-anomalies">Spend anomalies</a></p>
     </section>
 
     <section class="wrap section start" id="start" aria-labelledby="start-title">

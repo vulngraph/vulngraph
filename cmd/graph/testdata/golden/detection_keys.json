@@ -43,7 +43,7 @@
   "examples.cypher dns-points-to": "nodes=36 edges=45 rows=0 truncated=false sha=91b07a44d16797bf",
   "examples.cypher dns-to-exposed": "nodes=27 edges=26 rows=0 truncated=false sha=beb041c3acc64f1d",
   "examples.cypher expiring-certs-on-exposed": "nodes=0 edges=0 rows=0 truncated=false sha=0b9e24d5c285e617",
-  "examples.cypher exposed-assets-no-declaring-repo": "nodes=1 edges=0 rows=0 truncated=false sha=99d04afa805538bc",
+  "examples.cypher exposed-assets-no-declaring-repo": "nodes=3 edges=0 rows=0 truncated=false sha=b3536c0714d2f950",
   "examples.cypher exposed-databases": "nodes=15 edges=15 rows=0 truncated=false sha=5964e9c88a940898",
   "examples.cypher exposed-high-risk": "nodes=15 edges=15 rows=0 truncated=false sha=1a3d9320aae4163a",
   "examples.cypher exposed-running-as-escalating-identity": "nodes=7 edges=5 rows=0 truncated=false sha=be5f02c628a0be89",

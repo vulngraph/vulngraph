@@ -94,7 +94,7 @@ func resolveBucketAccount(ctx context.Context, resolver bucketAccountResolver, b
 // skips that repo — never sets Partial.
 func (c *Collector) collectTFState(ctx context.Context, baseURL, token string, repos []repo, obj tfStateReader, bucketAcct bucketAccountResolver, conn connByAccount, stateAccountID string) ([]asset.Asset, []finding.Finding) {
 	assets, findings, _ := tfStateFromInputs(ctx, repos, func(r repo) tfStateInputs {
-		return parseTFStateInputs(c.tfStateFiles(ctx, baseURL, token, r))
+		return c.readTFStateInputs(ctx, baseURL, token, r)
 	}, obj, bucketAcct, conn, stateAccountID)
 	return assets, findings
 }
@@ -104,18 +104,33 @@ func (c *Collector) collectTFState(ctx context.Context, baseURL, token string, r
 // The state objects themselves are read from S3 on every sync, because a
 // `terraform apply` changes them without changing the repository.
 type tfStateInputs struct {
-	HasFiles bool
-	Declared []string
-	Backends []iac.S3Backend
+	HasFiles   bool
+	Incomplete bool
+	Declared   []string
+	Backends   []iac.S3Backend
 	// Modules are the module calls found in the repo's .tf files, and
 	// DirDeclared the addresses each directory declares: together they
 	// attribute state resources that live inside a module.
 	Modules []iac.ModuleCall
 	// DirDeclared holds only directories a local module call points at.
 	DirDeclared map[string][]string
+	// Unique declaring files, keyed by address and directory/address respectively.
+	// Empty values mean multiple files declared the same address.
+	DeclaredFiles map[string]string
+	DirFiles      map[string]map[string]string
 	// CapDropped counts module calls and addresses dropped by a bound (a
 	// lower bound for a file that hit its own cap).
 	CapDropped int
+}
+
+func (c *Collector) readTFStateInputs(ctx context.Context, baseURL, token string, r repo) tfStateInputs {
+	if c.tfStateFiles != nil {
+		return parseTFStateInputs(c.tfStateFiles(ctx, baseURL, token, r))
+	}
+	files, incomplete := c.fetchTerraformFiles(ctx, baseURL, token, r)
+	in := parseTFStateInputs(files)
+	in.Incomplete = incomplete
+	return in
 }
 
 // parseTFStateInputs returns sorted, de-duplicated inputs so the result does
@@ -123,6 +138,8 @@ type tfStateInputs struct {
 func parseTFStateInputs(files map[string]string) tfStateInputs {
 	var in tfStateInputs
 	declared := map[string]bool{}
+	filesByAddress := map[string]string{}
+	filesByDir := map[string]map[string]string{}
 	seenBackend := map[string]bool{}
 	dirAddrs := map[string]map[string]struct{}{}
 	dirEntries := 0
@@ -137,12 +154,18 @@ func parseTFStateInputs(files map[string]string) tfStateInputs {
 		in.HasFiles = true
 		b := []byte(files[name])
 		dir := path.Dir(name)
+		file := path.Clean(name)
+		if path.IsAbs(file) || file == ".." || strings.HasPrefix(file, "../") {
+			file = ""
+		}
 		for _, addr := range iac.ParseTFResourceAddresses(b) {
+			rememberTFFile(filesByAddress, addr, file)
 			if !declared[addr] {
 				declared[addr] = true
 				in.Declared = append(in.Declared, addr)
 			}
 			if _, ok := dirAddrs[dir][addr]; ok {
+				rememberTFFile(filesByDir[dir], addr, file)
 				continue
 			}
 			if dirEntries >= maxModuleDirAddrs {
@@ -151,8 +174,10 @@ func parseTFStateInputs(files map[string]string) tfStateInputs {
 			}
 			if dirAddrs[dir] == nil {
 				dirAddrs[dir] = map[string]struct{}{}
+				filesByDir[dir] = map[string]string{}
 			}
 			dirAddrs[dir][addr] = struct{}{}
+			rememberTFFile(filesByDir[dir], addr, file)
 			dirEntries++
 		}
 		calls, truncated := iac.ParseTFModuleCalls(name, b)
@@ -183,8 +208,16 @@ func parseTFStateInputs(files map[string]string) tfStateInputs {
 				in.DirDeclared = map[string][]string{}
 			}
 			in.DirDeclared[dir] = slices.Sorted(maps.Keys(addrs))
+			if in.DirFiles == nil {
+				in.DirFiles = map[string]map[string]string{}
+			}
+			in.DirFiles[dir] = map[string]string{}
+			for addr := range addrs {
+				in.DirFiles[dir][addr] = filesByDir[dir][addr]
+			}
 		}
 	}
+	in.DeclaredFiles = filesByAddress
 	sort.Strings(in.Declared)
 	sort.Slice(in.Modules, func(i, j int) bool {
 		if in.Modules[i].File != in.Modules[j].File {
@@ -205,6 +238,89 @@ func parseTFStateInputs(files map[string]string) tfStateInputs {
 		return in.Backends[i].Key < in.Backends[j].Key
 	})
 	return in
+}
+
+// A blank value is sticky: once an address is ambiguous it cannot become unique again.
+func rememberTFFile(files map[string]string, key, file string) {
+	if previous, ok := files[key]; !ok {
+		files[key] = file
+	} else if previous != file {
+		files[key] = ""
+	}
+}
+
+// moduleTFFile follows every possible local call chain. For a remote module,
+// the path is the file containing the call, not the remote module's code.
+// Different candidate paths or missing paths are ambiguous and yield no path.
+func moduleTFFile(in tfStateInputs, modulePath, address string, remote bool, capHit *bool) string {
+	if in.Incomplete || in.CapDropped > 0 {
+		return ""
+	}
+	names, ok := iac.ParseModulePath(modulePath)
+	if !ok {
+		return ""
+	}
+	var candidates []string
+	visited, truncated := 0, false
+	var walk func(iac.ModuleCall, int)
+	walk = func(c iac.ModuleCall, depth int) {
+		visited++
+		if visited > 4*maxModuleCallsPerRepo {
+			truncated = true
+			if capHit != nil {
+				*capHit = true
+			}
+			return
+		}
+		if c.Remote {
+			if remote {
+				candidates = append(candidates, path.Clean(c.File))
+			} else {
+				candidates = append(candidates, "")
+			}
+			return
+		}
+		dir := path.Join(path.Dir(c.File), c.Source)
+		if depth == len(names) {
+			if f, exists := in.DirFiles[dir][address]; exists {
+				if !remote {
+					candidates = append(candidates, f)
+				} else {
+					candidates = append(candidates, "")
+				}
+			}
+			return
+		}
+		for _, next := range in.Modules {
+			if truncated {
+				return
+			}
+			if next.Name == names[depth] && path.Dir(next.File) == dir {
+				walk(next, depth+1)
+			}
+		}
+	}
+	for _, c := range in.Modules {
+		if truncated {
+			return ""
+		}
+		if c.Name == names[0] {
+			walk(c, 1)
+		}
+	}
+	if truncated || len(candidates) == 0 {
+		return ""
+	}
+	file := candidates[0]
+	if file == "" || path.IsAbs(file) || file == ".." || strings.HasPrefix(file, "../") {
+		return ""
+	}
+	for _, candidate := range candidates[1:] {
+		if candidate != file {
+			return ""
+		}
+	}
+	return file
 }
 
 // tfStateEnabled reports whether TF-state ingest is wired at all.
@@ -259,7 +375,11 @@ func tfStateFromInputs(ctx context.Context, repos []repo, inputs func(repo) tfSt
 				mu.Unlock()
 			}
 			if !in.HasFiles {
-				setCoverage(coverageComplete)
+				if in.Incomplete {
+					setCoverage(coverageUnknown)
+				} else {
+					setCoverage(coverageComplete)
+				}
 				return
 			}
 			backends := in.Backends
@@ -267,7 +387,7 @@ func tfStateFromInputs(ctx context.Context, repos []repo, inputs func(repo) tfSt
 				mu.Lock()
 				noBackend++
 				coverage[r.FullName] = coverageComplete
-				if len(in.Declared) > 0 || len(in.Modules) > 0 {
+				if in.Incomplete || in.CapDropped > 0 || len(in.Declared) > 0 || len(in.Modules) > 0 {
 					// Resources with no S3 backend this ingest can read:
 					// their state is somewhere else, not empty.
 					coverage[r.FullName] = coverageUnknown
@@ -276,7 +396,11 @@ func tfStateFromInputs(ctx context.Context, repos []repo, inputs func(repo) tfSt
 				return
 			}
 			if len(in.Declared) == 0 && len(in.Modules) == 0 {
-				setCoverage(coverageComplete)
+				if in.Incomplete || in.CapDropped > 0 {
+					setCoverage(coverageUnknown)
+				} else {
+					setCoverage(coverageComplete)
+				}
 				return
 			}
 			declared := make(map[string]struct{}, len(in.Declared))
@@ -294,6 +418,8 @@ func tfStateFromInputs(ctx context.Context, repos []repo, inputs func(repo) tfSt
 			modules := iac.NewModuleIndex(in.Modules, in.DirDeclared)
 			repoUnmatched := 0
 			var kept []iac.StateResource
+			paths := map[string]string{}
+			pathCapHit := false
 			for _, backend := range backends {
 				accountID, ok := resolveBucketAccount(ctx, bucketAcct, backend.Bucket, stateAccountID)
 				if !ok {
@@ -345,10 +471,18 @@ func tfStateFromInputs(ctx context.Context, repos []repo, inputs func(repo) tfSt
 					continue
 				}
 				for _, res := range resources {
+					// These AWS inventory collectors key assets by provider ID, not
+					// ARN. Prefer the ID even when Terraform recorded both.
+					if res.ID != "" && (strings.HasPrefix(res.Address, "aws_s3_bucket.") || strings.HasPrefix(res.Address, "aws_security_group.") || strings.HasPrefix(res.Address, "aws_instance.")) {
+						res.ARN = ""
+					}
 					res.State = backend.Bucket + "/" + backend.Key
 					if res.Module == "" {
 						if _, ok := declared[res.Address]; ok {
 							kept = append(kept, res)
+							if !in.Incomplete && in.CapDropped == 0 {
+								paths[res.State+":"+res.StateAddress()] = in.DeclaredFiles[res.Address]
+							}
 						}
 						continue
 					}
@@ -366,8 +500,13 @@ func tfStateFromInputs(ctx context.Context, repos []repo, inputs func(repo) tfSt
 						continue
 					}
 					res.ModuleSource, res.ModuleRef = att.Source, att.Ref
+					paths[res.State+":"+res.StateAddress()] = moduleTFFile(in, res.Module, res.Address, att.Remote, &pathCapHit)
 					kept = append(kept, res)
 				}
+			}
+			if pathCapHit {
+				in.CapDropped++
+				clear(paths)
 			}
 			if in.CapDropped > 0 {
 				logger.Warn().Str("repo", r.FullName).Int("dropped", in.CapDropped).
@@ -375,7 +514,7 @@ func tfStateFromInputs(ctx context.Context, repos []repo, inputs func(repo) tfSt
 			}
 			// An instance dropped for want of a matching module call, or for a
 			// bound, is unattributed, not unowned.
-			degraded := repoUnmatched > 0 || in.CapDropped > 0
+			degraded := repoUnmatched > 0 || in.CapDropped > 0 || in.Incomplete
 			switch {
 			case unread == 0 && !degraded:
 				setCoverage(coverageComplete)
@@ -388,6 +527,11 @@ func tfStateFromInputs(ctx context.Context, repos []repo, inputs func(repo) tfSt
 				return
 			}
 			assets := iac.ProjectDeclaredTF(kept, r.FullName, time.Now())
+			for i := range assets {
+				if file := paths[assets[i].Metadata["state"]+":"+assets[i].Metadata["state_address"]]; file != "" {
+					assets[i].Metadata["file_path"] = file
+				}
+			}
 			mu.Lock()
 			all = append(all, assets...)
 			mu.Unlock()

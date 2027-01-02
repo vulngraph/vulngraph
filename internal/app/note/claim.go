@@ -30,15 +30,17 @@ const (
 	RelationTracker         = "tracker"
 	RelationEscalation      = "escalation"
 	RelationGroundRule      = "ground_rule"
+	RelationEnvironment     = "environment"
 )
 
 // Limits on a claim.
 const (
 	// MaxClaimFieldRunes bounds every string in a claim's value except a ground rule's text.
-	MaxClaimFieldRunes = 256
-	MaxGroundRuleRunes = 500
-	MaxReviewerTeams   = 10
-	MaxAudienceEntries = 50
+	MaxClaimFieldRunes       = 256
+	MaxGroundRuleRunes       = 500
+	MaxEnvironmentLabelRunes = 64
+	MaxReviewerTeams         = 10
+	MaxAudienceEntries       = 50
 	// DefaultVerifyAfter is how long a claim is trusted before a person should look at it again.
 	DefaultVerifyAfter = 90 * 24 * time.Hour
 	// AudienceAll lets every credential, scoped or not, see a claim.
@@ -55,7 +57,7 @@ var (
 )
 
 // ErrInvalidRelation: the relation is not one of the declared relations.
-var ErrInvalidRelation = errors.New("note: relation must be note, deploys_from, module_source, accountable_team, reviewers, runbook, tracker, escalation or ground_rule")
+var ErrInvalidRelation = errors.New("note: relation must be note, deploys_from, module_source, accountable_team, reviewers, runbook, tracker, escalation, ground_rule or environment")
 
 // ErrClaimNeedsPerson: a claim is declared by a person on a signed-in session,
 // never by an API key or an agent.
@@ -77,7 +79,7 @@ func ValidRelation(r string) bool {
 
 var claimRelations = []string{
 	RelationDeploysFrom, RelationModuleSource, RelationAccountableTeam, RelationReviewers,
-	RelationRunbook, RelationTracker, RelationEscalation, RelationGroundRule,
+	RelationRunbook, RelationTracker, RelationEscalation, RelationGroundRule, RelationEnvironment,
 }
 
 // checkedRelations are the relations whose truth the recheck job can compare
@@ -145,7 +147,7 @@ func relationAllowsSubject(relation, kind string) bool {
 		return slices.Contains(repoRelations, relation)
 	}
 	switch relation {
-	case RelationDeploysFrom, RelationModuleSource, RelationAccountableTeam, RelationReviewers:
+	case RelationDeploysFrom, RelationModuleSource, RelationAccountableTeam, RelationReviewers, RelationEnvironment:
 		return kind == SubjectAsset || kind == SubjectAccount
 	}
 	return true
@@ -211,6 +213,12 @@ type ruleValue struct {
 	Text string `json:"text"`
 }
 
+// EnvironmentValue is the team's environment name and its internal risk tier.
+type EnvironmentValue struct {
+	Label string `json:"label"`
+	Tier  string `json:"tier"`
+}
+
 // canonicalValue decodes raw into the relation's typed value, rejecting unknown
 // fields, and returns it re-encoded: the form that is stored and hashed.
 func canonicalValue(relation string, raw json.RawMessage) (json.RawMessage, error) {
@@ -234,6 +242,8 @@ func canonicalValue(relation string, raw json.RawMessage) (json.RawMessage, erro
 		v, err = decodeEscalation(raw)
 	case RelationGroundRule:
 		v, err = decodeGroundRule(raw)
+	case RelationEnvironment:
+		v, err = decodeEnvironment(raw)
 	default:
 		return nil, ErrInvalidRelation
 	}
@@ -376,6 +386,30 @@ func decodeGroundRule(raw json.RawMessage) (ruleValue, error) {
 		return v, claimErr("text may be at most %d characters", MaxGroundRuleRunes)
 	case strings.IndexFunc(v.Text, func(r rune) bool { return r != '\n' && isHidden(r) }) >= 0:
 		return v, claimErr("text must not contain control or invisible formatting characters")
+	}
+	return v, nil
+}
+
+func decodeEnvironment(raw json.RawMessage) (EnvironmentValue, error) {
+	var v EnvironmentValue
+	if err := decodeStrict(raw, &v); err != nil {
+		return v, err
+	}
+	if strings.IndexFunc(v.Label, isHidden) >= 0 {
+		return v, claimErr("label must not contain control or invisible formatting characters")
+	}
+	v.Label = strings.TrimSpace(v.Label)
+	if v.Label == "" || v.Tier == "" {
+		return v, claimErr("label and tier are required for environment")
+	}
+	if !validText(v.Label) {
+		return v, claimErr("label must be valid UTF-8 without NUL bytes")
+	}
+	if utf8.RuneCountInString(v.Label) > MaxEnvironmentLabelRunes {
+		return v, claimErr("label may be at most %d characters", MaxEnvironmentLabelRunes)
+	}
+	if v.Tier != "prod" && v.Tier != "staging" && v.Tier != "dev" {
+		return v, claimErr("tier must be prod, staging or dev")
 	}
 	return v, nil
 }

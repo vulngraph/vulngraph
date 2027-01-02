@@ -6713,6 +6713,7 @@
         "module:internal/app/mcp/context_resolve.go",
         "module:internal/app/mcp/context_scope.go",
         "module:internal/app/mcp/profiles.go",
+        "module:internal/app/mcp/prompts.go",
         "module:internal/app/mcp/tools_context_assertions.go",
         "module:internal/app/mcp/tools_context_bundle.go",
         "module:internal/app/mcp/tools_context_coverage.go",
@@ -6748,6 +6749,7 @@
         "module:internal/app/mcp/tools_drift.go",
         "module:internal/app/mcp/tools_finding_context.go",
         "module:internal/app/mcp/tools_findings.go",
+        "module:internal/app/mcp/tools_findings_repo.go",
         "module:internal/app/mcp/tools_fixlocation.go",
         "module:internal/app/mcp/tools_graphstats.go",
         "module:internal/app/mcp/tools_intel.go",
@@ -7157,7 +7159,8 @@
         "migration:migrations/postgres/00075_finding_supersessions.sql",
         "migration:migrations/postgres/00076_reasoning_cache_queue_priority.sql",
         "migration:migrations/postgres/00077_intel_feed_state.sql",
-        "migration:migrations/postgres/00078_image_extracted_inventories.sql"
+        "migration:migrations/postgres/00078_image_extracted_inventories.sql",
+        "migration:migrations/postgres/00079_note_anchor_unobserved.sql"
       ],
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
     },

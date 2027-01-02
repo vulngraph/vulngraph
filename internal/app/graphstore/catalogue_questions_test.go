@@ -383,7 +383,7 @@ func TestNewCatalogueQuestionsReturnExactlyTheirRows(t *testing.T) {
 			row([]string{"pod-kev", "img-kev"}, "RunsImage"), row([]string{"pod-kev-behind", "img-kev"}, "RunsImage")}},
 		{"reachable-services-kev-images", true, []catalogueRow{
 			row([]string{"ecs-kev", "img-kev"}, "RunsImageAsset"), row([]string{"ecs-behind", "img-kev"}, "RunsImageAsset")}},
-		{"exposed-assets-no-declaring-repo", false, []catalogueRow{one("lb-undeclared")}},
+		{"exposed-assets-no-declaring-repo", false, []catalogueRow{one("ec2-esc"), one("ec2-safe"), one("lb-undeclared")}},
 	} {
 		t.Run(tc.id, func(t *testing.T) {
 			wantNodes, wantEdges, wantTuples := expected(tc.rows)

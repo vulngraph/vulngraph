@@ -62,13 +62,9 @@ func TestTFOwnership_AssetLabelLiveTypeMatchEmitsEdge(t *testing.T) {
 }
 
 func TestTFOwnership_UnroutableLiveTypeNeverEmitsEdge(t *testing.T) {
-	// security_group is not in tfOwnershipSafeLiveTypes, so even with a live match
-	// TFOwnership must not emit for it. It is on NodeAsset, so the
-	// edge would route correctly, so this now pins a deliberate scope boundary
-	// rather than a routing hazard — see tf_ownership.go.
 	g := NewGraph([]asset.Asset{
-		{ID: "sg-123", Type: "security_group", Name: "app-sg"},
-		declaredTF("org/infra-repo", "aws_security_group.app", "", "sg-123"),
+		{ID: "subnet-123", Type: "subnet", Name: "app-subnet"},
+		declaredTF("org/infra-repo", "aws_subnet.app", "", "subnet-123"),
 	})
 	require.Empty(t, TFOwnership{}.Correlate(g))
 }
@@ -82,6 +78,38 @@ func TestTFOwnership_TargetIDMatchWhenNoARN(t *testing.T) {
 	require.Len(t, edges, 1)
 	require.Equal(t, "my-bucket", edges[0].SrcID)
 	require.Equal(t, "s3_bucket", edges[0].SrcType)
+}
+
+func TestTFOwnership_NetworkAndInstancePaths(t *testing.T) {
+	for _, tc := range []struct{ kind, address, id string }{
+		{"security_group", "aws_security_group.db", "sg-test"},
+		{"ec2_instance", "aws_instance.app", "i-test"},
+	} {
+		t.Run(tc.kind, func(t *testing.T) {
+			d := declaredTF("example/infra", tc.address, "", tc.id)
+			d.Metadata["file_path"] = "infra/main.tf"
+			edges := TFOwnership{}.Correlate(NewGraph([]asset.Asset{{ID: tc.id, Type: tc.kind}, d}))
+			require.Len(t, edges, 1)
+			require.Equal(t, "infra/main.tf", edges[0].Properties["path"])
+			require.Equal(t, tc.address, edges[0].Properties["address"])
+		})
+	}
+}
+
+func TestTFOwnership_DifferentFilesDoNotChooseAPath(t *testing.T) {
+	a := declaredTF("example/infra", "aws_security_group.a", "", "sg-test")
+	b := declaredTF("example/infra", "aws_security_group.b", "", "sg-test")
+	a.Metadata["file_path"], b.Metadata["file_path"] = "a.tf", "b.tf"
+	edges := TFOwnership{}.Correlate(NewGraph([]asset.Asset{{ID: "sg-test", Type: "security_group"}, a, b}))
+	require.Len(t, edges, 1)
+	require.Empty(t, edges[0].Properties["path"])
+	other := edges[0]
+	other.Properties = map[string]string{"path": "other.tf", "confidence": "high", "rule": "other"}
+	for _, candidates := range [][]asset.Edge{{edges[0], other}, {other, edges[0]}} {
+		merged := dedupe(candidates)
+		require.Len(t, merged, 1)
+		require.Empty(t, merged[0].Properties["path"])
+	}
 }
 
 func TestTFOwnership_NoLiveMatchNoEdge(t *testing.T) {
@@ -101,17 +129,17 @@ func TestTFOwnership_MissingRepoNoEdge(t *testing.T) {
 
 // TestTFOwnershipSafeLiveTypes_ExcludesUnsafeRoutes pins the excluded live types.
 // subnet/elastic_ip/sqs_queue/ecr_repository/ecs_cluster are excluded because they
-// would mis-route or have no graph engine node at all. security_group and ec2_instance are
-// excluded by scope choice although they are routable — widening to them is a
-// coverage change that should be made deliberately, not silently.
+// would mis-route or have no graph engine node at all.
 func TestTFOwnershipSafeLiveTypes_ExcludesUnsafeRoutes(t *testing.T) {
-	unsafe := []string{"security_group", "ec2_instance", "subnet", "elastic_ip", "sqs_queue", "ecr_repository", "ecs_cluster"}
+	unsafe := []string{"subnet", "elastic_ip", "sqs_queue", "ecr_repository", "ecs_cluster"}
 	for _, lt := range unsafe {
 		require.False(t, tfOwnershipSafeLiveTypes[lt], "%s must not be in the TF ownership safe set", lt)
 	}
 	require.True(t, tfOwnershipSafeLiveTypes["iam_role"])
 	require.True(t, tfOwnershipSafeLiveTypes["lambda_function"])
 	require.True(t, tfOwnershipSafeLiveTypes["s3_bucket"])
+	require.True(t, tfOwnershipSafeLiveTypes["security_group"])
+	require.True(t, tfOwnershipSafeLiveTypes["ec2_instance"])
 }
 
 // iac.TFIdentifierTypes decides which Terraform types keep their state id; it

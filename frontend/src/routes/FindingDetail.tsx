@@ -26,6 +26,8 @@ import { assetTypeLabel, sourceLabel } from "../lib/labels";
 import type { FindingContext } from "../lib/api";
 import { GraphRetrying } from "../components/GraphRetrying";
 import { FixLocationLine } from "../components/SafetyBadge";
+import { ContinueWithAgent } from "../components/ContinueWithAgent";
+import { InlineTeachCard } from "../components/InlineTeachCard";
 
 export function FindingDetail() {
   const { id } = useParams({ from: "/investigate/findings/$id" });
@@ -129,6 +131,7 @@ export function FindingDetail() {
             >
               Ask AI →
             </button>
+            <ContinueWithAgent key={f.id} findingId={f.id} />
             {graphTarget ? (
               <Link
                 to="/investigate/graph"
@@ -162,6 +165,7 @@ export function FindingDetail() {
               <ResolveControl finding={f} />
             </div>
           </details>}
+          <InlineTeachCard key={f.id} finding={f} isAdmin={isAdmin} />
       </section>
 
       {caveats.length > 0 && <details className="mb-3 rounded-lg border border-amber/30 bg-amber/5 px-3 py-2"><summary className="cursor-pointer text-xs text-amber">Coverage &amp; assumptions ({caveats.length})</summary><ul className="mt-2 space-y-1 text-xs text-text-2">{caveats.map((c) => <li key={c}>{c}</li>)}</ul></details>}

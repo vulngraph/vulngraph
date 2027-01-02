@@ -131,7 +131,7 @@ func (c *Collector) repositorySourcesFor(ctx context.Context, baseURL, token str
 	derived.Assets = append(derived.Assets, harvestAssets...)
 	derived.Findings = append(derived.Findings, dockerFindings...)
 	stateAssets, stateFindings, stateCoverage := tfStateFromInputs(ctx, one, func(r repo) tfStateInputs {
-		derived.TFState = parseTFStateInputs(c.tfStateFiles(ctx, baseURL, token, r))
+		derived.TFState = c.readTFStateInputs(ctx, baseURL, token, r)
 		derived.TFStateKnown = true
 		return derived.TFState
 	}, c.tfStateObj, c.tfStateBucketAcct, c.tfStateConn, stateAccountID)

@@ -72,6 +72,7 @@ type ClaimFindings interface {
 type ClaimAssets interface {
 	GetInventory(ctx context.Context, id string) (asset.Asset, error)
 	FixLocation(ctx context.Context, a asset.Asset, tagKeys []string) (asset.FixLocation, error)
+	BlastCorrelated(ctx context.Context, id string) error
 }
 
 // ClaimAccounts reads how an account's IaC-attributed resources split across
@@ -107,7 +108,7 @@ func (w *NoteClaimRecheckWorker) Timeout(_ *river.Job[NoteClaimRecheckArgs]) tim
 }
 
 type recheckCounts struct {
-	checked, fresh, contradicted, missing, unknown, writeFailed, outcomes int
+	checked, fresh, contradicted, missing, unobserved, unknown, writeFailed, outcomes int
 }
 
 // Work rechecks up to the configured number of claims, the never-checked and
@@ -155,7 +156,13 @@ func (w *NoteClaimRecheckWorker) Work(ctx context.Context, _ *river.Job[NoteClai
 			if p, ok := prev[c.ID]; ok {
 				before = &p
 			}
-			next := note.NextCheck(c.ID, before, ev.judge(c, w.now()), w.now())
+			observation := ev.judge(c, w.now())
+			if before != nil && (before.State == note.CheckContradicted || before.Reason == "no current defined_in edges to re-check a previously contradicted claim") && ev.obs == nil && ev.account == nil && len(ev.fix.Repos) == 0 && observation.State == note.CheckUnobserved {
+				observation = unknown("no current defined_in edges to re-check a previously contradicted claim")
+			} else if observation.State == note.CheckUnobserved && ev.correlationErr != nil {
+				observation = unknown("a current correlation sweep covering the asset could not be verified")
+			}
+			next := note.NextCheck(c.ID, before, observation, w.now())
 			if err := w.claims.SaveCheck(ctx, next); err != nil {
 				pageFailed = true
 				counts.writeFailed++
@@ -175,7 +182,7 @@ func (w *NoteClaimRecheckWorker) Work(ctx context.Context, _ *river.Job[NoteClai
 	}
 	log.FromContext(ctx).Info().
 		Int("checked", counts.checked).Int("fresh", counts.fresh).Int("contradicted", counts.contradicted).
-		Int("missing", counts.missing).Int("unknown", counts.unknown).Int("write_failed", counts.writeFailed).
+		Int("missing", counts.missing).Int("unobserved", counts.unobserved).Int("unknown", counts.unknown).Int("write_failed", counts.writeFailed).
 		Int("verified_by_outcome", counts.outcomes).
 		Msg("note claims rechecked")
 	if writeErr != nil {
@@ -192,6 +199,8 @@ func (c *recheckCounts) add(state string) {
 		c.contradicted++
 	case note.CheckMissing:
 		c.missing++
+	case note.CheckUnobserved:
+		c.unobserved++
 	default:
 		c.unknown++
 	}
@@ -244,9 +253,10 @@ const noEvidence = "no observed evidence to compare"
 // location or an account's attribution, or the observation that explains why
 // there is none.
 type claimEvidence struct {
-	fix     asset.FixLocation
-	account *asset.AccountAttribution // set for an account subject
-	obs     *note.Observation         // set when the subject could not be read
+	fix            asset.FixLocation
+	account        *asset.AccountAttribution // set for an account subject
+	obs            *note.Observation         // set when the subject could not be read
+	correlationErr error
 }
 
 func unusable(state, reason string) claimEvidence {
@@ -301,7 +311,9 @@ func (w *NoteClaimRecheckWorker) read(ctx context.Context, assetID string, now t
 		log.FromContext(ctx).Warn().Err(err).Str("asset_id", assetID).Msg("note_claim_recheck: fix location unavailable")
 		return unusable(note.CheckUnknown, "the fix location could not be read")
 	}
-	return claimEvidence{fix: fl}
+	// The full-sweep marker covers correlation, not GitHub sync completeness.
+	// It cannot prove that absent edges were never declared.
+	return claimEvidence{fix: fl, correlationErr: w.assets.BlastCorrelated(asset.WithFirstSeen(ctx, a), a.ID)}
 }
 
 // judge compares one claim with the evidence.
@@ -310,7 +322,7 @@ func (e claimEvidence) judge(c note.Note, now time.Time) note.Observation {
 		return *e.obs
 	}
 	if e.account != nil {
-		return note.CheckAccountClaim(c, *e.account, now)
+		return judgeAccountClaim(c, *e.account, now)
 	}
 	switch c.Relation {
 	case note.RelationDeploysFrom, note.RelationModuleSource:
@@ -323,11 +335,40 @@ func (e claimEvidence) judge(c note.Note, now time.Time) note.Observation {
 	return note.Observation{State: note.CheckUnknown, Reason: "this relation is not checked"}
 }
 
+// Only promote an account's unknown to unobserved when its rollup is current
+// and complete and it names no contradictory repo or path. An unread rollup or
+// partially readable team evidence remains unknown.
+func judgeAccountClaim(c note.Note, att asset.AccountAttribution, now time.Time) note.Observation {
+	o := note.CheckAccountClaim(c, att, now)
+	if o.State != note.CheckUnknown || att.Truncated || att.NewestSeen.IsZero() || now.Sub(att.NewestSeen) > graphschema.EdgeFreshnessWindow {
+		return o
+	}
+	if c.Relation != note.RelationDeploysFrom && c.Relation != note.RelationModuleSource {
+		return o
+	}
+	if len(att.Groups) == 0 {
+		return claimUnobserved(noEvidence)
+	}
+	repo, declaredPath, _ := c.DeclaredRepo()
+	if declaredPath == "" {
+		return o
+	}
+	for _, g := range att.Groups {
+		if g.Resources > 0 && (!note.SameRepo(g.Repo, repo) || g.Path != "") {
+			return o
+		}
+	}
+	return claimUnobserved("the declared repo is observed but not its path")
+}
+
 func fresh(reason string) note.Observation {
 	return note.Observation{State: note.CheckFresh, Reason: reason}
 }
 func unknown(reason string) note.Observation {
 	return note.Observation{State: note.CheckUnknown, Reason: reason}
+}
+func claimUnobserved(reason string) note.Observation {
+	return note.Observation{State: note.CheckUnobserved, Reason: reason}
 }
 func contradicted(format string, args ...any) note.Observation {
 	return note.Observation{State: note.CheckContradicted, Reason: fmt.Sprintf(format, args...)}
@@ -338,13 +379,17 @@ func contradicted(format string, args ...any) note.Observation {
 func compareRepo(c note.Note, fl asset.FixLocation) note.Observation {
 	repo, declaredPath, _ := c.DeclaredRepo()
 	if len(fl.Repos) == 0 {
-		return unknown(noEvidence)
+		if fl.Truncated {
+			return unknown("repo evidence was truncated")
+		}
+		return claimUnobserved(noEvidence)
 	}
-	var pathUnobserved, otherPath bool
+	var pathUnobserved, otherPath, otherRepo bool
 	var seen []string
 	for _, r := range fl.Repos {
 		seen = append(seen, r.Repo)
 		if !note.SameRepo(r.Repo, repo) {
+			otherRepo = true
 			continue
 		}
 		switch {
@@ -360,7 +405,10 @@ func compareRepo(c note.Note, fl asset.FixLocation) note.Observation {
 	}
 	switch {
 	case pathUnobserved:
-		return unknown("the declared repo is observed but not its path")
+		if otherPath || otherRepo || fl.Truncated {
+			return unknown("the declared repo is observed but its path evidence is incomplete")
+		}
+		return claimUnobserved("the declared repo is observed but not its path")
 	case fl.Truncated:
 		// The candidates left out of the list may be the declared repo at the declared path.
 		return unknown("more repos claim the asset than were listed, and none listed agrees with the claim")
@@ -378,8 +426,13 @@ func compareTeam(c note.Note, fl asset.FixLocation) note.Observation {
 		observed[asset.NormalizeOwner(fl.Winner.Team)] = true
 	}
 	for _, r := range fl.Repos {
-		if r.Confidence == fl.Repos[0].Confidence && r.Team != "" {
-			observed[asset.NormalizeOwner(r.Team)] = true
+		if r.Confidence == fl.Repos[0].Confidence {
+			if r.Codeowners == asset.CodeownersUnknown {
+				return unknown("CODEOWNERS could not be read")
+			}
+			if r.Team != "" {
+				observed[asset.NormalizeOwner(r.Team)] = true
+			}
 		}
 	}
 	return compareTeams(c, observed, fl.Truncated)
@@ -390,6 +443,9 @@ func compareTeam(c note.Note, fl asset.FixLocation) note.Observation {
 func compareReviewers(c note.Note, fl asset.FixLocation) note.Observation {
 	observed := map[string]bool{}
 	for _, r := range fl.Repos {
+		if r.Codeowners == asset.CodeownersUnknown {
+			return unknown("CODEOWNERS could not be read")
+		}
 		if r.Team != "" {
 			observed[asset.NormalizeOwner(r.Team)] = true
 		}
@@ -399,7 +455,10 @@ func compareReviewers(c note.Note, fl asset.FixLocation) note.Observation {
 
 func compareTeams(c note.Note, observed map[string]bool, truncated bool) note.Observation {
 	if len(observed) == 0 {
-		return unknown(noEvidence)
+		if truncated {
+			return unknown("team evidence was truncated")
+		}
+		return claimUnobserved(noEvidence)
 	}
 	for _, t := range c.DeclaredTeams() {
 		if observed[asset.NormalizeOwner(t)] {

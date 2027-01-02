@@ -48,11 +48,11 @@ func (h *Handler) WithKnowledge(r note.KnowledgeSource) *Handler {
 		Name:        toolSearchKnowledge,
 		Annotations: annRead,
 		Description: "Search the claims a person declared (the repo an asset deploys from, the accountable team, reviewers, a runbook, " +
-			"a tracker, an escalation channel, a ground rule) by relation, subject and text, at most 20. text is matched as words " +
+			"a tracker, an escalation channel, a ground rule, an environment) by relation, subject and text, at most 20. text is matched as words " +
 			"against the claim's value. Each result has the fields of get_asset_context's knowledge items, including use: rely only on " +
 			"answer. A claim you may not see is neither listed nor counted. known false means NOT READ, never 'nothing declared'.",
 		InputSchema: objSchema(map[string]any{
-			"relation":     strProp("optional: deploys_from, module_source, accountable_team, reviewers, runbook, tracker, escalation or ground_rule"),
+			"relation":     strProp("optional: deploys_from, module_source, accountable_team, reviewers, runbook, tracker, escalation, ground_rule or environment"),
 			"subject_kind": strProp("optional: asset, account, repo or estate"),
 			"subject_id":   strProp("optional: the asset id or account id; estate for the estate"),
 			"text":         strProp("optional words to find in the claim's value, at most 200 characters"),

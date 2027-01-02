@@ -140,7 +140,7 @@ export function DecisionDetailPanel({ decision, onClose }: DecisionDetailPanelPr
       </div>
       <p className="text-[11px] leading-relaxed text-text-3">
         Nothing runs until someone says yes. "Approve fix" records your yes and hands the fix to the
-        configured remediation channel. To run it in Vulngraph, use "Run this fix" above: it dry-runs
+        configured remediation channel. When execution is configured, "Run this fix" dry-runs
         first, asks you to confirm, and needs a second admin for destructive actions.
       </p>
       <div className="flex flex-wrap gap-2">

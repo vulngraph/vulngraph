@@ -379,7 +379,7 @@ this with a connector set up for remediation; the demo connector cannot run chan
    `pending`.
 3. It asks for a second opinion: `request_second_opinion`. Another connected agent sees the request in
    `get_agent_queue`, claims it and answers with `submit_review` (agree, disagree or needs changes).
-4. A person decides on the Decisions page. The card leads with a plain sentence (in the recording,
+4. A person decides in the Inbox. The card leads with a plain sentence (in the recording,
    "Block all public access on bucket acme-public-reports"), then the executor's exact plan, which is
    what the person approves, and one line naming the connector, account and agent. The finding shows as
    a chip, the agent's reasoning and the review sit below, and the ids are under **Details**. The person
@@ -397,14 +397,14 @@ The recording shows the same flow on a public bucket in a LocalStack AWS account
 open pull requests; if the fix is a code change, the agent makes it with its own access.
 LocalStack does not enforce IAM policies, so the recording shows the call path, not the scoping.
 
-![Claude Code proposes a fix through Vulngraph, and nothing changes yet. On the Decisions page the proposal reads Block all public access on bucket acme-public-reports, with its exact plan, the connector and the proposing agent, and Sam, a second admin, clicks Approve. The agent runs the approved proposal, which assumes a dedicated execution role with a per-action session policy in an AWS account emulated by LocalStack (LocalStack does not enforce IAM policies, so this shows the call path, not the scoping). The AWS CLI shows all four Block Public Access settings on, and after a sync from the Connectors page the critical finding is gone from the asset page. The ground rule that sends click-ops fixes through a second admin was declared for this demo. Sped up; the model's thinking time is cut](images/mcp-approve-and-fix-dark.gif)
+![Claude Code proposes a fix through Vulngraph, and nothing changes yet. In the Inbox the proposal reads Block all public access on bucket acme-public-reports, with its exact plan, the connector and the proposing agent, and Sam, a second admin, clicks Approve. The agent runs the approved proposal, which assumes a dedicated execution role with a per-action session policy in an AWS account emulated by LocalStack (LocalStack does not enforce IAM policies, so this shows the call path, not the scoping). The AWS CLI shows all four Block Public Access settings on, and after a sync from the Connectors page the critical finding is gone from the asset page. The ground rule that sends click-ops fixes through a second admin was declared for this demo. Sped up; the model's thinking time is cut](images/mcp-approve-and-fix-dark.gif)
 
 ## Decisions
 
 Every proposal the agent makes is listed with its reason. A state-changing fix runs only after a
 person approves it.
 
-![Clip: the Decisions page filtered to escalated proposals, each with the action it proposes, why it was escalated and a Review button](images/clip-decisions-dark.gif)
+![Clip: the Inbox filtered to escalated proposals, each with the action it proposes, why it was escalated and a Review button](images/clip-decisions-dark.gif)
 
 ## Posture and unknown controls
 

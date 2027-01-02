@@ -27,8 +27,9 @@ const (
 
 // Gate is the decision and the facts it rests on.
 type Gate struct {
-	Kind   string
-	Reason string
+	Kind     string
+	Reason   string
+	Warnings []string `json:"warnings,omitempty"`
 }
 
 // Where a target came from.
@@ -40,13 +41,16 @@ const (
 // Source is one place the plan looked for the fix: the graph's evidence or a
 // person's declaration, with how far to rely on it.
 type Source struct {
-	Kind       string
-	Relation   string // for a declaration: deploys_from or module_source
-	Repo       string
-	Path       string
-	Confidence string // the graph's confidence, for fix_location
-	Use        string // a declaration's use label (answer, verify_first, lead)
-	Chosen     bool
+	Kind         string
+	Relation     string // for a declaration: deploys_from or module_source
+	Repo         string
+	Path         string
+	Address      string `json:"address,omitempty"`
+	ModulePath   string `json:"module_path,omitempty"`
+	ModuleSource string `json:"module_source,omitempty"`
+	Confidence   string // the graph's confidence, for fix_location
+	Use          string // a declaration's use label (answer, verify_first, lead)
+	Chosen       bool
 }
 
 // Target is where the agent should fix it.
@@ -71,10 +75,12 @@ type Plan struct {
 	FindingID string
 	// CheckID is the finding's check, for the tag's branch name and for
 	// precedents.
-	CheckID string
-	AssetID string
-	Target  Target
-	Sources []Source
+	CheckID           string
+	AssetID           string
+	Target            Target
+	Sources           []Source
+	OwnershipConflict string   `json:"ownership_conflict,omitempty"`
+	MissingContext    []string `json:"missing_context,omitempty"`
 
 	// Reviewers are the CODEOWNERS team for the path.
 	Reviewers         string

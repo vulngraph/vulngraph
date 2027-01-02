@@ -20,6 +20,7 @@ export function useDecisionExecution(decisionId: string, enabled: boolean, curso
     queryKey: [...planKey(decisionId), cursor],
     queryFn: () => api.get<DecisionExecutionPlan>(`${base(decisionId)}${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`),
     enabled,
+    placeholderData: (previous) => previous,
     refetchInterval: (q) => (q.state.data?.run?.status === "awaiting_second_admin" ? AWAITING_POLL_MS : false),
   });
 }

@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
+	"github.com/vulngraph/vulngraph/internal/app/codefix"
 )
 
 func pullRequestRule(count int, codeowner bool) reviewRule {
@@ -85,14 +86,14 @@ func TestCombineReview(t *testing.T) {
 			want:  asset.ReviewRequirement{State: asset.ReviewNotRequired, Source: asset.ReviewSourceNone, AdminEnforced: asset.ReviewUnknown},
 		},
 		{
-			name:  "ruleset with a bypass actor counts for nothing",
+			name:  "ruleset with a bypass actor still requires review",
 			rules: []reviewRule{withRuleset(pullRequestRule(1, false), "ACTIVE", &totalCount{TotalCount: 1})},
-			want:  asset.ReviewRequirement{State: asset.ReviewNotRequired, Source: asset.ReviewSourceNone, AdminEnforced: asset.ReviewUnknown},
+			want:  asset.ReviewRequirement{State: asset.ReviewRequired, Count: 1, Source: asset.ReviewSourceRuleset, AdminEnforced: asset.ReviewUnknown, BypassKnown: true, BypassCount: 1},
 		},
 		{
-			name:  "ruleset whose bypass list was not returned counts for nothing",
+			name:  "ruleset whose bypass list was not returned is still a review rule",
 			rules: []reviewRule{withRuleset(pullRequestRule(1, false), "ACTIVE", nil)},
-			want:  asset.ReviewRequirement{State: asset.ReviewNotRequired, Source: asset.ReviewSourceNone, AdminEnforced: asset.ReviewUnknown},
+			want:  asset.ReviewRequirement{State: asset.ReviewRequired, Count: 1, Source: asset.ReviewSourceRuleset, AdminEnforced: asset.ReviewUnknown},
 		},
 		{
 			name:  "rule with no ruleset behind it counts for nothing",
@@ -100,11 +101,11 @@ func TestCombineReview(t *testing.T) {
 			want:  asset.ReviewRequirement{State: asset.ReviewNotRequired, Source: asset.ReviewSourceNone, AdminEnforced: asset.ReviewUnknown},
 		},
 		{
-			name:    "both: the strictest of each wins, and a classic rule that binds not administrators stays so",
+			name:    "both: a zero-bypass ruleset binds administrators",
 			classic: &reviewClassic{RequiresApprovingReviews: true, RequiredApprovingReviewCount: 1, BypassPullRequestAllowances: zero},
 			rules:   []reviewRule{pullRequestRule(3, true), pullRequestRule(2, false), withRuleset(pullRequestRule(9, true), "EVALUATE", zero)},
 			want: asset.ReviewRequirement{State: asset.ReviewRequired, Count: 3, CodeOwner: true, Source: asset.ReviewSourceBoth,
-				AdminEnforced: asset.ReviewNotRequired, BypassKnown: true},
+				AdminEnforced: asset.ReviewRequired, BypassKnown: true},
 		},
 		{
 			name:  "a ruleset rule that asks for zero approvals requires nothing",
@@ -138,6 +139,59 @@ func TestCombineReview(t *testing.T) {
 			require.Equal(t, tc.want, combineReview(tc.classic, tc.rules, tc.truncated))
 		})
 	}
+}
+
+func TestCombineReview_DecideGate(t *testing.T) {
+	withBypass := withRuleset(pullRequestRule(1, true), "ACTIVE", &totalCount{TotalCount: 1})
+	withBypass.Parameters.DismissStaleReviewsOnPush = true
+	r := combineReview(nil, []reviewRule{withBypass}, false)
+	require.Equal(t, asset.ReviewRequired, r.State)
+	require.True(t, r.BypassKnown)
+	require.Equal(t, 1, r.BypassCount)
+	require.True(t, r.CodeOwner)
+	g := codefix.DecideGate(r, asset.CodeownersMatched)
+	require.Equal(t, codefix.GatePRReview, g.Kind)
+	require.Contains(t, g.Warnings[0], "1 bypass actor")
+
+	noBypass := pullRequestRule(1, true)
+	noBypass.Parameters.DismissStaleReviewsOnPush = true
+	r = combineReview(&reviewClassic{RequiresApprovingReviews: true, RequiredApprovingReviewCount: 1, BypassPullRequestAllowances: &totalCount{TotalCount: 2}}, []reviewRule{noBypass}, false)
+	g = codefix.DecideGate(r, asset.CodeownersMatched)
+	require.Equal(t, codefix.GatePRReview, g.Kind)
+	require.Equal(t, asset.ReviewRequired, r.AdminEnforced)
+	require.True(t, r.BypassKnown)
+	require.Zero(t, r.BypassCount)
+	require.Empty(t, g.Warnings)
+
+	// Settings found only on the bypassable classic rule do not bind actors
+	// who can bypass it, even though the ruleset itself binds everyone.
+	noBypass.Parameters.DismissStaleReviewsOnPush = false
+	noBypass.Parameters.RequireCodeOwnerReview = false
+	r = combineReview(&reviewClassic{RequiresApprovingReviews: true, RequiredApprovingReviewCount: 2, RequiresCodeOwnerReviews: true, DismissesStaleReviews: true, BypassPullRequestAllowances: &totalCount{TotalCount: 1}}, []reviewRule{noBypass}, false)
+	require.Equal(t, 1, r.Count)
+	require.False(t, r.DismissesStale)
+	require.False(t, r.CodeOwner)
+	require.Equal(t, codefix.GateVulngraphApproval, codefix.DecideGate(r, asset.CodeownersMatched).Kind)
+	noBypass.Parameters.DismissStaleReviewsOnPush = true
+	r = combineReview(&reviewClassic{RequiresApprovingReviews: true, RequiredApprovingReviewCount: 1, RequiresCodeOwnerReviews: true, BypassPullRequestAllowances: &totalCount{}}, []reviewRule{noBypass}, false)
+	require.Equal(t, codefix.GateVulngraphApproval, codefix.DecideGate(r, asset.CodeownersMatched).Kind)
+	noBypass.Parameters.DismissStaleReviewsOnPush = false
+	noBypass.Parameters.RequireCodeOwnerReview = true
+	r = combineReview(&reviewClassic{RequiresApprovingReviews: true, RequiredApprovingReviewCount: 1, DismissesStaleReviews: true, BypassPullRequestAllowances: &totalCount{}}, []reviewRule{noBypass}, false)
+	require.Equal(t, codefix.GateVulngraphApproval, codefix.DecideGate(r, asset.CodeownersAbsent).Kind)
+	noBypass.Parameters.DismissStaleReviewsOnPush = true
+	noBypass.Parameters.RequireCodeOwnerReview = true
+
+	r = combineReview(&reviewClassic{RequiresApprovingReviews: true, RequiredApprovingReviewCount: 1, BypassPullRequestAllowances: &totalCount{}}, []reviewRule{withBypass}, false)
+	require.Equal(t, 1, r.BypassCount)
+	require.Equal(t, asset.ReviewUnknown, r.AdminEnforced)
+	require.NotEmpty(t, codefix.DecideGate(r, asset.CodeownersMatched).Warnings)
+
+	withBypass.RepositoryRuleset.BypassActors = nil
+	r = combineReview(nil, []reviewRule{withBypass}, false)
+	require.Equal(t, codefix.GateVulngraphApproval, codefix.DecideGate(r, asset.CodeownersMatched).Kind)
+	r = combineReview(nil, []reviewRule{withBypass, noBypass}, false)
+	require.Empty(t, codefix.DecideGate(r, asset.CodeownersMatched).Warnings)
 }
 
 // reviewFake serves the review query: per repo, the defaultBranchRef the test
@@ -239,7 +293,7 @@ func TestCollectReviewRequirements_ParsesProtectionAndRulesets(t *testing.T) {
 		AdminEnforced: asset.ReviewRequired, DismissesStale: true, BypassKnown: true}, got["org/classic"])
 	require.Equal(t, asset.ReviewRequirement{State: asset.ReviewRequired, Count: 1, Source: asset.ReviewSourceRuleset, AdminEnforced: asset.ReviewRequired,
 		BypassKnown: true}, got["org/ruleset"])
-	require.Equal(t, asset.ReviewNotRequired, got["org/bypass"].State, "a ruleset someone may bypass is not a review rule that binds")
+	require.Equal(t, asset.ReviewRequirement{State: asset.ReviewRequired, Count: 1, Source: asset.ReviewSourceRuleset, AdminEnforced: asset.ReviewUnknown, BypassKnown: true, BypassCount: 2}, got["org/bypass"])
 	require.Equal(t, asset.ReviewNotRequired, got["org/eval"].State, "an evaluate-only ruleset enforces nothing")
 	require.Equal(t, asset.ReviewNotRequired, got["org/open"].State, "a readable branch with no review rule is an observation")
 	require.Equal(t, asset.ReviewNotRequired, got["org/noreviw"].State)

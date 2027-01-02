@@ -202,7 +202,7 @@ func TestListKeysQueryJoinsOnlyWhenNeeded(t *testing.T) {
 		join  bool
 	}{
 		"Source": {"source", false}, "Severity": {SeverityHigh, false},
-		"ResourceID": {"resource", false}, "CheckID": {"check", false},
+		"ResourceID": {"resource", false}, "ResourceIDs": {[]string{"resource"}, false}, "CheckID": {"check", false},
 		"MinScore": {uint8(1), true}, "SortByScore": {true, true},
 		"SafeOnly": {true, true}, "MustFixOnly": {true, true}, "MustFixClass": {"elevated", true}, "Unenriched": {true, true},
 		// OwnerIn is inert without Owner.
@@ -241,7 +241,7 @@ func TestListMergeJoinIsLimitedToUnfilteredScorePages(t *testing.T) {
 		merge bool
 	}{
 		"Source": {"source", false}, "Severity": {SeverityHigh, false},
-		"ResourceID": {"resource", false}, "CheckID": {"check", false},
+		"ResourceID": {"resource", false}, "ResourceIDs": {[]string{"resource"}, false}, "CheckID": {"check", false},
 		"MinScore": {uint8(1), false}, "SortByScore": {false, false},
 		"SafeOnly": {true, false}, "MustFixOnly": {true, false}, "MustFixClass": {"elevated", false}, "Unenriched": {true, false},
 		"Owner": {"team", false}, "OwnerIn": {[]string{"team"}, true}, "Environment": {"prod", false}, "StaleFirst": {true, false},
@@ -331,7 +331,7 @@ func TestRankedPagePlanClassifiesEveryFilter(t *testing.T) {
 		ranked bool
 	}{
 		"Source": {"source", false}, "Severity": {SeverityHigh, false},
-		"ResourceID": {"resource", false}, "CheckID": {"check", false},
+		"ResourceID": {"resource", false}, "ResourceIDs": {[]string{"resource"}, false}, "CheckID": {"check", false},
 		"MinScore": {uint8(1), true}, "SortByScore": {false, false},
 		"SafeOnly": {true, true}, "MustFixOnly": {true, true}, "MustFixClass": {"elevated", true}, "Unenriched": {true, false},
 		"Owner": {"team", true}, "OwnerIn": {[]string{"team"}, true}, "Environment": {"prod", true}, "StaleFirst": {true, false},
@@ -552,4 +552,17 @@ func TestParseListFilter_ExactIDsAndLiveCheck(t *testing.T) {
 	require.Error(t, err, "live evidence is defined per check")
 	_, err = ParseListFilter(url.Values{"checks": {"a,b"}, "live_only": {"true"}})
 	require.Error(t, err)
+}
+
+func TestListKeysQueryResourceIDsScopesCandidatesAndLatestVersion(t *testing.T) {
+	f := Filter{ResourceIDs: []string{"resource-a", "resource-b"}, SortByScore: true}
+	q, args, err := listKeysQuery(f)
+	require.NoError(t, err)
+	require.Contains(t, q, "f.resource_id IN (?, ?)")
+	require.Contains(t, q, "argMax(f.resource_id IN (?, ?), f.synced_at)")
+	require.Contains(t, q, "resource_id IN (?, ?)")
+	require.Equal(t, 3, strings.Count(q, "resource_id IN (?, ?)"))
+	require.Len(t, args, 7) // three bindings of both resource IDs, then LIMIT
+	_, ok := rankedPagePlan(f)
+	require.False(t, ok)
 }

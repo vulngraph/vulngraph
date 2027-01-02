@@ -7,12 +7,10 @@ and what it gets wrong is in [`docs/known-limitations.md`](docs/known-limitation
 
 ## Where it is aiming
 
-The goal is a self-hosted security graph alternative for teams evaluating infrastructure
-graphs and commercial CNAPPs: inventory, identity, vulnerabilities, exposure, code and change history
-in one graph. Fast updates after a change and low operating cost are priorities.
-People and agents investigate through read-only access, with evidence for each
-answer and explicit reporting of what is stale, missing or only modeled. Human-approved remediation
-is optional.
+The goal is a self-hosted security graph and estate memory: inventory, identity, vulnerabilities,
+exposure, code and change history in one graph. Coding agents use MCP to locate fixes and open
+pull requests with their own access; later cloud syncs can verify the outcome. Answers identify
+what is stale, missing or only modeled. Optional cloud containment remains human-gated.
 
 Efficiency means low work per observed change and per investigation, measured alongside
 correctness and time to a usable graph, without making an LLM inspect every asset. See
@@ -26,11 +24,11 @@ correctness and time to a usable graph, without making an LLM inspect every asse
 | Vulnerabilities | Packages from VM inventories, SBOMs and container images matched to OSV, KEV and EPSS; image source-commit OSV matching, CVSS v4.0 scoring and verified image-extraction cache. Opt-in Linux VM disk scanning on AWS and Azure, including credentials, malware and custom rules ([starter rules](docs/malware-rules/README.md)) | Disk scanning on GCP, more filesystems and layouts, data volumes, a broader vetted malware rule set, and proof against real disks and registries, not only synthetic ones |
 | Attack paths | Internet exposure graded from security groups, Azure subnet and NIC NSGs, GCP firewall rules and effective firewall policies, and Oracle Cloud security lists and NSGs; identity and supply-chain paths | AWS network ACLs in reachability, and lateral paths beyond security-group references |
 | Data (DSPM) | Sensitive-store ranking by exposure | Deeper classification |
-| Code to cloud | Repository to service to image to package; graph-aware GitHub workflow scoring across OIDC and App-token paths | More deployment sources |
+| Code to cloud | Repository to service to image to package; Terraform state and HCL locate security groups and EC2 with `.tf` paths when known; GitHub workflow scoring across OIDC and App-token paths | More deployment sources |
 | Freshness | Scheduled sync, GitHub webhooks, [signed change notifications](docs/connector-change-events.md) from GCP Pub/Sub, Azure Event Grid or your own sender, an AWS queue that refreshes one EC2 security group after a rule change, refreshes an assistant can request, and drift analysis of what changed | Refreshing one resource for more than security groups, and a measured time from a cloud change to a visible graph |
 | Runtime context | Falco, Tetragon, Sysdig Secure and GuardDuty EKS runtime events attached to Kubernetes workloads, pods and clusters as sampled context, with opt-in `RUNTIME_EVENT_FINDINGS=critical` alert-only findings ([docs](docs/runtime-events.md)) | Tracee, and using runtime evidence in scoring (below) |
-| Agents | MCP OAuth, scoped keys and workload identity; five [security context primitives](docs/context-primitives-spec.md), `full`/`context`/`triage` profiles, live verification and human-approved proposals | Delegation to an organisation's own IdP as the MCP authorization server, account limits on the remaining tools and durable investigation runs; general runtime remains [proposed](docs/adr/085-agent-runtime.md) |
-| AI and triage | Optional providers, resizable AI Chat with live tool trail and human-confirmed disposition drafts; risk-ranked Approval Queue, Finding Action Plan and Estate Context in Settings | Validate cheaper models by task, measure quality beyond small golden sets, and keep agent memory separate from current observations |
+| Agents | MCP OAuth, scoped keys and workload identity; [security context primitives](docs/context-primitives-spec.md); `developer`/`context`/`triage`/`full` profiles, `fix-finding` and `review-this-repo` prompts, `list_findings(repo)`, PR linking and post-sync verification. Review gate warnings identify bypass actors or unobserved admin enforcement | Organisation IdP as MCP authorization server, account limits on remaining tools and durable investigation runs; general runtime remains [proposed](docs/adr/085-agent-runtime.md) |
+| AI and triage | Inbox (`/decisions`) shows consequences and knowledge proposals; Finding Detail offers **Continue with my agent** and inline **Teach Vulngraph**. Custom `{label, tier}` environment claims and `unobserved` declarations keep human knowledge distinct from evidence. Read-only installs hide cloud-write controls | Validate cheaper models by task, measure quality beyond small golden sets, and keep agent memory separate from current observations |
 | Performance | ClickHouse LZ4 by default, verified image-extraction reuse, bounded TTL caching for compliance, finding clusters and cost opportunities (not the approval queue), and a bounded production correlator | Lower unchanged-sync write cost, bound retained collector/graph inputs and validate sustained mixed workloads |
 
 ## Next
@@ -122,7 +120,8 @@ linked to observations, not permission grants or authoritative current-state fac
 
 - **A host agent or runtime sensor of our own.** It reads cloud APIs and, where you opt in, disk snapshots.
   It does not watch syscalls.
-- **Autonomous remediation.** Fixes stay proposals that a person approves.
+- **Autonomous remediation.** Code changes use the repository's review process or a Vulngraph approval; cloud changes require human approval.
+- **More hardcoded cloud-write executor actions or repository write keys.** Code fixes use the team's own agent and review process; the existing executor is optional emergency containment.
 
 ## Connector sequence
 

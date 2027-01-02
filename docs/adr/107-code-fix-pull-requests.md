@@ -2,6 +2,9 @@
 
 **Status:** accepted (2026-12-15) · within ADR 087 (no autonomous remediation), alongside ADR 104
 
+**Amendment (2027-01-02):** Standing review rules with bypass actors or unbound administrators can use
+`pr_review`, with warnings; an unknown bypass list still requires `vulngraph_approval`.
+
 ## Context
 
 The executor runs eight cloud actions, after a person approves one. A fix that belongs in code
@@ -28,26 +31,26 @@ organization rulesets that apply to it (`pull_request` rule: `requiredApprovingR
 result on the repo asset: `review_required` (`true`, `false` or `unknown`), `review_count`,
 `codeowner_review`, `review_source` (`branch_protection`, `ruleset`, `both`, `none`), and
 `review_admin_enforced`, `review_dismisses_stale`, `review_requires_last_push` and `review_bypass_actors`.
-Only a rule that binds everyone counts: a classic rule, or a pull-request rule of an **active** ruleset
-with **no bypass actor**. An evaluate-only or disabled ruleset, and one anybody may bypass, is not a
-review rule here. Anything that could not be read is `unknown`, never `false`, and an unknown
+An approving classic rule or pull-request rule of an **active** ruleset counts even if it has bypass
+actors. An evaluate-only or disabled ruleset does not count. Anything that could not be read is `unknown`, never `false`, and an unknown
 is never carried forward from an earlier sweep: a stale `true` is the one unsafe value.
 
 **The approval gate is decided from observed facts** (`codefix.DecideGate`):
 
 - `pr_review`: the default branch requires at least one approving review by people, AND, where the
   repo's CODEOWNERS covers the planned path (or may cover it: a file that was read but not stored),
-  code-owner review is required too, AND the rule is enforced for administrators, AND a push after an
+  code-owner review is required too, AND a push after an
   approval cannot ride on it (stale approvals are dismissed, or the last push needs another person's
-  approval), AND the list of actors who may bypass the review was read and is empty (the classic
-  rule's pull-request bypass allowances included). GitHub's review is the approval, so the agent may
-  open the pull request at once.
+  approval), AND the list of actors who may bypass the review was read. Bypass actors and administrators
+  not observed to be bound produce warnings; GitHub's review is the approval, so the agent may open the
+  pull request at once. A zero-bypass review ruleset binds everyone even beside a bypassable classic rule;
+  settings found only on bypassable rules do not establish protection for their bypass actors.
 - `vulngraph_approval`: anything else. An unprotected branch, a review count of zero, a missing or
   unreadable protection or ruleset, a repo outside inventory, code-owner review not required where
-  CODEOWNERS covers the path, administrators not bound, nothing dismissing a stale approval, a bypass
-  list that was not read or is not empty, and a repo whose inventory was last seen more than the restamp
+  CODEOWNERS covers the path, nothing dismissing a stale approval or requiring approval of the last push,
+  a bypass list that was not read, and a repo whose inventory was last seen more than the restamp
   interval plus the sync backoff ceiling plus a sync interval ago (its review rule, default branch and CODEOWNERS are then not relied on, and
-  nothing is linked until a sync). The gate fails closed: a person approves the plan on the Decisions page
+  nothing is linked until a sync). The gate fails closed: a person approves the plan in the Inbox
   first, the same gate as a cloud proposal, and only then is the agent told it may open the pull
   request.
 
@@ -133,9 +136,9 @@ See [threat 31](../threat-model.md).
   [identity and code connectors](../iam/identity-and-code-connectors.md).
 - A repo whose protection is unknown goes through Vulngraph's approval, so a missing Administration
   grant makes every code fix wait for a person: slow but safe.
-- Bypass is part of the gate: a rule administrators are not bound by, or that has any bypass actor
-  (read with the same Administration: read grant), keeps the plan on `vulngraph_approval`. A ruleset's
-  bypass actors need that grant too; without it the repo is unknown and a person approves.
+- Bypass actors and administrators not observed to be bound are warnings on `pr_review`; an unread
+  bypass list fails closed to `vulngraph_approval`. Ruleset bypass actors need the same Administration:
+  read grant.
 - The pull request read uses an installation token limited to Pull requests: read on that one repo,
   reused until shortly before it expires. When two enabled GitHub connectors collect the same
   owner/name (github.com and an enterprise server), the read fails rather than guess the host.

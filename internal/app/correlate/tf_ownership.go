@@ -32,12 +32,6 @@ import (
 // defined_in edge sourced from either would mis-route and silently drop at the graph engine
 // COPY.
 //
-// security_group and ec2_instance stay excluded too, but as a deliberate scope
-// boundary rather than a routing hazard: both route correctly to DefinedInAsset
-// today, but adding them means emitting defined_in for every EC2 instance and
-// security group (typically the largest live types), which is a coverage change to weigh on its own
-// merits — the pin below records that boundary.
-//
 // iac.TFIdentifierTypes names the Terraform types that keep their state id for
 // these live types; TestTFIdentifierTypesCoverJoinableLiveTypes keeps the two in
 // step.
@@ -50,6 +44,8 @@ var tfOwnershipSafeLiveTypes = map[string]bool{
 	"lambda_function":       true,
 	"ecs_service":           true,
 	"s3_bucket":             true,
+	"security_group":        true,
+	"ec2_instance":          true,
 	"rds_instance":          true,
 	"dynamodb_table":        true,
 	"elasticache_cluster":   true,
@@ -101,7 +97,9 @@ func (r TFOwnership) Correlate(g Graph) []asset.Edge { return slices.Collect(r.E
 
 func (TFOwnership) Edges(g Graph) iter.Seq[asset.Edge] {
 	return func(yield func(asset.Edge) bool) {
-
+		edges := make([]asset.Edge, 0)
+		byPair := map[[2]string]int{}
+		ambiguous := map[[2]string]bool{}
 		for _, d := range g.DeclaredTFResources() {
 			repoID := d.Metadata["repo"]
 			if repoID == "" {
@@ -118,7 +116,7 @@ func (TFOwnership) Edges(g Graph) iter.Seq[asset.Edge] {
 			m, ok := g.AssetByID(target)
 			if !ok || !tfOwnershipSafeLiveTypes[m.Type] {
 				// No live match, or a live match whose type has no safe defined_in
-				// route (e.g. security_group) — skip rather than emit an edge that
+				// route — skip rather than emit an edge that
 				// would silently drop at the graph engine load.
 				continue
 			}
@@ -129,6 +127,9 @@ func (TFOwnership) Edges(g Graph) iter.Seq[asset.Edge] {
 				"confidence": "high",
 				"provenance": "iac_terraform",
 				"address":    d.Metadata["address"],
+			}
+			if v := d.Metadata["file_path"]; v != "" {
+				props["path"] = v
 			}
 			if v := d.Metadata["module_path"]; v != "" {
 				props["module_path"] = v
@@ -142,12 +143,31 @@ func (TFOwnership) Edges(g Graph) iter.Seq[asset.Edge] {
 				// proves what was applied from here, not that this repo wrote it.
 				props["confidence"] = "medium"
 			}
-			if !yield(asset.Edge{
+			edge := asset.Edge{
 				SrcID: m.ID, SrcType: m.Type,
 				DstID: repoID, DstType: "github_repo",
 				EdgeType:   EdgeDefinedIn,
 				Properties: props,
-			}) {
+			}
+			key := [2]string{m.ID, repoID}
+			if i, exists := byPair[key]; exists {
+				if edges[i].Properties["path"] != edge.Properties["path"] {
+					ambiguous[key] = true
+				}
+				if outranks(edge, edges[i]) {
+					edges[i] = edge
+				}
+				continue
+			}
+			byPair[key] = len(edges)
+			edges = append(edges, edge)
+		}
+		for _, edge := range edges {
+			if ambiguous[[2]string{edge.SrcID, edge.DstID}] {
+				delete(edge.Properties, "path")
+				edge.Properties["path_ambiguous"] = "true"
+			}
+			if !yield(edge) {
 				return
 			}
 		}

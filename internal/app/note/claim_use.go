@@ -22,7 +22,8 @@ const (
 	CheckFresh        = "fresh"        // the evidence agrees with the declared value
 	CheckContradicted = "contradicted" // the evidence is readable and names something else
 	CheckMissing      = "missing"      // the asset is gone from inventory
-	CheckUnknown      = "unknown"      // the evidence could not be read, or names nothing to compare
+	CheckUnobserved   = "unobserved"   // readable evidence neither confirms nor contradicts
+	CheckUnknown      = "unknown"      // the evidence could not be read
 )
 
 // AnchorCheck is the latest recheck of one claim.
@@ -44,10 +45,9 @@ const (
 )
 
 // Use decides how far an assistant may rely on a claim at now. check is the
-// claim's latest recheck, nil when none has run. Anything not positively known
-// to be current is never UseAnswer. An account claim whose recheck found nothing
-// to compare (unknown) is verify_first rather than withheld: an account with no
-// IaC evidence is not a claim gone bad, only one the graph cannot confirm.
+// claim's latest recheck, nil when none has run. A current human-attested claim
+// can be answered when readable evidence is unobserved; unreadable evidence
+// remains withheld for assets and verify_first for accounts.
 func Use(n Note, check *AnchorCheck, now time.Time, lastCheckFreshWithin time.Duration) string {
 	use := useOf(n, check, now, lastCheckFreshWithin)
 	if n.Status == StatusProposed && use != UseWithheld && (use != UseAnswer || !observedAgrees(n, check)) {
@@ -69,7 +69,7 @@ func useOf(n Note, check *AnchorCheck, now time.Time, lastCheckFreshWithin time.
 	if n.Expired(now) || (n.Origin != "" && !n.SourceUnreadAt.IsZero()) {
 		return UseWithheld
 	}
-	if check != nil && check.State != CheckFresh && check.State != CheckContradicted {
+	if check != nil && check.State != CheckFresh && check.State != CheckContradicted && check.State != CheckUnobserved {
 		if n.SubjectKind == SubjectAccount {
 			return UseVerifyFirst
 		}
@@ -81,6 +81,8 @@ func useOf(n Note, check *AnchorCheck, now time.Time, lastCheckFreshWithin time.
 	case check != nil && check.State == CheckContradicted:
 		return UseVerifyFirst
 	case NeedsCheck(n) && (check == nil || checkStale(check, now, lastCheckFreshWithin)):
+		return UseVerifyFirst
+	case check != nil && check.State == CheckUnobserved && (n.Status != StatusConfirmed || checkStale(check, now, lastCheckFreshWithin)):
 		return UseVerifyFirst
 	}
 	return UseAnswer
@@ -135,13 +137,13 @@ type Observation struct {
 }
 
 // NextCheck records an observation as the claim's latest check. Only fresh,
-// contradicted and missing are taken as given; anything else is unknown, so a
+// contradicted, missing and unobserved are taken as given; anything else is unknown, so a
 // caller cannot write a state the evidence did not earn. ChangedAt moves only
 // when the state does.
 func NextCheck(noteID string, prev *AnchorCheck, o Observation, now time.Time) AnchorCheck {
 	c := AnchorCheck{NoteID: noteID, State: o.State, Reason: o.Reason, CheckedAt: now, ChangedAt: now}
 	switch o.State {
-	case CheckFresh, CheckContradicted, CheckMissing:
+	case CheckFresh, CheckContradicted, CheckMissing, CheckUnobserved:
 	default:
 		c.State = CheckUnknown
 	}

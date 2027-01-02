@@ -62,7 +62,7 @@ func TestBranchPosture(t *testing.T) {
 		{
 			name:  "ruleset review with a bypass actor",
 			rules: []reviewRule{withRuleset(pullRequestRule(1, false), "ACTIVE", &totalCount{TotalCount: 2})},
-			want: map[string]string{"review_admins_exempt": "false", "review_stale_kept": "true", "force_push_allowed": "true",
+			want: map[string]string{"review_stale_kept": "true", "force_push_allowed": "true",
 				"status_checks_missing": "true", "ruleset_bypass_present": "true", "review_missing": "false"},
 		},
 		{
@@ -74,13 +74,13 @@ func TestBranchPosture(t *testing.T) {
 		{
 			name:  "a review ruleset with a bypass actor: the bypass check reports it, not the missing review",
 			rules: []reviewRule{withRuleset(pullRequestRule(1, false), "ACTIVE", &totalCount{TotalCount: 1}), ruleOf("DELETION", "ACTIVE", zero)},
-			want: map[string]string{"review_missing": "false", "review_admins_exempt": "false", "review_stale_kept": "true",
+			want: map[string]string{"review_missing": "false", "review_stale_kept": "true",
 				"force_push_allowed": "true", "status_checks_missing": "true", "ruleset_bypass_present": "true"},
 		},
 		{
-			name:  "a review ruleset whose bypass list was not returned: the missing review is unknown and no bypass is claimed",
+			name:  "a review ruleset whose bypass list was not returned: review exists, bypass and admin coverage are unknown",
 			rules: []reviewRule{withRuleset(pullRequestRule(1, false), "ACTIVE", nil)},
-			want: map[string]string{"review_admins_exempt": "false", "review_stale_kept": "true",
+			want: map[string]string{"review_missing": "false", "review_stale_kept": "true",
 				"force_push_allowed": "true", "status_checks_missing": "true"},
 		},
 		{
@@ -216,7 +216,7 @@ func TestBranchPosture_ChecksOverTheDerivedKeys(t *testing.T) {
 			"github-repo-stale-reviews-not-dismissed": {false, false}, "github-repo-force-push-allowed": {false, false},
 			"github-repo-ruleset-bypass-actors": {false, false}, "github-repo-no-required-status-checks": {false, false}}},
 		{"review ruleset whose bypass list was not returned", nil, []reviewRule{withRuleset(pullRequestRule(1, false), "ACTIVE", nil)}, false, map[string]outcome{
-			"github-repo-no-required-review": {false, false}, "github-repo-admins-bypass-review": {false, true},
+			"github-repo-no-required-review": {false, true}, "github-repo-admins-bypass-review": {false, false},
 			"github-repo-stale-reviews-not-dismissed": {true, true}, "github-repo-force-push-allowed": {true, true},
 			"github-repo-ruleset-bypass-actors": {false, false}, "github-repo-no-required-status-checks": {true, true}}},
 		{"classic review beside such a ruleset", classicReview(false, false), []reviewRule{withRuleset(pullRequestRule(1, false), "ACTIVE", nil)}, false, map[string]outcome{

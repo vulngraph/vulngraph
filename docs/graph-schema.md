@@ -1132,14 +1132,14 @@ RETURN a.name AS resource, a.type AS type, r.name AS repo, e.confidence AS confi
 ORDER BY repo LIMIT 200
 ```
 
-**Exposed assets no repo declares** (`exposed-assets-no-declaring-repo`). Internet-facing resources (any exposure tier; exposed = 1 on a returned asset is confirmed) of a type Vulngraph can tie to Terraform state or a manifest, but that no repository declares. It needs Terraform state or manifest ingest configured; without it every exposed asset of these types is listed. EC2 instances and security groups are never tied to a repo, so they are left out; exposed k8s workloads carry their own label.
+**Exposed assets no repo declares** (`exposed-assets-no-declaring-repo`). Internet-facing resources (any exposure tier; exposed = 1 on a returned asset is confirmed) of a type Vulngraph can tie to Terraform state or a manifest, but that no repository declares. It needs Terraform state or manifest ingest configured; without it every exposed asset of these types is listed. Exposed k8s workloads carry their own label.
 
 ```cypher
 MATCH (a:Asset)-[:ExposedToInternet]->(:Asset {id: 'internet'})
 WHERE a.type IN ['api_gateway', 'azure_function', 'azure_sql_database', 'azure_sql_server', 'azure_storage_account',
     'azure_webapp', 'cloud_function', 'cloudrun_service', 'cloudsql_instance', 'container_image', 'dynamodb_table',
-    'ecs_service', 'elasticache_cluster', 'gce_instance', 'gcp_forwarding_rule', 'k8s_service', 'lambda_function',
-    'load_balancer', 'rds_instance', 's3_bucket', 'secretsmanager_secret', 'ssm_parameter']
+    'ec2_instance', 'ecs_service', 'elasticache_cluster', 'gce_instance', 'gcp_forwarding_rule', 'k8s_service', 'lambda_function',
+    'load_balancer', 'rds_instance', 's3_bucket', 'secretsmanager_secret', 'security_group', 'ssm_parameter']
   AND NOT (a)-[:DefinedInAsset]->(:Repo)
 RETURN a
 ORDER BY a.score DESC

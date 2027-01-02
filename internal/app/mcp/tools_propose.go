@@ -46,11 +46,11 @@ func (h *Handler) WithProposals(p KnowledgeProposer) *Handler {
 			"no other agent ever does, and it expires within %d days. You are told only that it was stored for review, with its id. "+
 			"Admin only.", note.MaxEvidence, mcpNoteMaxDays),
 		InputSchema: objSchema(map[string]any{
-			"relation":     strProp("deploys_from, module_source, accountable_team, reviewers, runbook, tracker, escalation or ground_rule"),
+			"relation":     strProp("deploys_from, module_source, accountable_team, reviewers, runbook, tracker, escalation, ground_rule or environment"),
 			"subject_kind": strProp("asset, account, repo or estate; repo and estate require an unlimited credential"),
 			"subject_id":   strProp("the asset id, account id, repo owner/name, or estate"),
 			"value": map[string]any{"type": "object", "description": "the typed value of the relation, for example {\"repo\":\"owner/name\",\"path\":\"dir\"} " +
-				"for deploys_from or {\"team\":\"payments\"} for accountable_team"},
+				"for deploys_from, {\"team\":\"payments\"} for accountable_team, or {\"label\":\"customer-dedicated\",\"tier\":\"prod\"} for environment (asset or account only; label 1-64 characters, tier prod, staging or dev)"},
 			"evidence": map[string]any{
 				"type": "array", "description": "what shows it: at least one asset or finding you can read",
 				"items": objSchema(map[string]any{

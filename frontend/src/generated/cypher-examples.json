@@ -643,9 +643,9 @@
     {
       "id": "exposed-assets-no-declaring-repo",
       "title": "Exposed assets no repo declares",
-      "description": "Internet-facing resources (any exposure tier; exposed = 1 on a returned asset is confirmed) of a type Vulngraph can tie to Terraform state or a manifest, but that no repository declares. It needs Terraform state or manifest ingest configured; without it every exposed asset of these types is listed. EC2 instances and security groups are never tied to a repo, so they are left out; exposed k8s workloads carry their own label.",
+      "description": "Internet-facing resources (any exposure tier; exposed = 1 on a returned asset is confirmed) of a type Vulngraph can tie to Terraform state or a manifest, but that no repository declares. It needs Terraform state or manifest ingest configured; without it every exposed asset of these types is listed. Exposed k8s workloads carry their own label.",
       "category": "IaC / Ownership",
-      "cypher": "MATCH (a:Asset)-[:ExposedToInternet]->(:Asset {id: 'internet'})\nWHERE a.type IN ['api_gateway', 'azure_function', 'azure_sql_database', 'azure_sql_server', 'azure_storage_account',\n    'azure_webapp', 'cloud_function', 'cloudrun_service', 'cloudsql_instance', 'container_image', 'dynamodb_table',\n    'ecs_service', 'elasticache_cluster', 'gce_instance', 'gcp_forwarding_rule', 'k8s_service', 'lambda_function',\n    'load_balancer', 'rds_instance', 's3_bucket', 'secretsmanager_secret', 'ssm_parameter']\n  AND NOT (a)-[:DefinedInAsset]->(:Repo)\nRETURN a\nORDER BY a.score DESC\nLIMIT 50",
+      "cypher": "MATCH (a:Asset)-[:ExposedToInternet]->(:Asset {id: 'internet'})\nWHERE a.type IN ['api_gateway', 'azure_function', 'azure_sql_database', 'azure_sql_server', 'azure_storage_account',\n    'azure_webapp', 'cloud_function', 'cloudrun_service', 'cloudsql_instance', 'container_image', 'dynamodb_table',\n    'ec2_instance', 'ecs_service', 'elasticache_cluster', 'gce_instance', 'gcp_forwarding_rule', 'k8s_service', 'lambda_function',\n    'load_balancer', 'rds_instance', 's3_bucket', 'secretsmanager_secret', 'security_group', 'ssm_parameter']\n  AND NOT (a)-[:DefinedInAsset]->(:Repo)\nRETURN a\nORDER BY a.score DESC\nLIMIT 50",
       "source": "catalogue"
     }
   ]

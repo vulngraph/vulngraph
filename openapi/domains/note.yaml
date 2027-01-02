@@ -105,7 +105,9 @@ components:
           module_source take repo, path and ref; accountable_team takes team;
           reviewers takes teams; runbook takes an https url; tracker takes
           system and key; escalation takes channel; ground_rule takes text of at
-          most 500 characters) and each other string is at most 256 characters; no
+          most 500 characters; environment takes label (1 to 64 characters,
+          trimmed) and tier (prod, staging or dev), and attaches only to an asset
+          or account) and each other string is at most 256 characters; no
           string may hold a control or invisible formatting character (a ground
           rule's text may hold newlines). A claim attaches to an asset, an account
           or the estate, never a finding.
@@ -354,7 +356,7 @@ components:
     NoteRelation:
       type: string
       description: note is the free-text note; every other relation is a claim with a typed value.
-      enum: [note, deploys_from, module_source, accountable_team, reviewers, runbook, tracker, escalation, ground_rule]
+      enum: [note, deploys_from, module_source, accountable_team, reviewers, runbook, tracker, escalation, ground_rule, environment]
     NoteUse:
       type: string
       description: How far to rely on a claim. answer may be stated with its citation, verify_first must be verified before relying on it, lead is never a fact, withheld is not served to assistants.
@@ -366,8 +368,8 @@ components:
       properties:
         state:
           type: string
-          description: fresh means the graph's evidence names the declared value; contradicted means the evidence is readable and names something else; missing means the asset is gone from inventory; unknown means the evidence could not be read, or names nothing to compare. For an account claim, unknown is also an account not seen in recent syncs.
-          enum: [fresh, contradicted, missing, unknown]
+          description: fresh means the graph's evidence names the declared value; contradicted means readable evidence names something else; missing means the asset is gone from inventory; unobserved means the declaration has not been independently observed; unknown means evidence is unavailable or incomplete. For an account claim, unknown also includes an account not seen in recent syncs.
+          enum: [fresh, contradicted, missing, unknown, unobserved]
         reason: { type: string }
         checked_at: { type: string, format: date-time }
         changed_at:
@@ -582,7 +584,7 @@ components:
         value:
           type: object
           additionalProperties: true
-          description: Required for a claim, shaped by its relation. Not allowed on a plain note.
+          description: 'Required for a claim, shaped by its relation. For environment: {label: "customer-dedicated", tier: "prod"}; both fields are required, tier is prod, staging or dev. Not allowed on a plain note.'
         audience:
           type: array
           maxItems: 50

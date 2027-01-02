@@ -447,7 +447,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	profile := "full"
 	if values, ok := r.URL.Query()["profile"]; ok {
 		if len(values) != 1 {
-			errs.WriteHTTPError(w, errs.InvalidInput("profile must be one of full, context, triage"))
+			errs.WriteHTTPError(w, errs.InvalidInput("profile must be one of full, context, triage, developer"))
 			return
 		}
 		profile = values[0]
@@ -455,7 +455,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		profile = v
 	}
 	if _, ok := ProfileTools(profile); !ok {
-		errs.WriteHTTPError(w, errs.InvalidInput("profile must be one of full, context, triage"))
+		errs.WriteHTTPError(w, errs.InvalidInput("profile must be one of full, context, triage, developer"))
 		return
 	}
 	r = r.WithContext(context.WithValue(r.Context(), profileContextKey{}, profile))
@@ -479,7 +479,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "initialize":
 		resp.Result = map[string]any{
 			"protocolVersion": negotiateVersion(req.Params),
-			"capabilities":    map[string]any{"tools": map[string]any{"listChanged": false}, "resources": map[string]any{}},
+			"capabilities":    map[string]any{"tools": map[string]any{"listChanged": false}, "resources": map[string]any{}, "prompts": map[string]any{"listChanged": false}},
 			"serverInfo":      map[string]any{"name": "vulngraph", "title": "Vulngraph", "version": "0.1.7"},
 			"instructions":    serverInstructions,
 		}
@@ -487,6 +487,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		resp.Result = map[string]any{}
 	case "tools/list":
 		resp.Result = map[string]any{"tools": h.list(r.Context())}
+	case "prompts/list":
+		resp.Result = map[string]any{"prompts": h.promptList(r.Context())}
+	case "prompts/get":
+		resp.Result, resp.Error = h.getPrompt(r.Context(), req.Params)
 	case "resources/list":
 		list := h.resourceList(r.Context())
 		if inventoryKeyOnly(r.Context()) {
@@ -535,7 +539,7 @@ func (h *Handler) list(ctx context.Context) []tool {
 }
 
 func unescapeLookupArguments(args map[string]any) {
-	keys := map[string]bool{"finding_id": true, "check_id": true, "checks": true, "asset_id": true, "identifier": true, "identifiers": true, "resource_id": true, "resource": true, "subject_id": true, "target_id": true, "id": true, "cluster": true, "ids": true, "cloud_resource_id": true}
+	keys := map[string]bool{"finding_id": true, "check_id": true, "checks": true, "asset_id": true, "identifier": true, "identifiers": true, "resource_id": true, "resource": true, "subject_id": true, "target_id": true, "id": true, "cluster": true, "ids": true, "repo": true, "cloud_resource_id": true}
 	var visit func(any, bool) any
 	visit = func(value any, lookup bool) any {
 		switch v := value.(type) {

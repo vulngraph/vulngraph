@@ -986,7 +986,7 @@ export interface paths {
          * Add a note or declare a claim (admin only)
          * @description The author is taken from the session. On an API key (which an agent may hold) the note is stored as proposed with author_kind agent and expires_at may be at most 30 days away (400); a person's note is stored confirmed and may last up to 365 days. A subject holds at most 20 unexpired notes and at most 50 unexpired claims (counted apart), and agents at most 5000 notes across every subject; the estate holds at most 2000 claims (409 beyond any of these).
          *
-         *     A claim sets relation (not note) and a typed value instead of a body. Only a person on a signed-in session may declare one: an API key gets 403. The value is validated per relation (deploys_from and module_source take repo, path and ref; accountable_team takes team; reviewers takes teams; runbook takes an https url; tracker takes system and key; escalation takes channel; ground_rule takes text of at most 500 characters) and each other string is at most 256 characters; no string may hold a control or invisible formatting character (a ground rule's text may hold newlines). A claim attaches to an asset, an account or the estate, never a finding. audience lists the account ids whose account-limited credentials may see the claim, or *; empty means only unlimited callers. verify_by defaults to 90 days (never past expires_at) and must be at or before expires_at.
+         *     A claim sets relation (not note) and a typed value instead of a body. Only a person on a signed-in session may declare one: an API key gets 403. The value is validated per relation (deploys_from and module_source take repo, path and ref; accountable_team takes team; reviewers takes teams; runbook takes an https url; tracker takes system and key; escalation takes channel; ground_rule takes text of at most 500 characters; environment takes label (1 to 64 characters, trimmed) and tier (prod, staging or dev), and attaches only to an asset or account) and each other string is at most 256 characters; no string may hold a control or invisible formatting character (a ground rule's text may hold newlines). A claim attaches to an asset, an account or the estate, never a finding. audience lists the account ids whose account-limited credentials may see the claim, or *; empty means only unlimited callers. verify_by defaults to 90 days (never past expires_at) and must be at or before expires_at.
          */
         post: operations["addNote"];
         delete?: never;
@@ -5379,7 +5379,7 @@ export interface components {
          * @description note is the free-text note; every other relation is a claim with a typed value.
          * @enum {string}
          */
-        NoteRelation: "note" | "deploys_from" | "module_source" | "accountable_team" | "reviewers" | "runbook" | "tracker" | "escalation" | "ground_rule";
+        NoteRelation: "note" | "deploys_from" | "module_source" | "accountable_team" | "reviewers" | "runbook" | "tracker" | "escalation" | "ground_rule" | "environment";
         /**
          * @description How far to rely on a claim. answer may be stated with its citation, verify_first must be verified before relying on it, lead is never a fact, withheld is not served to assistants.
          * @enum {string}
@@ -5388,10 +5388,10 @@ export interface components {
         /** @description The latest recheck of an asset or account claim against what the graph shows now. changed_at is when the state last changed. */
         NoteCheck: {
             /**
-             * @description fresh means the graph's evidence names the declared value; contradicted means the evidence is readable and names something else; missing means the asset is gone from inventory; unknown means the evidence could not be read, or names nothing to compare. For an account claim, unknown is also an account not seen in recent syncs.
+             * @description fresh means the graph's evidence names the declared value; contradicted means readable evidence names something else; missing means the asset is gone from inventory; unobserved means the declaration has not been independently observed; unknown means evidence is unavailable or incomplete. For an account claim, unknown also includes an account not seen in recent syncs.
              * @enum {string}
              */
-            state: "fresh" | "contradicted" | "missing" | "unknown";
+            state: "fresh" | "contradicted" | "missing" | "unknown" | "unobserved";
             reason?: string;
             /** Format: date-time */
             checked_at: string;
@@ -5487,7 +5487,7 @@ export interface components {
             /** @description Required for a plain note, 1 to 2000 characters, trimmed before it is stored. Not allowed on a claim. */
             body?: string;
             relation?: components["schemas"]["NoteRelation"];
-            /** @description Required for a claim, shaped by its relation. Not allowed on a plain note. */
+            /** @description Required for a claim, shaped by its relation. For environment: {label: "customer-dedicated", tier: "prod"}; both fields are required, tier is prod, staging or dev. Not allowed on a plain note. */
             value?: {
                 [key: string]: unknown;
             };

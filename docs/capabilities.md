@@ -791,6 +791,9 @@ Declared infrastructure (k8s manifests, Terraform state, CI-workflow role federa
 and service-account emails written in repo files) is also joined to the live graph by
 deterministic keys. Terraform state resources inside a remote module are tied to the deploying repo at
 medium confidence, with the module source and ref on the edge.
+For Terraform security groups and EC2 instances, state and HCL can propagate a unique declaring `.tf`
+path to fix-location evidence. Incomplete or ambiguous reads do not establish a path; module
+addresses and source can still give an agent a starting point.
 
 ## Data-sensitivity tagging
 
@@ -799,7 +802,9 @@ name/tag heuristic. Content is not scanned.
 
 ## Reasoning and governance
 
-In **Settings → Knowledge & Skills**, Estate Context shows connector environment declarations, finding ownership, Kubernetes coverage and declared claims, with unread or truncated sources marked. Finding detail's **Action Plan** brings together available fix location, remediation guidance and controls to suppress, resolve, verify live, ask AI or open the graph. **Decisions** opens on the risk-ranked Approval Queue, with triage filters and an Ask AI action.
+In **Settings → Knowledge & Skills**, Estate Context shows connector environment declarations, finding ownership, Kubernetes coverage and declared claims, with unread or truncated sources marked. Finding Detail's **Action Plan** brings together fix location and guidance. **Continue with my agent** copies a prompt, while **Teach Vulngraph** lets an admin supply missing context inline, including a one-click environment preset. **Inbox** (`/decisions`) opens on the risk-ranked Approval Queue, describes the consequence of a decision in one line and surfaces knowledge proposals. Human-confirmed environment claims carry a custom `{label, tier}`; an `unobserved` check is a declaration, not independently confirmed evidence ([Notes](notes.md)).
+
+For source and IaC remediation, your coding agent follows `plan_code_fix`, opens a PR with its own access under the plan's review gate, and links it with `link_pull_request`. A later cloud sync can establish whether the live finding resolved. Vulngraph does not write to the repository. The eight-action cloud executor is optional, opt-in emergency containment with human approval; cloud-write controls are hidden when a plan cannot run on a read-only connector.
 
 The optional AI Chat panel offers Normal, Wide and Expanded widths and a drag handle. Tool calls stream `tool_start` and `tool_done` events, shown in a collapsible “Checked N sources” trail. Chat can read `get_review_queue`, `get_finding_belief`, `list_notes`, `search_knowledge` and `list_drift_events`. It can draft **Suppress Finding**, **Accept Risk Verdict** or **Compliance Exception** cards; a signed-in admin must confirm the action. Markdown supports tables, blockquotes and copyable code blocks; chat also has bottom-pin scrolling, Retry and a thread context chip. `⌘K` opens the command palette with Ask Vulngraph AI and built-in Cypher queries; `j`/`k`, Enter and Esc navigate Findings and Assets lists. Graph Explorer has multi-word keyword search for its built-in query library, and sidebar routes preload on hover or focus.
 
@@ -811,7 +816,7 @@ person; only read-only `observe` plans need no approval. Confidence comes only f
 their denials (from a signed-in session or an email link; an API key cannot record a verdict)
 and the results of fixes a person approved that then ran. It sets how urgently a proposal is
 raised, not whether a person is asked. The safe-to-fix band grades a change, so an `observe`
-decision is labelled **Read-only** instead, on the verdict queue, the Decisions page, the proposed
+decision is labelled **Read-only** instead, on the verdict queue, the Inbox, the proposed
 fix and the finding panel. The LLM output is advisory: a proposed plan or severity verdict is a
 suggestion for a person to judge. An approval webhook receiver you wire up to act on
 approvals is outside the executor's checks
@@ -882,7 +887,7 @@ and a person approves it on a consent page, choosing its role and limits
 ([connect a client with OAuth](agent-access.md#connect-a-client-with-oauth)). API keys and workload
 identity tokens work too.
 
-MCP clients can request `?profile=full` (default), `?profile=context` or `?profile=triage`; a profile narrows tools, never expands credential permissions. The five [security context primitives](context-primitives-spec.md) are `get_context_bundle`, `trace_paths`, `check_assertions`, `diff_scope` and `get_context_coverage`. Assertions can target an account directly; compact coverage output reports source gaps and limits. MCP lookup identifiers and check IDs round-trip escaped untrusted markers.
+MCP clients can request `?profile=developer` (up to 11 tools), `?profile=context`, `?profile=triage` or `?profile=full` (default); a profile narrows tools, never expands credential permissions. The `fix-finding` and `review-this-repo` prompts guide a code fix or repo review; `list_findings(repo=...)` returns repo-linked findings with completeness flags. `propose_knowledge` records a lead for human confirmation. The five [security context primitives](context-primitives-spec.md) are `get_context_bundle`, `trace_paths`, `check_assertions`, `diff_scope` and `get_context_coverage`. Assertions can target an account directly; compact coverage output reports source gaps and limits. MCP lookup identifiers and check IDs round-trip escaped untrusted markers.
 
 Agents can also propose a fix instead of running it: a person approves, denies or asks for changes,
 other agents can give second opinions, and the proposing agent carries out an approved fix once

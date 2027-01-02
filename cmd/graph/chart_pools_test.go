@@ -153,7 +153,6 @@ func TestChartPoolChecksRefuse(t *testing.T) {
 		{"advisories alone", []string{"--set", "pools.sync.enabled=true", "--set", "pools.sync.lanes={advisories}"}, `names the lane "advisories"`},
 		{"pinned old image", []string{"--set", "pools.rescore.enabled=true", "--set", "image.tag=v0.1.7"}, "predates the reenrich_bulk lane"},
 		{"pinned old image, engine", []string{"--set", "engine.enabled=true", "--set", "image.tag=0.1.6"}, "predates the reenrich_bulk lane"},
-		{"appVersion predates the lanes", []string{"--set", "pools.sync.enabled=true"}, "predates the reenrich_bulk lane"},
 		{"lanes in extraEnv", []string{"--set", "pools.sync.enabled=true", "--set", "extraEnv[0].name=GRAPH_LANES,extraEnv[0].value=all"},
 			"extraEnv sets GRAPH_LANES"},
 		{"lanes in pool env", []string{"--set", "pools.sync.enabled=true", "--set", "pools.sync.env[0].name=GRAPH_LANES,pools.sync.env[0].value=all"},
@@ -177,4 +176,6 @@ func TestChartPoolChecksRefuse(t *testing.T) {
 	// A release at or after the lanes, and a non-release tag, render.
 	helmRender(t, append(slices.Clone(allPools), "--set", "image.tag=0.1.8")...)
 	helmRender(t, allPools...)
+	// The released chart's default appVersion supports the lanes too.
+	helmRender(t, "--set", "pools.sync.enabled=true")
 }

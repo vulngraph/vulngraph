@@ -1133,7 +1133,7 @@ func TestContextBenchmark_Canonical25Tasks(t *testing.T) {
 		return 1, len(raw)
 	})
 
-	run("TR-3_StagingCleanBucketAssertionsPass", func(t *testing.T) (int, int) {
+	run("TR-3_StagingCleanBucketAssertionsUnknown", func(t *testing.T) (int, int) {
 		resp, raw, doc := est.mcpCall(unlimAdmin, h, "context", "check_assertions", map[string]any{
 			"assertions": []any{
 				map[string]any{"id": "enc", "check": "sensitive_stores_encrypted", "scope": map[string]any{"asset_ids": []any{"staging-s3"}}},
@@ -1142,7 +1142,7 @@ func TestContextBenchmark_Canonical25Tasks(t *testing.T) {
 		})
 		require.Nil(t, resp.Error)
 		assertFenceAndHonestyFirst(t, raw, true)
-		require.EqualValues(t, 2, doc["summary"].(map[string]any)["pass"])
+		require.EqualValues(t, 2, doc["summary"].(map[string]any)["unknown"])
 		return 1, len(raw)
 	})
 
@@ -1593,6 +1593,9 @@ func TestContextBenchmark_AllEmittedCypherPassesRealSchemaValidator(t *testing.T
 func TestContextBenchmark_LargeAccountAssertions(t *testing.T) {
 	const account = "account-large"
 	est := newBenchEstate(t)
+	recent := est.now.Add(-10 * time.Minute)
+	est.connectors = append(est.connectors, connector.Connector{ID: "conn-aws-large", Name: "aws-large", Type: connector.Type("aws"), Enabled: true, LastSuccessAt: &recent})
+	est.connAccts["conn-aws-large"] = account
 	for i := 0; i < 150; i++ {
 		id := fmt.Sprintf("large-%03d", i)
 		kind, label := "ec2_instance", graphschema.NodeAsset

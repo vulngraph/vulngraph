@@ -29,7 +29,7 @@ const litellmVersion = "1.83.0"
 func (b *builder) services() {
 	b.add(asset.Asset{
 		ID: repoName, Name: repoName, Type: "github_repo", Provider: asset.ProviderGitHub, Region: "global",
-		Metadata: map[string]string{"full_name": repoName, "visibility": "private", "default_branch": "main"},
+		Metadata: map[string]string{"full_name": repoName, "visibility": "private", "is_fork": "false", "default_branch": "main"},
 	})
 	b.service("ai-gateway", roleGateway, gatewayImage, gatewayDigest, true,
 		[]pkginventory.InstalledPackage{pypi("litellm", litellmVersion)})

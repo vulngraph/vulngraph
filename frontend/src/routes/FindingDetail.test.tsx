@@ -444,6 +444,34 @@ test("package findings without a graph carrier link to package locations instead
   expect(screen.queryByRole("link", { name: /in Graph/ })).not.toBeInTheDocument();
 });
 
+test("cloud account findings link to filtered account assets instead of a dead asset or graph node", async () => {
+  const known = { state: "known", text: "AWS account 237124340075", links: [{ kind: "asset", id: "237124340075", label: "237124340075" }] };
+  const acctFinding = {
+    ...context,
+    resource_id: "237124340075",
+    resource_type: "aws_account",
+    where: {
+      kind: "cloud", what: known, location: known, running: { state: "not_applicable", text: "does not apply" },
+      exposure: { state: "unknown", text: "unknown" }, blast: { state: "unknown", text: "unknown" },
+      origin: { state: "unknown", text: "unknown" }, owner: { state: "unknown", text: "unknown" },
+      environment: { state: "unknown", text: "unknown" }, fix: { state: "known", text: "review spend" },
+    },
+  };
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/findings/f1", () => HttpResponse.json(acctFinding)),
+    http.get("/api/beliefs/f1", () => new HttpResponse(null, { status: 404 })),
+  );
+  renderApp("/investigate/findings/f1");
+  const acctBtn = await screen.findByRole("link", { name: "View account assets →" });
+  expect(decodeURIComponent(acctBtn.getAttribute("href") ?? "")).toContain("/investigate/assets?account_id=");
+  expect(decodeURIComponent(acctBtn.getAttribute("href") ?? "")).toContain("237124340075");
+  expect(screen.queryByRole("link", { name: /in Graph/ })).not.toBeInTheDocument();
+  const whereLink = screen.getByRole("link", { name: "237124340075 →" });
+  expect(decodeURIComponent(whereLink.getAttribute("href") ?? "")).toContain("/investigate/assets?account_id=");
+  expect(decodeURIComponent(whereLink.getAttribute("href") ?? "")).toContain("237124340075");
+});
+
 test("a repeated live blast limitation remains accessible once without turning unknown into no", async () => {
   const reason = "identity policy data-plane access is not modelled";
   const known = { state: "known", text: "recorded" };

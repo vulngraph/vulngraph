@@ -184,20 +184,20 @@ func TestQueryEach_ReadDeadlineAnswersTheRestIncomplete(t *testing.T) {
 // While fn is busy the pool does not run ahead: at most the in-flight fetches
 // and a channel's worth of read records are decoded, never the pass.
 func TestQueryEach_HoldsOnlyInFlightDecodes(t *testing.T) {
-	f := &fakeOSV{vulnsByPkg: map[string][]string{"npm/small@1": {"GHSA-small"}}, records: map[string]string{"GHSA-small": `{"id":"GHSA-small"}`}}
+	f := &fakeOSV{vulnsByPkg: map[string][]string{"npm/small@1.0.0": {"GHSA-small"}}, records: map[string]string{"GHSA-small": `{"id":"GHSA-small"}`}}
 	var big []string
 	for i := range 200 {
 		id := fmt.Sprintf("GHSA-%03d", i)
 		big = append(big, id)
 		f.records[id] = fmt.Sprintf(`{"id":%q}`, id)
 	}
-	f.vulnsByPkg["npm/big@1"] = big
+	f.vulnsByPkg["npm/big@1.0.0"] = big
 	srv := f.server(t)
 	fetches := countFetches(srv)
 
 	first := true
 	err := newTestClient(srv).QueryEach(context.Background(), []Package{
-		{Ecosystem: "npm", Name: "small", Version: "1"}, {Ecosystem: "npm", Name: "big", Version: "1"},
+		{Ecosystem: "npm", Name: "small", Version: "1.0.0"}, {Ecosystem: "npm", Name: "big", Version: "1.0.0"},
 	}, time.Time{}, func(a Answer) error {
 		if first {
 			first = false
@@ -249,7 +249,7 @@ func TestQueryEach_EndedContextStopsAndReturnsCause(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	got, err := collect(t, newTestClient(srv), ctx, []Package{{Ecosystem: "npm", Name: "big", Version: "1"}}, time.Time{})
+	got, err := collect(t, newTestClient(srv), ctx, []Package{{Ecosystem: "npm", Name: "big", Version: "1.0.0"}}, time.Time{})
 	require.ErrorIs(t, err, deferred)
 	require.Empty(t, got, "a partial answer is never handed on")
 	require.Less(t, served.Load(), int64(hydrateConcurrency*2), "fetching stops once the run ended")

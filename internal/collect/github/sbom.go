@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
+	"github.com/vulngraph/vulngraph/internal/pkgversion"
 	"github.com/vulngraph/vulngraph/pkg/log"
 )
 
@@ -296,6 +297,10 @@ func parsePurl(purl string) (pkgCoords, bool) {
 	}
 	eco, ok := purlEcosystems[strings.ToLower(typ)]
 	if !ok {
+		return pkgCoords{}, false
+	}
+	version, err := pkgversion.Decode(version)
+	if err != nil || !pkgversion.IsExact(eco, version) {
 		return pkgCoords{}, false
 	}
 

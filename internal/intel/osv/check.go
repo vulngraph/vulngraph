@@ -8,6 +8,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/db/sqlcgen"
 	"github.com/vulngraph/vulngraph/internal/distro"
+	"github.com/vulngraph/vulngraph/internal/pkgversion"
 	"github.com/vulngraph/vulngraph/internal/scanner/pkginventory"
 )
 
@@ -129,7 +130,7 @@ func QueryFor(meta map[string]string) (Package, string) {
 		meta[pkginventory.MetaSourcePackage], meta[pkginventory.MetaSourceVersion])
 	p := Package{Ecosystem: eco, Name: name, Version: version}
 	switch {
-	case p.Ecosystem == "" || p.Name == "" || p.Version == "" || p.Version == "0.0.0":
+	case p.Ecosystem == "" || p.Name == "" || p.Version == "" || p.Version == "0.0.0" || !ExactVersion(p):
 		return p, asset.AdvisoryNotCheckable
 	case !Supported(eco):
 		return p, asset.AdvisoryOtherFeed
@@ -137,4 +138,17 @@ func QueryFor(meta map[string]string) (Package, string) {
 		return p, asset.AdvisoryReleaseUnknown
 	}
 	return p, ""
+}
+
+// ExactVersion says whether a coordinate has a single queryable version.
+func ExactVersion(p Package) bool {
+	decoded, err := pkgversion.Decode(p.Version)
+	return err == nil && pkgversion.IsExact(p.Ecosystem, decoded)
+}
+
+func decodedPackage(p Package) Package {
+	if version, err := pkgversion.Decode(p.Version); err == nil {
+		p.Version = version
+	}
+	return p
 }

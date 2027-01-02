@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/vulngraph/vulngraph/internal/app/finding"
+	"github.com/vulngraph/vulngraph/internal/pkgversion"
 	"github.com/vulngraph/vulngraph/pkg/log"
 	"github.com/vulngraph/vulngraph/pkg/safenet"
 )
@@ -198,15 +199,21 @@ func (c *Client) queryIDs(ctx context.Context, pkgs []Package) (out map[Package]
 	for start := 0; start < len(pkgs); start += maxBatch {
 		chunk := pkgs[start:min(start+maxBatch, len(pkgs))]
 
-		pending := chunk
-		tokens := make([]string, len(chunk))
+		pending := make([]Package, 0, len(chunk))
+		for _, p := range chunk {
+			version, decodeErr := pkgversion.Decode(p.Version)
+			if decodeErr == nil && pkgversion.IsExact(p.Ecosystem, version) {
+				pending = append(pending, p)
+			}
+		}
+		tokens := make([]string, len(pending))
 		for page := 0; len(pending) > 0 && page < maxQueryPages; page++ {
 			queries := make([]batchQuery, len(pending))
 			for i, p := range pending {
 				queries[i].Package = &batchPackage{}
 				queries[i].Package.Ecosystem = targetFor(p.Ecosystem).queryEcosystem
 				queries[i].Package.Name = p.Name
-				queries[i].Version = p.Version
+				queries[i].Version, _ = pkgversion.Decode(p.Version)
 				queries[i].PageToken = tokens[i]
 			}
 			results, err := c.queryBatch(ctx, queries)
@@ -231,6 +238,9 @@ func (c *Client) queryIDs(ctx context.Context, pkgs []Package) (out map[Package]
 			var nextTokens []string
 			for i, res := range results {
 				for _, v := range res.Vulns {
+					if IsNPMSecurityHolder(pending[i].Ecosystem, pending[i].Version) && IsMalicious(v.ID) {
+						continue
+					}
 					out[pending[i]] = append(out[pending[i]], v.ID)
 				}
 				if res.NextPageToken != "" {
@@ -440,6 +450,12 @@ func CleanSummary(summary string) string {
 // so they arrive through the ordinary query path and are told apart by ID.
 func IsMalicious(advisoryID string) bool {
 	return strings.HasPrefix(advisoryID, "MAL-")
+}
+
+// IsNPMSecurityHolder identifies the npm security-holding release.
+func IsNPMSecurityHolder(ecosystem, version string) bool {
+	decoded, err := pkgversion.Decode(version)
+	return err == nil && strings.EqualFold(ecosystem, "npm") && strings.EqualFold(strings.TrimSpace(decoded), "0.0.1-security")
 }
 
 // severity is one entry of OSV's top-level `severity` array. Type is the scoring

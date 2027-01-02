@@ -174,6 +174,10 @@ func (w *OSVWorker) Work(ctx context.Context, job *river.Job[RefreshOSVArgs]) er
 	// releaseUnknown: distribution packages whose release was not read
 	// (distro.ReleaseUnknown), by purl.
 	releaseUnknown := map[string]bool{}
+	// A rejected constraint is not a checked version. Withdraw its old matches
+	// without stamping it or claiming a package upgrade fixed them.
+	nonExact := map[string]bool{}
+	securityHolders := map[string]bool{}
 	// asked: the live purls refresh_osv has ever asked about, this run or
 	// under a stamp (the re-key withdrawal's aged-out fallback).
 	asked := map[string]bool{}
@@ -190,7 +194,14 @@ func (w *OSVWorker) Work(ctx context.Context, job *river.Job[RefreshOSVArgs]) er
 		for _, a := range coords {
 			eco := a.Metadata["ecosystem"]
 			p, state := osv.QueryFor(a.Metadata)
+			if osv.IsNPMSecurityHolder(p.Ecosystem, p.Version) {
+				securityHolders[a.ID] = true
+			}
 			if state == asset.AdvisoryNotCheckable {
+				installed := osv.Package{Ecosystem: eco, Name: a.Metadata["package"], Version: a.Metadata["version"]}
+				if installed.Ecosystem != "" && installed.Name != "" && installed.Version != "" && installed.Version != "0.0.0" && !osv.ExactVersion(installed) {
+					nonExact[a.ID] = true
+				}
 				// 0.0.0 is GitHub's placeholder for indirect deps with no pinned version —
 				// OSV can't match without a real version, so skip rather than burn quota.
 				unverified[a.ID] = true
@@ -313,7 +324,7 @@ func (w *OSVWorker) Work(ctx context.Context, job *river.Job[RefreshOSVArgs]) er
 		// Still reconcile packages that left the inventory, and still regroup:
 		// VM inventories change between refreshes even when no package needed
 		// a fresh advisory lookup.
-		err := w.reconcile(ctx, inv, reconcileScope{stampedRemaps: stampedRemaps, releaseUnknown: releaseUnknown, asked: asked}, nil)
+		err := w.reconcile(ctx, inv, reconcileScope{stampedRemaps: stampedRemaps, releaseUnknown: releaseUnknown, asked: asked, nonExact: nonExact, securityHolders: securityHolders}, nil)
 		enqueueVMVuln(ctx)
 		enqueueBaseImages(ctx)
 		if err != nil {
@@ -343,7 +354,7 @@ func (w *OSVWorker) Work(ctx context.Context, job *river.Job[RefreshOSVArgs]) er
 		logger.Info().Int("packages", len(unsourced)).
 			Msg("osv refresh: source-keyed distro packages without a source name (asked by binary name or inferred kernel source) — lower bound; only findings raised by that same question are reconciled")
 	}
-	scope := reconcileScope{purlFor: purlFor, incomplete: incomplete, unsourced: unsourced, stampedRemaps: stampedRemaps, releaseUnknown: releaseUnknown, asked: asked}
+	scope := reconcileScope{purlFor: purlFor, incomplete: incomplete, unsourced: unsourced, stampedRemaps: stampedRemaps, releaseUnknown: releaseUnknown, asked: asked, nonExact: nonExact, securityHolders: securityHolders}
 	if err := w.reconcile(ctx, inv, scope, pass.recorded); err != nil {
 		// Nothing is stamped: the stamp skips a package for osvRescanAfter, so
 		// a reconcile lost after it would leave its withdrawn advisories open
@@ -401,12 +412,14 @@ func (w *OSVWorker) markScanned(ctx context.Context, pkgs []osv.Package, incompl
 // stamped remapped kernels not asked this run (stampedRemaps), and the live
 // packages whose release was not read (releaseUnknown).
 type reconcileScope struct {
-	purlFor        map[osv.Package][]string
-	incomplete     map[osv.Package]bool
-	unsourced      map[string]string
-	stampedRemaps  map[string]unsourcedQuestion
-	releaseUnknown map[string]bool
-	asked          map[string]bool
+	purlFor         map[osv.Package][]string
+	incomplete      map[osv.Package]bool
+	unsourced       map[string]string
+	stampedRemaps   map[string]unsourcedQuestion
+	releaseUnknown  map[string]bool
+	asked           map[string]bool
+	nonExact        map[string]bool
+	securityHolders map[string]bool
 }
 
 // reconcile runs reconcileSupplyChain and logs its outcome. A list or resolve
@@ -492,6 +505,8 @@ func (w *OSVWorker) reconcileSupplyChain(ctx context.Context, inv packageInvento
 			switch {
 			case inv.gone(f):
 				departed = append(departed, f)
+			case f.ResourceType == "package" && (scope.nonExact[f.ResourceID] || scope.securityHolders[f.ResourceID] && osv.IsMalicious(f.CheckID)):
+				toWithdraw = append(toWithdraw, f)
 			// Only touch findings on packages we actually re-scanned this run; if
 			// the advisory is gone from the fresh scan, close it.
 			case scannedPurls[f.ResourceID] && !recorded[f.ID]:

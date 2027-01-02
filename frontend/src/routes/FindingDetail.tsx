@@ -38,6 +38,7 @@ export function FindingDetail() {
   const escalation = useEscalationPaths(resourceId);
   const belief = useBelief(id);
   const isPackage = !!resourceId && (q.data?.resource_type === "package" || isPackageId(resourceId));
+  const isAccountResource = !!resourceId && ACCOUNT_RESOURCE_TYPES.has(q.data?.resource_type ?? "");
   // Same key as PackageInstallSummary's read, so this shares its request.
   const locations = useAssetLocations(resourceId ?? "", isPackage);
 
@@ -59,7 +60,7 @@ export function FindingDetail() {
   const caveats = repeatedCoverage(f);
   const fixLocation = f.impact?.fix_location;
   const hasFixLocation = fixLocation?.kind === "cloud_console" || (fixLocation?.kind === "source_repo" && !!fixLocation.repo);
-  const graphTarget = graphTargetForFinding(f, isPackage, locations.data?.images, blastAssets);
+  const graphTarget = graphTargetForFinding(f, isPackage, isAccountResource, locations.data?.images, blastAssets);
 
   return (
     <div>
@@ -104,6 +105,14 @@ export function FindingDetail() {
                 className="rounded-lg border border-border-subtle px-3 py-1.5 text-[11px] text-teal hover:underline"
               >
                 {graphTarget.label}
+              </Link>
+            ) : isAccountResource && f.resource_id ? (
+              <Link
+                to="/investigate/assets"
+                search={{ account_id: [f.resource_id] }}
+                className="rounded-lg border border-border-subtle px-3 py-1.5 text-[11px] text-teal hover:underline"
+              >
+                View account assets →
               </Link>
             ) : isPackage && f.resource_id && (
               <Link
@@ -477,12 +486,16 @@ type findingSupplyChain = {
   repo_ids?: string[];
 };
 
+const ACCOUNT_RESOURCE_TYPES = new Set(["aws_account", "gcp_project", "azure_subscription", "cloud_account"]);
+
 function graphTargetForFinding(
   f: FindingContext,
   isPackage: boolean,
+  isAccountResource: boolean,
   images?: Array<{ id?: string }>,
   blastAssets?: Array<{ id?: string }>,
 ): { seed: string; label: string } | null {
+  if (isAccountResource) return null;
   if (!isPackage) {
     return f.resource_id ? { seed: f.resource_id, label: "Open in Graph →" } : null;
   }

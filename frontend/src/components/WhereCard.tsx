@@ -34,11 +34,14 @@ const ROWS: { key: LineKey; label: string }[] = [
   { key: "fix", label: "Fix" },
 ];
 
+const ACCOUNT_TYPES = new Set(["aws_account", "gcp_project", "azure_subscription", "cloud_account"]);
+
 // anchors is true on the full finding page, which has the #blast-radius and
 // #fix sections those links jump to; the slide-over has neither.
 export function WhereCard({ finding: f, className = "", anchors = false, isAdmin = false, sharedCaveats = [] }: { finding: FindingContext; className?: string; anchors?: boolean; isAdmin?: boolean; sharedCaveats?: string[] }) {
   const w = f.where;
   if (!w) return null;
+  const accountResourceId = ACCOUNT_TYPES.has(f.resource_type ?? "") ? f.resource_id : undefined;
   return (
     <section
       aria-label="Where this finding is"
@@ -46,18 +49,18 @@ export function WhereCard({ finding: f, className = "", anchors = false, isAdmin
       className={`min-w-0 rounded-lg border border-border-subtle bg-surface p-3 wrap-anywhere ${className}`}
     >
       <div className="mb-2 min-w-0 text-[14px] font-medium leading-snug text-text wrap-anywhere">
-        <LineLinks line={w.what} fallback={w.what.text} />
+        <LineLinks line={w.what} fallback={w.what.text} accountResourceId={accountResourceId} />
       </div>
       <dl className="grid min-w-0 grid-cols-1 gap-x-3 gap-y-1.5 text-[12px] sm:grid-cols-[7.5rem_minmax(0,1fr)]">
         {ROWS.map(({ key, label }) => (
-          <Row key={key} name={key} label={label} line={w[key]} sharedCaveats={sharedCaveats} extra={<>{extraLink(key, f, anchors)}{isAdmin && declareLink(key, w[key])}</>} />
+          <Row key={key} name={key} label={label} line={w[key]} accountResourceId={accountResourceId} sharedCaveats={sharedCaveats} extra={<>{extraLink(key, f, anchors)}{isAdmin && declareLink(key, w[key])}</>} />
         ))}
       </dl>
     </section>
   );
 }
 
-function Row({ name, label, line, extra, sharedCaveats }: { name: LineKey; label: string; line: FindingWhereLine; extra?: React.ReactNode; sharedCaveats: string[] }) {
+function Row({ name, label, line, extra, sharedCaveats, accountResourceId }: { name: LineKey; label: string; line: FindingWhereLine; extra?: React.ReactNode; sharedCaveats: string[]; accountResourceId?: string }) {
   const uncertain = line.state === "unknown" || line.state === "possible";
   const tone = RISK_LINES.has(name) || uncertain ? STATE_TONE[line.state] : "";
   const text = sharedCaveats.reduce((s, caveat) => s.replace(caveat, "see Coverage & assumptions"), line.text);
@@ -69,7 +72,7 @@ function Row({ name, label, line, extra, sharedCaveats }: { name: LineKey; label
         <span className={uncertain ? "text-amber" : undefined}>{text}</span>
         {(line.links?.length || extra) ? (
           <span className="ml-1.5 inline-flex max-w-full flex-wrap gap-x-2 gap-y-0.5 align-baseline">
-            {line.links?.map((l) => <WhereLinkView key={`${l.kind}-${l.id}`} kind={l.kind} id={l.id} label={l.label} />)}
+            {line.links?.map((l) => <WhereLinkView key={`${l.kind}-${l.id}`} kind={l.kind} id={l.id} label={l.label} accountResourceId={accountResourceId} />)}
             {extra}
           </span>
         ) : null}
@@ -85,17 +88,20 @@ function declareLink(key: LineKey, line: FindingWhereLine): React.ReactNode {
 }
 
 // LineLinks renders the "what" line as one link to its page when it has one.
-function LineLinks({ line, fallback }: { line: FindingWhereLine; fallback: string }) {
+function LineLinks({ line, fallback, accountResourceId }: { line: FindingWhereLine; fallback: string; accountResourceId?: string }) {
   const first = line.links?.[0];
   if (!first) return <>{fallback}</>;
-  return <WhereLinkView kind={first.kind} id={first.id} label={fallback} plain />;
+  return <WhereLinkView kind={first.kind} id={first.id} label={fallback} plain accountResourceId={accountResourceId} />;
 }
 
-function WhereLinkView({ kind, id, label, plain }: { kind: string; id: string; label: string; plain?: boolean }) {
+function WhereLinkView({ kind, id, label, plain, accountResourceId }: { kind: string; id: string; label: string; plain?: boolean; accountResourceId?: string }) {
   const cls = plain ? "text-text hover:text-teal hover:underline" : "text-[11px] text-teal hover:underline";
   const text = plain ? label : `${label} →`;
   if (kind === "finding") {
     return <Link to="/investigate/findings/$id" params={{ id }} className={`min-w-0 wrap-anywhere ${cls}`}>{text}</Link>;
+  }
+  if (accountResourceId && id === accountResourceId) {
+    return <Link to="/investigate/assets" search={{ account_id: [id] }} className={`min-w-0 wrap-anywhere ${cls}`}>{text}</Link>;
   }
   return <Link to="/investigate/assets/$id" params={{ id }} className={`min-w-0 wrap-anywhere ${cls}`}>{text}</Link>;
 }

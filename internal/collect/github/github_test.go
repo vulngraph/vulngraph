@@ -147,6 +147,8 @@ func TestCollect_SinglePage(t *testing.T) {
 	require.Equal(t, asset.ProviderGitHub, a.Provider)
 	require.Equal(t, "private", a.Metadata["visibility"])
 	require.Equal(t, "Go", a.Metadata["language"])
+	require.Equal(t, "false", a.Metadata["archived"])
+	require.NotContains(t, a.Metadata, "pushed_at")
 	// The immutable ids a GitHub OIDC subject may name the repo by.
 	require.Equal(t, "5000", a.Metadata[asset.MetaGitHubRepositoryID])
 	require.Equal(t, "1001", a.Metadata[asset.MetaGitHubOwnerID])

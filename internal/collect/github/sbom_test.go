@@ -152,7 +152,7 @@ func TestCollect_ArchivedRepoSkipsSBOM(t *testing.T) {
 	})
 	mux.HandleFunc("GET /installation/repositories", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"repositories":[{"name":"old","full_name":"org/old","archived":true}]}`))
+		_, _ = w.Write([]byte(`{"repositories":[{"name":"old","full_name":"org/old","archived":true,"pushed_at":"2026-01-02T03:04:05Z"}]}`))
 	})
 	// Scoped to the SBOM endpoint, not all of /repos/: an archived repo IS
 	// legitimately swept for secret-scanning alerts (a leaked credential
@@ -166,6 +166,8 @@ func TestCollect_ArchivedRepoSkipsSBOM(t *testing.T) {
 	res, err := newTestCollector(srv).Collect(context.Background(), validConfig(t))
 	require.NoError(t, err)
 	require.Empty(t, res.Edges)
+	require.Equal(t, "true", assetMeta(res, "org/old", "archived"))
+	require.Equal(t, "2026-01-02T03:04:05Z", assetMeta(res, "org/old", "pushed_at"))
 }
 
 // The image scanner reads Go module versions out of a compiled binary via
@@ -196,10 +198,9 @@ func TestParsePurl_GoCanonicalisationIsNarrow(t *testing.T) {
 	require.True(t, ok)
 	require.Equal(t, "pkg:golang/example.com/m@v0.0.0-20210101120000-abcdef123456", pseudo.Purl)
 
-	// Non-semver versions are not Go module versions and pass through untouched.
-	sha, ok := parsePurl("pkg:golang/example.com/m@abcdef1")
-	require.True(t, ok)
-	require.Equal(t, "pkg:golang/example.com/m@abcdef1", sha.Purl)
+	// A commit hash is not an exact module version.
+	_, ok = parsePurl("pkg:golang/example.com/m@abcdef1")
+	require.False(t, ok)
 
 	// Other ecosystems are never touched — an npm "1.2.3" must not become "v1.2.3".
 	npm, ok := parsePurl("pkg:npm/lodash@1.2.3")

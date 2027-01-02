@@ -242,13 +242,11 @@ func parseDuration(s string) time.Duration {
 //
 // Credentials: private ECR registries authenticate with the enabled AWS
 // connector for the registry's account (ecr:GetAuthorizationToken, see
-// docs/iam/ecr-image-pull-permission.md); then the GCP keychain (ADC-accessible
-// Artifact/Container Registry); then anonymous for public registries (e.g.
-// registry.k8s.io). The pod's docker config is consulted only when the operator
-// opts in with IMAGE_REGISTRY_DOCKER_KEYCHAIN=true. Azure ACR and other private
-// registries otherwise have no keychain — those images fail per image with a
-// recorded reason rather than failing the run, a coverage gap rather than an
-// outage.
+// docs/iam/ecr-image-pull-permission.md); Azure ACR and Google registries use
+// enabled connector credentials. Google ADC is the fallback when no GCP
+// connector is configured. Public registries use anonymous authentication.
+// The pod's docker config is consulted only when the operator opts in with
+// IMAGE_REGISTRY_DOCKER_KEYCHAIN=true.
 //
 // Network: image references come from connector data, so every registry dial
 // is SSRF-guarded (safenet.NewGuardedTransport); a private registry on
@@ -422,6 +420,7 @@ func registryKeychain(getenv func(string) string, connectors connectorLister) au
 	chain := []authn.Keychain{
 		&imagevuln.ECRKeychain{Tokens: newECRTokenSource(connectors)},
 		&imagevuln.ACRKeychain{Tokens: newACRTokenSource(connectors)},
+		&optionalGARKeychain{GARKeychain: &imagevuln.GARKeychain{Tokens: newGARTokenSource(connectors)}},
 		google.Keychain,
 	}
 	if strings.EqualFold(strings.TrimSpace(getenv("IMAGE_REGISTRY_DOCKER_KEYCHAIN")), "true") {

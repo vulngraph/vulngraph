@@ -84,7 +84,7 @@ func TestRefreshAuditNamesTheAPIKeyAndAgent(t *testing.T) {
 }
 
 func TestConnectorRefreshCoverageAndAuthorization(t *testing.T) {
-	for _, kind := range []connector.Type{connector.TypeAWS, connector.TypeGCP, connector.TypeAzure, connector.TypeOCI, connector.TypeKubernetes, connector.TypeCloudflare, connector.TypeAWSOrg, connector.TypeDemo} {
+	for _, kind := range []connector.Type{connector.TypeAWS, connector.TypeGCP, connector.TypeAzure, connector.TypeOCI, connector.TypeKubernetes, connector.TypeCloudflare, connector.TypeAWSOrg, connector.TypeGCPOrg, connector.TypeAzureTenant, connector.TypeDemo} {
 		t.Run(string(kind), func(t *testing.T) {
 			q := new(refreshStub)
 			audit := new(fakeAuditSink)
@@ -92,7 +92,7 @@ func TestConnectorRefreshCoverageAndAuthorization(t *testing.T) {
 			call := toolCall(t, "request_connector_refresh", map[string]any{"connector_id": "scope"})
 			require.NotNil(t, rpcCtx(t, analystCtx(), h, call).Error)
 			result := rpcCtx(t, adminCtx(), h, call)
-			if kind == connector.TypeAWSOrg || kind == connector.TypeDemo {
+			if kind.IsOrg() || kind == connector.TypeDemo {
 				require.NotNil(t, result.Error)
 				require.Empty(t, q.requested)
 				return

@@ -54,6 +54,40 @@ const (
 	defaultOrgRegion      = "us-east-1"
 )
 
+const (
+	GCPKeyAuthMode                        = "auth_mode"
+	GCPKeyWIFAudience                     = "workload_identity_audience"
+	GCPKeySAImpersonationURL              = "service_account_impersonation_url"
+	GCPKeyImpersonateSA                   = "impersonate_service_account"
+	GCPKeyAWSRegion                       = "aws_region"
+	GCPKeyOIDCTokenFile                   = "oidc_token_file"
+	GCPKeySAJSON                          = "service_account_json"
+	GCPKeyQuotaProject                    = "quota_project"
+	GCPKeyExecuteSA                       = "execute_service_account"
+	GCPOrgKeyParent                       = "parent"
+	GCPOrgKeyIncludeFolders               = "include_folders"
+	GCPOrgKeyExcludeFolders               = "exclude_folders"
+	GCPOrgKeyIncludeProjects              = "include_projects"
+	GCPOrgKeyExcludeProjects              = "exclude_projects"
+	GCPOrgKeyExcludeProjectPatterns       = "exclude_project_patterns"
+	AzureKeyAuthMode                      = "auth_mode"
+	AzureKeyTenantID                      = "tenant_id"
+	AzureKeyClientID                      = "client_id"
+	AzureKeyClientSecret                  = "client_secret"
+	AzureKeyClientCertPEM                 = "client_certificate_pem"
+	AzureKeyClientCertPassword            = "client_certificate_password"
+	AzureKeyOIDCTokenFile                 = "oidc_token_file"
+	AzureKeyExecuteClientID               = "execute_client_id"
+	AzureKeyExecuteClientSecret           = "execute_client_secret"
+	AzureKeyExecuteClientCertPEM          = "execute_client_certificate_pem"
+	AzureKeyExecuteClientCertPassword     = "execute_client_certificate_password"
+	AzureTenantKeyManagementGroupID       = "management_group_id"
+	AzureTenantKeyIncludeSubscriptions    = "include_subscriptions"
+	AzureTenantKeyExcludeSubscriptions    = "exclude_subscriptions"
+	AzureTenantKeyIncludeManagementGroups = "include_management_groups"
+	AzureTenantKeyExcludeManagementGroups = "exclude_management_groups"
+)
+
 // childSecretKeys are the config keys a child must never store: they are the
 // org connector's to hold, and resolveChild supplies them in memory only.
 var childSecretKeys = []string{

@@ -126,9 +126,9 @@ func (w *EnqueueWorker) Work(ctx context.Context, _ *river.Job[EnqueueSyncsArgs]
 	enqueued, skippedBackoff := 0, 0
 	var probe []connector.Connector
 	for _, c := range conns {
-		// An aws_org connector has no collector: DiscoverAWSOrgsArgs is its
+		// An organization connector has no collector: discovery is its
 		// sync, and it syncs the org's children, which are listed here.
-		if c.Type == connector.TypeAWSOrg {
+		if c.Type.IsOrg() {
 			continue
 		}
 		if !isDueForSync(c, base, now) {

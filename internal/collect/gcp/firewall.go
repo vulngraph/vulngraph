@@ -100,7 +100,7 @@ func collectFirewalls(ctx context.Context, client firewallAPI, projectID string,
 
 // newFirewallClient builds a real Compute-backed firewallAPI via ADC.
 func newFirewallClient(ctx context.Context) (firewallAPI, error) {
-	svc, err := compute.NewService(ctx)
+	svc, err := compute.NewService(ctx, clientOptions(ctx)...)
 	if err != nil {
 		return nil, fmt.Errorf("newFirewallClient: %w", err)
 	}

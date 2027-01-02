@@ -223,7 +223,7 @@ func (h *Handler) TriggerSync(w http.ResponseWriter, r *http.Request) {
 	// An aws_org connector's "sync" is discovery, which one singleton job runs
 	// for every enabled org.
 	enqueue := func() error { return h.syncer.EnqueueSync(r.Context(), id) }
-	if c.Type == TypeAWSOrg {
+	if c.Type.IsOrg() {
 		enqueue = func() error { return h.syncer.EnqueueOrgDiscovery(r.Context()) }
 	}
 	if err := enqueue(); err != nil {

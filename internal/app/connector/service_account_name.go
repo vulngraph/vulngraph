@@ -13,16 +13,19 @@ import (
 // named by its id. An org child is never named by its connector name, which
 // discovery derives from the account id. A failed read is an error.
 func (s *Service) AccountName(ctx context.Context, c Connector) (string, error) {
-	if c.Type != TypeAWS {
+	if c.Type != TypeAWS && c.Type != TypeGCP && c.Type != TypeAzure {
 		return "", nil
 	}
 	orgID := c.Config[ChildKeyOrgConnectorID]
 	if orgID == "" {
-		return c.Name, nil
+		if c.Type == TypeAWS {
+			return c.Name, nil
+		}
+		return "", nil
 	}
 	// One row by its key: every child sync asks, and the org's whole account
 	// list is far larger than the one name it needs.
-	name, err := s.repo.OrgAccountName(ctx, orgID, c.Config["aws_account_id"])
+	name, err := s.repo.OrgAccountName(ctx, orgID, childAccountID(c.Type, c.Config))
 	if err != nil {
 		return "", fmt.Errorf("AccountName: %w", err)
 	}

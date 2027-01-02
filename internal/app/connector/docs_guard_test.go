@@ -14,6 +14,8 @@ import (
 var docNames = map[Type]string{
 	TypeAWS:             "AWS",
 	TypeAWSOrg:          "AWS",
+	TypeGCPOrg:          "GCP",
+	TypeAzureTenant:     "Azure",
 	TypeGCP:             "GCP",
 	TypeAzure:           "Azure",
 	TypeGitHub:          "GitHub",
@@ -58,8 +60,8 @@ func TestEveryConnectorTypeIsDocumented(t *testing.T) {
 		name, ok := docNames[typ]
 		require.Truef(t, ok, "connector type %q has no entry in docNames", typ)
 		require.Truef(t, typ.Valid(), "connector type %q is in the API spec but not accepted by Type.Valid", typ)
-		if typ == TypeAWSOrg {
-			// Organization onboarding has its own page; the README names AWS once.
+		if typ.IsOrg() && typ == TypeAWSOrg {
+			// AWS organization onboarding has its own page.
 			continue
 		}
 		require.Truef(t, strings.Contains(string(readme), name), "README.md does not mention %s (connector type %q)", name, typ)

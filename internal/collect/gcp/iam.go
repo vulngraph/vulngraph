@@ -536,21 +536,21 @@ func defaultIAMClient(ctx context.Context, cfg map[string]string) (iamAPI, strin
 	if projectID == "" {
 		return nil, "", fmt.Errorf("defaultIAMClient: project_id is required")
 	}
-	iamSvc, err := iam.NewService(ctx)
+	iamSvc, err := iam.NewService(ctx, clientOptions(ctx)...)
 	if err != nil {
 		return nil, "", fmt.Errorf("defaultIAMClient: iam: %w", err)
 	}
-	rmSvc, err := cloudresourcemanager.NewService(ctx)
+	rmSvc, err := cloudresourcemanager.NewService(ctx, clientOptions(ctx)...)
 	if err != nil {
 		return nil, "", fmt.Errorf("defaultIAMClient: resourcemanager: %w", err)
 	}
-	paSvc, err := policyanalyzer.NewService(ctx)
+	paSvc, err := policyanalyzer.NewService(ctx, clientOptions(ctx)...)
 	if err != nil {
 		return nil, "", fmt.Errorf("defaultIAMClient: policyanalyzer: %w", err)
 	}
 	// Folder policies are optional: a build failure here degrades inherited-role
 	// coverage to org+project rather than failing the sweep.
-	folderSvc, err := crmv2.NewService(ctx)
+	folderSvc, err := crmv2.NewService(ctx, clientOptions(ctx)...)
 	if err != nil {
 		log.FromContext(ctx).Warn().Err(err).
 			Msg("gcp folder IAM client unavailable — folder-granted roles not counted")

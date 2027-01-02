@@ -80,7 +80,7 @@ func collectFunctions(ctx context.Context, client functionsAPI, projectID string
 
 // newFunctionsClient builds a real Cloud Functions-backed client via ADC.
 func newFunctionsClient(ctx context.Context) (functionsAPI, error) {
-	svc, err := cloudfunctions.NewService(ctx)
+	svc, err := cloudfunctions.NewService(ctx, clientOptions(ctx)...)
 	if err != nil {
 		return nil, fmt.Errorf("newFunctionsClient: %w", err)
 	}

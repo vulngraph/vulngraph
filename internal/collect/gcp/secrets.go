@@ -79,7 +79,7 @@ func collectSecrets(ctx context.Context, client secretsAPI, projectID string, no
 
 // newSecretsClient builds a real Secret Manager-backed client via ADC.
 func newSecretsClient(ctx context.Context) (secretsAPI, error) {
-	svc, err := secretmanager.NewService(ctx)
+	svc, err := secretmanager.NewService(ctx, clientOptions(ctx)...)
 	if err != nil {
 		return nil, fmt.Errorf("newSecretsClient: %w", err)
 	}

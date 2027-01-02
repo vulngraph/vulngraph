@@ -171,10 +171,12 @@ sites:
   "internal/collect/aws/vminventory.go const gapOverPackageCap": {reason: unreviewed, proposed: true}
   "internal/collect/aws/waf_classic.go const classicLimit": {reason: unreviewed, proposed: true}
   "internal/collect/azure/entra.go slice sample s[:mfaSampleSize]": {reason: unreviewed, proposed: true}
+  "internal/collect/azure/org.go slice Org.Test ids[:10]": {reason: work}
   "internal/collect/gcp/artifactregistry_images.go slice collectRegistryImages images[:gcpImagesPerRepo]": {reason: unreviewed, proposed: true}
   "internal/collect/gcp/bigquery.go const bigQueryTableLimit": {reason: unreviewed, proposed: true}
   "internal/collect/gcp/fanout.go const fanOutLimit": {reason: unreviewed, proposed: true}
   "internal/collect/gcp/kms.go const rotationLimit": {reason: unreviewed, proposed: true}
+  "internal/collect/gcp/org.go slice Org.Test ids[:10]": {reason: work}
   "internal/collect/gcp/osconfig.go const gapOverPackageCap": {reason: unreviewed, proposed: true}
   "internal/collect/github/ghas.go const skipRateLimit": {reason: work, proposed: true}
   "internal/collect/github/image_harvest.go slice projectDeclaredImageBuilds images[:harvestMaxImagesPerRepo]": {reason: unreviewed, proposed: true}

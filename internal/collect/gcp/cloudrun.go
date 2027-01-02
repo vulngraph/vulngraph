@@ -246,7 +246,7 @@ func invokerPublic(ctx context.Context, client cloudRunAPI, projectID string, s 
 
 // newCloudRunClient builds a real Cloud Run-backed client via ADC.
 func newCloudRunClient(ctx context.Context) (cloudRunAPI, error) {
-	svc, err := run.NewService(ctx)
+	svc, err := run.NewService(ctx, clientOptions(ctx)...)
 	if err != nil {
 		return nil, fmt.Errorf("newCloudRunClient: %w", err)
 	}

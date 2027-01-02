@@ -164,11 +164,11 @@ func subnetMetadata(s *compute.Subnetwork) map[string]string {
 
 // newNetworkClient builds the real Compute + Cloud DNS networkAPI via ADC.
 func newNetworkClient(ctx context.Context) (networkAPI, error) {
-	svc, err := compute.NewService(ctx)
+	svc, err := compute.NewService(ctx, clientOptions(ctx)...)
 	if err != nil {
 		return nil, fmt.Errorf("newNetworkClient: %w", err)
 	}
-	dnsSvc, err := dns.NewService(ctx)
+	dnsSvc, err := dns.NewService(ctx, clientOptions(ctx)...)
 	if err != nil {
 		return nil, fmt.Errorf("newNetworkClient: %w", err)
 	}

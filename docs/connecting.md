@@ -12,8 +12,10 @@ You create connectors under **Settings → Connectors → Add connector**, then 
 |---|---|---|
 | AWS | The identity Vulngraph runs as (EKS Pod Identity, IRSA or an instance role) assumes a read-only role in each account | Static access keys on the connector |
 | AWS Organization | One StackSet puts a read-only role in every account ([guide](onboarding-aws-org.md)) | Access key for the hub, stored once |
-| GCP | Workload Identity: the pod runs as a Google service account | None needed |
-| Azure | Azure Workload Identity | Service principal client secret |
+| GCP (`gcp`) | `ambient`, `workload_identity_aws`, or `workload_identity_oidc` | `service_account_json` |
+| GCP organization (`gcp_org`) | The same GCP auth modes, applied to discovered projects ([guide](onboarding-gcp-org.md)) | `service_account_json` stored on the parent |
+| Azure (`azure`) | `ambient` or `workload_identity_oidc` | `client_secret` or `client_certificate` |
+| Azure tenant (`azure_tenant`) | The same Azure auth modes, applied to discovered subscriptions ([guide](onboarding-azure-tenant.md)) | `client_secret` or `client_certificate` stored on the parent |
 | GitHub | A GitHub App (always a stored private key) | |
 | Okta | A read-only API token (always stored) | |
 | Google Workspace | A service-account key with domain-wide delegation (always stored) | |
@@ -436,10 +438,16 @@ and the non-HTTP `ssh`, `rdp`, `tcp`, `smb`, `bastion` and `socks-proxy` service
 1. **Grant the collector service account** `roles/viewer` and `roles/iam.securityReviewer` on each target
    project, or once on the folder or organization above them. The full call map, a narrower custom role and the
    optional organization-level role are in [`iam/gcp-cspm-permissions.md`](iam/gcp-cspm-permissions.md).
-2. **Bind Workload Identity** as in [Cloud auth: OIDC](../deploy/README.md#cloud-auth-oidc), so the pod runs as
-   that service account.
-3. **Create the connector.** Provider **gcp**, with `project_id` set to the project to scan. One connector per
-   project.
+2. **Choose `auth_mode`.** `ambient` (also the default when omitted) uses application default credentials,
+   including GKE Workload Identity. `workload_identity_aws` exchanges the AWS runtime identity;
+   `workload_identity_oidc` exchanges a projected Kubernetes token. Both require `workload_identity_audience`
+   and can use `service_account_impersonation_url` or `impersonate_service_account`. Set `aws_region` for AWS
+   federation or `oidc_token_file` for OIDC when needed. `service_account_json` uses the supplied service-account
+   JSON key as a fallback. `impersonate_service_account` can also be used with ambient credentials or the JSON key.
+3. **Create the connector.** Provider **gcp**, with `project_id` set to the project to scan. Optional
+   `quota_project` selects the quota project; `execute_service_account` names a separate execution identity.
+   For discovery of projects under an organization or folder, use **gcp_org** and
+   [GCP organization onboarding](onboarding-gcp-org.md).
 
 ## Azure
 
@@ -447,9 +455,15 @@ and the non-HTTP `ssh`, `rdp`, `tcp`, `smb`, `bastion` and `socks-proxy` service
    Entra ID checks. [`iam/azure-permissions.md`](iam/azure-permissions.md) lists every call and what is
    unknown without each grant. Do not grant `Contributor` or any write role. Optional, off by default:
    [VM disk scanning](iam/disk-scan-azure.md).
-2. **Choose the identity.** Workload Identity needs only `subscription_id`. A service principal also needs
-   `tenant_id`, `client_id` and `client_secret`; give the secret an expiry.
-3. **Create the connector.** Provider **azure**, with those fields.
+2. **Choose `auth_mode`.** `ambient` uses the default Azure credential chain (including AKS workload
+   identity and VM managed identity). `client_secret` needs `tenant_id`, `client_id` and `client_secret`;
+   `client_certificate` needs `tenant_id`, `client_id`, `client_certificate_pem` and, if encrypted,
+   `client_certificate_password`. `workload_identity_oidc` needs `tenant_id`, `client_id` and a projected
+   token; set `oidc_token_file` when it is not at the default Kubernetes service-account path. When
+   `auth_mode` is omitted, configured certificate or secret credentials are selected before ambient.
+3. **Create the connector.** Provider **azure**, with `subscription_id` and the chosen identity fields.
+   `execute_client_id` and `execute_client_secret` optionally name a separate execution identity. For
+   subscription discovery, use **azure_tenant** and [Azure tenant onboarding](onboarding-azure-tenant.md).
 
 ## GitHub
 

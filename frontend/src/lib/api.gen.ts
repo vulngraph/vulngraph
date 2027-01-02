@@ -2537,7 +2537,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** An aws_org connector's discovered accounts, what discovery did with each, and the health of each account's child connector. */
+        /** Discovered accounts for aws_org, projects for gcp_org, or subscriptions for azure_tenant, with each child connector's status and health. */
         get: operations["listOrgAccounts"];
         put?: never;
         post?: never;
@@ -2556,7 +2556,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Test a connector's live connection (admin only). aws_org: hub credential, organization listing via the management role, and member-role assumption in a sample of active accounts. kubernetes in eks mode: the AWS identity, eks:DescribeCluster, the API server's TLS against the cluster CA and its OIDC issuer against DescribeCluster's, and a namespace listing with the kube-system UID. Each step names its likely cause on failure. Any other connector is 400. */
+        /** Test a connector's live connection (admin only). aws_org: hub credential, organization listing via the management role, and member-role assumption in a sample of active accounts. gcp_org and azure_tenant test the identity, listing and a sample of member reads. kubernetes in eks mode: the AWS identity, eks:DescribeCluster, the API server's TLS against the cluster CA and its OIDC issuer against DescribeCluster's, and a namespace listing with the kube-system UID. Each step names its likely cause on failure. Any other connector is 400. */
         post: operations["testConnector"];
         delete?: never;
         options?: never;
@@ -7045,7 +7045,7 @@ export interface components {
             caveat: string;
         };
         /** @enum {string} */
-        ConnectorType: "aws" | "aws_org" | "gcp" | "github" | "kubernetes" | "okta" | "google_workspace" | "azure" | "cloudflare" | "oci" | "demo";
+        ConnectorType: "aws" | "aws_org" | "gcp" | "gcp_org" | "github" | "kubernetes" | "okta" | "google_workspace" | "azure" | "azure_tenant" | "cloudflare" | "oci" | "demo";
         /**
          * @description interrupted: a worker shutdown (a deploy or restart) cut the last sync off. last_success_at does not move, and a second interruption in a row is stored as error, so a sync that never gets to finish surfaces.
          * @enum {string}
@@ -12351,7 +12351,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Discovered accounts. */
+            /** @description Discovered accounts, projects, or subscriptions. */
             200: {
                 headers: {
                     [name: string]: unknown;

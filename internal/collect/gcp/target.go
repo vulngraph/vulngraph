@@ -35,7 +35,7 @@ func targetIdents(ctx context.Context) []string {
 // can read it, on the context. Error messages name the project by number.
 func resolveTarget(ctx context.Context, projectID string) context.Context {
 	idents := []string{projectID}
-	if rm, err := cloudresourcemanager.NewService(ctx); err == nil {
+	if rm, err := cloudresourcemanager.NewService(ctx, clientOptions(ctx)...); err == nil {
 		if p, err := rm.Projects.Get(projectID).Context(ctx).Do(); err == nil {
 			idents = append(idents, strconv.FormatInt(p.ProjectNumber, 10))
 		} else {

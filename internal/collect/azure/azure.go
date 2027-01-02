@@ -23,7 +23,7 @@ import (
 )
 
 // Collector implements collect.Collector for Azure.
-type Collector struct{}
+type Collector struct{ tenantCache tenantCache }
 
 func New() *Collector { return &Collector{} }
 
@@ -196,7 +196,7 @@ func (c *Collector) collectAll(ctx context.Context, cfg map[string]string) (coll
 	// ID cannot be resolved, which appendOrLog reports as a partial sweep.
 	var facts entraFacts
 	appendOrLog(ctx, &result, "entra tenant", func() ([]asset.Asset, []asset.Edge, error) {
-		tenant, f, err := collectTenant(ctx, cred, cfg, subscriptionID, now)
+		tenant, f, err := c.cachedTenant(ctx, cred, cfg, subscriptionID, now)
 		if err != nil {
 			return nil, nil, err
 		}

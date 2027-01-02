@@ -48,7 +48,7 @@ func (h *Handler) OrgAccounts(w http.ResponseWriter, r *http.Request) {
 		errs.WriteHTTPError(w, errs.NotFound("connector not found"))
 		return
 	case errors.Is(err, ErrNotOrgConnector):
-		errs.WriteHTTPError(w, errs.InvalidInput("connector is not an aws_org connector"))
+		errs.WriteHTTPError(w, errs.InvalidInput("connector is not an organization connector"))
 		return
 	case err != nil:
 		log.FromContext(r.Context()).Error().Err(err).Msg("list org accounts failed")
@@ -151,7 +151,7 @@ func (h *Handler) TestConnection(w http.ResponseWriter, r *http.Request) {
 		errs.WriteHTTPError(w, errs.NotFound("connector not found"))
 		return
 	case errors.Is(err, ErrNotOrgConnector):
-		errs.WriteHTTPError(w, errs.InvalidInput("connection tests are available for aws_org connectors and kubernetes connectors in eks mode"))
+		errs.WriteHTTPError(w, errs.InvalidInput("connection tests are available for organization connectors and kubernetes connectors in eks mode"))
 		return
 	case err != nil:
 		log.FromContext(r.Context()).Error().Err(err).Msg("org connection test failed")

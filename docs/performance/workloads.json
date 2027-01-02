@@ -1905,6 +1905,7 @@
         "module:internal/collect/azure/auth.go",
         "module:internal/collect/azure/azure.go",
         "module:internal/collect/azure/helpers.go",
+        "module:internal/collect/azure/org.go",
         "module:internal/collect/azure/restclient.go"
       ],
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
@@ -2374,8 +2375,10 @@
       "entries": [
         "collection:internal/collect/gcp:Collect",
         "collector:TypeGCP",
+        "module:internal/collect/gcp/auth.go",
         "module:internal/collect/gcp/fanout.go",
         "module:internal/collect/gcp/gcp.go",
+        "module:internal/collect/gcp/org.go",
         "module:internal/collect/gcp/target.go"
       ],
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
@@ -4098,6 +4101,7 @@
         "module:internal/scanner/imagevuln/imagesource.go",
         "module:internal/scanner/imagevuln/commit.go",
         "module:internal/scanner/imagevuln/ecr.go",
+        "module:internal/scanner/imagevuln/gar.go",
         "module:internal/scanner/imagevuln/execset.go",
         "module:internal/scanner/imagevuln/extract_cache.go",
         "module:internal/scanner/imagevuln/imagevuln.go",
@@ -5565,11 +5569,13 @@
         "module:cmd/graph/alert_adapters.go",
         "module:cmd/graph/aws_org_wire.go",
         "module:cmd/graph/bypass_auth.go",
+        "module:cmd/graph/cloud_org_wire.go",
         "module:cmd/graph/collect_registry.go",
         "module:cmd/graph/connector_names.go",
         "module:cmd/graph/decision_execution_wire.go",
         "module:cmd/graph/decision_notifiers.go",
         "module:cmd/graph/demo.go",
+        "module:cmd/graph/gar_tokens.go",
         "module:cmd/graph/diskscan_aws.go",
         "module:cmd/graph/diskscan_cloud.go",
         "module:cmd/graph/diskscan_demo.go",
@@ -7160,7 +7166,8 @@
         "migration:migrations/postgres/00076_reasoning_cache_queue_priority.sql",
         "migration:migrations/postgres/00077_intel_feed_state.sql",
         "migration:migrations/postgres/00078_image_extracted_inventories.sql",
-        "migration:migrations/postgres/00079_note_anchor_unobserved.sql"
+        "migration:migrations/postgres/00079_note_anchor_unobserved.sql",
+        "migration:migrations/postgres/00080_gcp_azure_org_connectors.sql"
       ],
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
     },
@@ -7312,6 +7319,7 @@
         "module:internal/app/connector/service_environment.go",
         "module:internal/app/connector/service_eks_discovery.go",
         "module:internal/app/connector/service_org.go",
+        "module:internal/app/connector/service_org_cloud.go",
         "module:internal/app/connector/service_regions.go",
         "module:internal/app/connector/service_retirement.go"
       ],

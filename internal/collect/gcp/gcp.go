@@ -1,8 +1,5 @@
 // Package gcp collects Compute Engine inventory from a GCP project. Instances
-// become assets; their network attachment becomes a "runs_in" edge to the
-// network. Authentication is OIDC-only via Application Default Credentials —
-// the pod's Workload-Identity service account in GKE, gcloud ADC in
-// local dev; no key is stored on the connector.
+// become assets; their network attachment becomes a "runs_in" edge to the network.
 package gcp
 
 import (
@@ -136,6 +133,13 @@ func New(advisory distro.Sources) *Collector {
 
 // Collect lists instances in the project and maps them to assets + edges.
 func (c *Collector) Collect(ctx context.Context, cfg map[string]string) (collect.Result, error) {
+	if cfg["auth_mode"] != "" || cfg["quota_project"] != "" || cfg["impersonate_service_account"] != "" || cfg["service_account_json"] != "" {
+		opts, err := ClientOptions(ctx, cfg)
+		if err != nil {
+			return collect.Result{}, fmt.Errorf("Collect: %w", err)
+		}
+		ctx = withClientOptions(ctx, opts)
+	}
 	client, projectID, err := c.newClient(ctx, cfg)
 	if err != nil {
 		return collect.Result{}, fmt.Errorf("Collect: %w", err)
@@ -237,7 +241,7 @@ func (c *Collector) Collect(ctx context.Context, cfg map[string]string) (collect
 
 	// SSL certificates attached to load balancers (both managed and self-managed)
 	// and public images / disk snapshots (data-exfil parity with AWS).
-	gcpSvc, svcErr := compute.NewService(ctx)
+	gcpSvc, svcErr := compute.NewService(ctx, clientOptions(ctx)...)
 	bestEffort(ctx, &result, "gcp ssl certificate", func() error {
 		if svcErr != nil {
 			return svcErr
@@ -539,17 +543,13 @@ func boolStr(b bool) string {
 	return "false"
 }
 
-// defaultClient builds a real Compute client. Authentication is OIDC-only:
-// the client uses Application Default Credentials — on GKE that is
-// the pod's Workload-Identity service account, and in local dev it is the
-// developer's gcloud ADC. The connector stores only the target project_id, never
-// a key. Cross-project reads rely on the workload SA holding IAM on project_id.
+// defaultClient builds a Compute client using the collection credential options.
 func defaultClient(ctx context.Context, cfg map[string]string) (computeAPI, string, error) {
 	projectID := cfg["project_id"]
 	if projectID == "" {
 		return nil, "", fmt.Errorf("defaultClient: project_id is required")
 	}
-	svc, err := compute.NewService(ctx)
+	svc, err := compute.NewService(ctx, clientOptions(ctx)...)
 	if err != nil {
 		return nil, "", fmt.Errorf("defaultClient: %w", err)
 	}

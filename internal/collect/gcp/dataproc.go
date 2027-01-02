@@ -68,11 +68,11 @@ func collectDataproc(ctx context.Context, client dataprocAPI, projectID string, 
 
 // newDataprocClient builds the real dataprocAPI via ADC.
 func newDataprocClient(ctx context.Context) (dataprocAPI, error) {
-	c, err := compute.NewService(ctx)
+	c, err := compute.NewService(ctx, clientOptions(ctx)...)
 	if err != nil {
 		return nil, fmt.Errorf("newDataprocClient: %w", err)
 	}
-	d, err := dataproc.NewService(ctx)
+	d, err := dataproc.NewService(ctx, clientOptions(ctx)...)
 	if err != nil {
 		return nil, fmt.Errorf("newDataprocClient: %w", err)
 	}

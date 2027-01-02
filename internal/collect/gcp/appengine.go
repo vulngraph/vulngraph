@@ -80,7 +80,7 @@ func httpAllowedVersions(s *appengine.Service, versions []*appengine.Version) []
 
 // newAppEngineClient builds the real appEngineAPI via ADC.
 func newAppEngineClient(ctx context.Context) (appEngineAPI, error) {
-	svc, err := appengine.NewService(ctx)
+	svc, err := appengine.NewService(ctx, clientOptions(ctx)...)
 	if err != nil {
 		return nil, fmt.Errorf("newAppEngineClient: %w", err)
 	}

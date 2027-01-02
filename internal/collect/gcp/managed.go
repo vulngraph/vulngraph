@@ -90,7 +90,7 @@ func collectManaged(ctx context.Context, projectID string, now time.Time, result
 	// External Forwarding Rules are GCP cloud load balancer VIPs — each is a
 	// direct internet entry point.
 	bestEffort(ctx, result, "gcp forwardingrules", func() error {
-		svc, err := compute.NewService(ctx)
+		svc, err := compute.NewService(ctx, clientOptions(ctx)...)
 		if err != nil {
 			return err
 		}

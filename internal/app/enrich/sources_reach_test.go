@@ -35,6 +35,24 @@ func reachNetworkFinding() finding.Finding {
 	return finding.Finding{ResourceID: "i-abc", ResourceType: "ec2_instance", CheckID: "ec2-imdsv1-enabled", Type: "misconfiguration"}
 }
 
+func TestInternetReachBaseImage(t *testing.T) {
+	for _, check := range []string{"container-image-os-end-of-life", "base-image-root-cause"} {
+		f := finding.Finding{Source: "base_image", ResourceType: "container_image", ResourceID: "image/a", CheckID: check}
+		factor, ok, err := (InternetReach{Reach: fakeReach{hops: 1, ok: true}}).Evaluate(context.Background(), f)
+		require.NoError(t, err)
+		require.True(t, ok)
+		require.Equal(t, 14, factor.Points)
+		_, ok, err = (InternetReach{Reach: fakeReach{hops: reachNone, ok: true}, Exposure: fakeTier{tier: asset.PublicAccessNone}}).Evaluate(seeded(f), f)
+		require.NoError(t, err)
+		require.False(t, ok, "an image's own unreachable state cannot establish workload absence")
+		f.Metadata = map[string]string{asset.MetaWorkloadExposed: "true"}
+		factor, ok, err = (InternetReach{}).Evaluate(context.Background(), f)
+		require.NoError(t, err)
+		require.True(t, ok)
+		require.Equal(t, 14, factor.Points)
+	}
+}
+
 func TestInternetReach(t *testing.T) {
 	ctx := context.Background()
 	tests := []struct {

@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/vulngraph/vulngraph/internal/app/asset"
+	"github.com/vulngraph/vulngraph/internal/app/enrich"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
 	"github.com/vulngraph/vulngraph/internal/app/respond"
 )
@@ -44,6 +45,31 @@ func imageContext(f finding.Finding, loc asset.Locations, exposure map[string]as
 	}
 }
 
+func TestWhereBaseImageUnmeasuredReachIsUnknown(t *testing.T) {
+	f := imageFinding()
+	f.Source = baseImageSource
+	f.Metadata = map[string]string{}
+	w := buildWhere(imageContext(f, runningImage("wl-a"), tiers(asset.PublicAccessNone, "wl-a")), false)
+	require.Equal(t, WhereUnknown, w.Exposure.State, w.Exposure.Text)
+}
+
+func TestWhereBaseImageModeledReachOverridesNone(t *testing.T) {
+	f := imageFinding()
+	f.Source = baseImageSource
+	f.Metadata = map[string]string{asset.MetaWorkloadExposed: "false"}
+	fc := imageContext(f, runningImage("wl-a"), tiers(asset.PublicAccessNone, "wl-a"))
+	fc.Factors = []enrich.Factor{{Source: "internet_reach", Points: 14}}
+	require.Equal(t, WhereYes, buildWhere(fc, false).Exposure.State)
+	fc.Factors = nil
+	fc.Exposure.EdgeKnown = true
+	fc.Exposure.EdgeTier = respond.ExposureModeledPath
+	require.Equal(t, WhereYes, buildWhere(fc, false).Exposure.State)
+	fc.Exposure.EdgeKnown = false
+	require.Equal(t, WhereUnknown, buildWhere(fc, false).Exposure.State, "legacy direct-only negative is not a reach measurement")
+	fc.Finding.Metadata[asset.MetaWorkloadReachMeasured] = "true"
+	require.Equal(t, WhereNo, buildWhere(fc, false).Exposure.State)
+}
+
 func tiers(tier string, ids ...string) map[string]asset.ExposureAssessment {
 	out := map[string]asset.ExposureAssessment{}
 	for _, id := range ids {
@@ -67,7 +93,7 @@ func TestWhere_ImageExposureIsItsWorkloads(t *testing.T) {
 		{"a possible runner", imageContext(imageFinding(), runningImage("wl-a"), tiers(asset.PublicAccessPossible, "wl-a")),
 			WherePossible, "no path is confirmed"},
 		{"every runner graded none", imageContext(imageFinding(), runningImage("wl-a", "wl-b"), tiers(asset.PublicAccessNone, "wl-a", "wl-b")),
-			WhereNo, "no workload running it is internet-exposed"},
+			WhereUnknown, "a modeled internet path to the workloads has not been ruled out"},
 		{"a runner not swept", imageContext(imageFinding(), runningImage("wl-a"),
 			map[string]asset.ExposureAssessment{"wl-a": {Tier: asset.ExposureTierUnknown, Why: asset.ExposureUnknownNoSweep}}),
 			WhereUnknown, "no recent correlation sweep has evaluated it"},
@@ -76,7 +102,7 @@ func TestWhere_ImageExposureIsItsWorkloads(t *testing.T) {
 		{"no runner", imageContext(imageFinding(), runningImage(), map[string]asset.ExposureAssessment{}),
 			WhereUnknown, "no workload is known to run it"},
 		{"group with confirmed direct exposure", imageContext(baseImageFinding("2"), runningImage("wl-a"), tiers(asset.PublicAccessNone, "wl-a")),
-			WhereYes, "2 of the 5 workloads running an image on this base are directly internet-exposed (confirmed)"},
+			WhereYes, "at least 2 of the 5 workloads running an image on this base have a direct or modeled internet path"},
 		{"group none direct, own runner possible", imageContext(baseImageFinding("0"), runningImage("wl-a"), tiers(asset.PublicAccessPossible, "wl-a")),
 			WherePossible, "no path is confirmed"},
 		{"group none direct is not none", imageContext(baseImageFinding("0"), runningImage("wl-a"), tiers(asset.PublicAccessNone, "wl-a")),

@@ -356,7 +356,8 @@ type Deps struct {
 	EnrichCacheInvalidator EnrichCacheInvalidator
 	// GraphContext supplies graph-derived inputs (IsExposed, PrivescBucket) for
 	// the enrichment fingerprint. Nil disables graph context in fingerprint.
-	GraphContext GraphContextProvider
+	GraphContext   GraphContextProvider
+	BaseImageReach enrich.ReachProvider
 	// EngineRefresh keeps this process's graph current (engineRefreshLoop) and
 	// serves a tracked refresh's graph stage. Nil: this process holds no graph.
 	EngineRefresh *EngineRefresher
@@ -556,7 +557,7 @@ func registerRealWorkers(workers *river.Workers, pool *pgxpool.Pool, deps Deps) 
 	river.AddWorker(workers, &VMVulnWorker{assets: deps.Assets, findings: deps.Findings, deletions: depReaders.deletions, rekey: rekey})
 	river.AddWorker(workers, &BaseImageWorker{
 		assets: deps.Assets, findings: deps.Findings,
-		catalogue: deps.BaseImageCatalogue, metrics: deps.Metrics, deletions: depReaders.deletions,
+		catalogue: deps.BaseImageCatalogue, metrics: deps.Metrics, deletions: depReaders.deletions, reach: deps.BaseImageReach,
 	})
 	river.AddWorker(workers, &MalFeedWorker{querier: deps.MalFeed, assets: deps.Assets, findings: deps.Findings, pool: pool, metrics: deps.Metrics})
 	river.AddWorker(workers, &DistroAdvisoryWorker{fetcher: deps.DistroAdvisories, sources: deps.DistroAdvisorySources, assets: deps.Assets, findings: deps.Findings, departures: depReaders, rekey: rekey})

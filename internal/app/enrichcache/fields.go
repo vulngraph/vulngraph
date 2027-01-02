@@ -164,7 +164,7 @@ var Fields = []FieldLogic{
 		Field:    FieldScore,
 		Columns:  []string{"score", "score_band"},
 		Baseline: true,
-		Bumps:    []Bump{{Version: 1, Scope: baselineScope, Why: baselineWhy}, {Version: 2, Scope: workflowRiskScope, Why: "workflow and GitHub OIDC risk floors"}},
+		Bumps:    []Bump{{Version: 1, Scope: baselineScope, Why: baselineWhy}, {Version: 2, Scope: workflowRiskScope, Why: "workflow and GitHub OIDC risk floors"}, {Version: 3, Scope: Scope{Sources: []string{"base_image"}}, Why: "modeled reach for base image findings"}},
 	},
 	{
 		Field:     FieldRouting,

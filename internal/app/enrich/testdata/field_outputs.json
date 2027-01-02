@@ -5,10 +5,11 @@
       "dependents": 1,
       "must_fix": 2,
       "safety": 1,
-      "score": 2
+      "score": 3
     },
     "outputs": {
       "base-image": "36 monitor \"routine\" \"no exploitability evidence (no KEV, no privilege-escalation path)\" \"risky\" []",
+      "base-image-reachable": "50 pipeline \"routine\" \"no exploitability evidence (no KEV, no privilege-escalation path)\" \"caution\" []",
       "ci-access": "38 monitor \"routine\" \"no exploitability evidence (no KEV, no privilege-escalation path)\" \"risky\" []",
       "code": "50 pipeline \"contained\" \"code is deployed but not to any internet-reachable workload — internal/lateral risk only\" \"caution\" []",
       "cspm-exposure": "36 monitor \"routine\" \"no exploitability evidence (no KEV, no privilege-escalation path)\" \"caution\" []",
@@ -39,9 +40,9 @@
       "versions": {
         "consistency": 1,
         "dependents": 1,
-        "must_fix": 1,
+        "must_fix": 2,
         "safety": 1,
-        "score": 1
+        "score": 2
       },
       "outputs": {
         "base-image": "36 monitor \"routine\" \"no exploitability evidence (no KEV, no privilege-escalation path)\" \"risky\" []",
@@ -62,12 +63,14 @@
         "no-resource": "10 monitor \"\" \"unknown: the finding names no resource, so nothing about its reach can be read\" \"\" []",
         "not-in-inventory": "24 monitor \"contained\" \"no internet-reachable attack path — internal/lateral risk only\" \"caution\" []",
         "nuclei": "61 high \"routine\" \"no exploitability evidence (no KEV, no privilege-escalation path)\" \"caution\" []",
+        "oidc-wildcard": "61 high \"elevated\" \"GitHub OIDC trust allows multiple repositories into a privileged role\" \"risky\" []",
         "scc": "61 high \"elevated\" \"active-threat detection (gcp_scc) — behavioral evidence of activity on this resource, short of the compromise families that page\" \"risky\" []",
         "supply-chain": "51 pipeline \"routine\" \"runs only on inventoried VMs — urgency is carried by its per-fleet vm_vuln findings (2 instances), which weigh each host's own reachability\" \"\" []",
         "supply-chain-coverage": "14 monitor \"routine\" \"no exploitability evidence (no KEV, no privilege-escalation path)\" \"caution\" []",
         "supply-chain-image": "36 monitor \"elevated\" \"vulnerable image runs on a workload with a modeled internet path\" \"risky\" []",
         "supply-chain-kev": "91 page \"routine\" \"runs only on inventoried VMs — urgency is carried by its per-fleet vm_vuln findings (2 instances), which weigh each host's own reachability\" \"\" []",
-        "vm-vuln": "49 monitor \"routine\" \"no exploitability evidence (no KEV, no privilege-escalation path)\" \"caution\" []"
+        "vm-vuln": "49 monitor \"routine\" \"no exploitability evidence (no KEV, no privilege-escalation path)\" \"caution\" []",
+        "workflow-rce": "81 page \"must_fix\" \"public non-fork workflow has a privileged credential path\" \"caution\" []"
       }
     }
   },
@@ -77,6 +80,7 @@
     },
     "outputs": {
       "base-image": "1 floor",
+      "base-image-reachable": "0 ",
       "ci-access": "1 exact",
       "code": "0 ",
       "cspm-exposure": "0 ",
@@ -110,6 +114,7 @@
     },
     "outputs": {
       "base-image": "\"routine\" \"no exploitability evidence (no KEV, no privilege-escalation path)\"",
+      "base-image-reachable": "\"routine\" \"no exploitability evidence (no KEV, no privilege-escalation path)\"",
       "ci-access": "\"routine\" \"no exploitability evidence (no KEV, no privilege-escalation path)\"",
       "code": "\"contained\" \"code is deployed but not to any internet-reachable workload — internal/lateral risk only\"",
       "cspm-exposure": "\"routine\" \"no exploitability evidence (no KEV, no privilege-escalation path)\"",
@@ -175,6 +180,7 @@
     },
     "outputs": {
       "base-image": "\"risky\" unused=false fix=\"\"",
+      "base-image-reachable": "\"caution\" unused=false fix=\"\"",
       "ci-access": "\"risky\" unused=false fix=\"console:1\"",
       "code": "\"caution\" unused=false fix=\"\"",
       "cspm-exposure": "\"caution\" unused=false fix=\"console:1\"",
@@ -204,10 +210,11 @@
   },
   "score": {
     "versions": {
-      "score": 2
+      "score": 3
     },
     "outputs": {
       "base-image": "36 monitor [base_severity:30 blast_radius:4 cross_cluster:2 team_history:0]",
+      "base-image-reachable": "50 pipeline [base_severity:30 blast_radius:4 cross_cluster:2 internet_reach:14 team_history:0]",
       "ci-access": "38 monitor [base_severity:18 blast_radius:4 cross_cluster:2 identity_hygiene:6 team_history:8]",
       "code": "50 pipeline [base_severity:30 blast_radius:0 cross_cluster:2 signal_floor:0 team_history:0]",
       "cspm-exposure": "36 monitor [base_severity:30 blast_radius:4 cross_cluster:2 team_history:0]",
@@ -236,7 +243,7 @@
     },
     "previous": {
       "versions": {
-        "score": 1
+        "score": 2
       },
       "outputs": {
         "base-image": "36 monitor [base_severity:30 blast_radius:4 cross_cluster:2 team_history:0]",
@@ -257,12 +264,14 @@
         "no-resource": "10 monitor [base_severity:8 cross_cluster:2 team_history:0]",
         "not-in-inventory": "24 monitor [base_severity:18 blast_radius:4 cross_cluster:2 team_history:0]",
         "nuclei": "61 high [base_severity:40 blast_radius:4 cross_cluster:2 signal_floor:0 team_history:0]",
+        "oidc-wildcard": "61 high [base_severity:30 blast_radius:4 cross_cluster:2 identity_hygiene:6 team_history:8 workflow_risk:0]",
         "scc": "61 high [base_severity:30 blast_radius:4 cross_cluster:2 identity_hygiene:6 team_history:8 threat_floor:0]",
         "supply-chain": "51 pipeline [base_severity:30 blast_radius:4 cross_cluster:2 epss:15 team_history:0]",
         "supply-chain-coverage": "14 monitor [base_severity:8 blast_radius:4 cross_cluster:2 team_history:0]",
         "supply-chain-image": "36 monitor [base_severity:30 blast_radius:4 cross_cluster:2 team_history:0]",
         "supply-chain-kev": "91 page [base_severity:40 blast_radius:4 cross_cluster:2 epss:15 kev:30 team_history:0]",
-        "vm-vuln": "49 monitor [base_severity:18 blast_radius:4 cross_cluster:2 epss:15 internet_reach:10 team_history:0]"
+        "vm-vuln": "49 monitor [base_severity:18 blast_radius:4 cross_cluster:2 epss:15 internet_reach:10 team_history:0]",
+        "workflow-rce": "81 page [base_severity:30 blast_radius:4 cross_cluster:2 team_history:0 workflow_risk:0]"
       }
     }
   }

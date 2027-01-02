@@ -87,6 +87,77 @@ func runsImage(workload, img string) asset.Edge {
 	return asset.Edge{SrcID: workload, SrcType: "k8s_pod", DstID: img, DstType: "container_image", EdgeType: "runs_image"}
 }
 
+func TestBaseImageExposureWithoutReachIsUnknown(t *testing.T) {
+	inv, _ := baseFixture()
+	w := &BaseImageWorker{assets: inv}
+	run, err := w.load(context.Background())
+	require.NoError(t, err)
+	md := withBaseMetadata(run.byID["image/sha256:b"]).Metadata
+	require.NotEqual(t, "false", md[asset.MetaWorkloadExposed])
+}
+
+type baseTestReach map[string]struct {
+	hops  int
+	known bool
+	err   error
+}
+
+func (r baseTestReach) InternetHops(_ context.Context, id string) (int, bool, error) {
+	v := r[id]
+	return v.hops, v.known, v.err
+}
+
+func TestBaseImageExposureReach(t *testing.T) {
+	tests := []struct {
+		name  string
+		reach baseTestReach
+		want  string
+	}{
+		{"modeled path", baseTestReach{"wl-a": {1, true, nil}}, "true"},
+		{"unreachable", baseTestReach{"wl-a": {-1, true, nil}}, "false"},
+		{"unmeasured", baseTestReach{"wl-a": {0, false, nil}}, ""},
+		{"failure", baseTestReach{"wl-a": {0, true, errors.New("unavailable")}}, ""},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			r := &runningImage{img: liveImage("image/a"), workloads: []string{"wl-a"}}
+			w := BaseImageWorker{assets: &fakeBaseInventory{}, reach: tc.reach}
+			require.NoError(t, w.attachExposure(context.Background(), []*runningImage{r}))
+			require.Equal(t, tc.want, withBaseMetadata(r).Metadata[asset.MetaWorkloadExposed])
+		})
+	}
+	r := &runningImage{img: liveImage("image/a"), workloads: []string{"wl-a", "wl-b"}}
+	w := BaseImageWorker{assets: &fakeBaseInventory{}, reach: baseTestReach{"wl-a": {-1, true, nil}}}
+	require.NoError(t, w.attachExposure(context.Background(), []*runningImage{r}))
+	require.Empty(t, withBaseMetadata(r).Metadata[asset.MetaWorkloadExposed])
+	w.reach = baseTestReach{"wl-a": {1, true, nil}}
+	require.NoError(t, w.attachExposure(context.Background(), []*runningImage{r}))
+	require.Equal(t, "true", withBaseMetadata(r).Metadata[asset.MetaWorkloadExposed])
+}
+
+func TestBaseImageWorkerGradesModeledReach(t *testing.T) {
+	inv, fs := baseFixture()
+	w := &BaseImageWorker{assets: inv, findings: fs, catalogue: imagevuln.DefaultCatalogue(),
+		reach: baseTestReach{"pod-b": {1, true, nil}}}
+	require.NoError(t, w.Work(context.Background(), &river.Job[RefreshBaseImagesArgs]{}))
+	for _, f := range fs.recorded {
+		if f.CheckID == "container-image-os-end-of-life" && f.ResourceID == "image/sha256:b" {
+			require.Equal(t, finding.SeverityHigh, f.Severity)
+			require.Equal(t, "true", f.Metadata[asset.MetaWorkloadExposed])
+			return
+		}
+	}
+	t.Fatal("missing image finding")
+}
+
+func TestBaseImageExposureChangesFingerprint(t *testing.T) {
+	f := finding.Finding{Source: baseImageSource, Metadata: map[string]string{asset.MetaWorkloadExposed: "false"}}
+	before := fingerprintInput(f)
+	f.Metadata[asset.MetaWorkloadExposed] = "true"
+	require.NotEqual(t, before, fingerprintInput(f))
+	require.Contains(t, observationMetadataKeys(), asset.MetaWorkloadExposed)
+}
+
 func imgPkg(img, purl string) asset.Edge {
 	return asset.Edge{SrcID: img, SrcType: "container_image", DstID: purl, DstType: "package", EdgeType: "runs_package"}
 }

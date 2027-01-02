@@ -89,6 +89,7 @@ func TestSweepCheckUsesExistingFreshnessInputs(t *testing.T) {
 		{"kev", func(f *finding.Finding, _ *enrichcache.Entry) { f.KnownExploited = true }, true},
 		{"secret", func(f *finding.Finding, _ *enrichcache.Entry) { f.Metadata[finding.SecretValidityKey] = "revoked" }, true},
 		{"root cause", func(f *finding.Finding, _ *enrichcache.Entry) { f.Metadata["running_images"] = "5" }, true},
+		{"workload reach", func(f *finding.Finding, _ *enrichcache.Entry) { f.Metadata[asset.MetaWorkloadExposed] = "true" }, true},
 		{"blank invalidation", func(_ *finding.Finding, e *enrichcache.Entry) { e.InputFP = "" }, true},
 		{"unfinished", func(_ *finding.Finding, e *enrichcache.Entry) { e.InputFP = enrichcache.PendingBatchPrefix + "attempt" }, true},
 		{"backstop", func(_ *finding.Finding, e *enrichcache.Entry) { e.EnrichedAt = gateNow.Add(-31 * time.Hour) }, true}, // past any finding's jittered backstop
@@ -113,7 +114,7 @@ func TestSweepCheckUsesExistingFreshnessInputs(t *testing.T) {
 			}
 			require.Equal(t, before, cache.entries, "checking must not publish freshness or clear an invalidation")
 			require.Zero(t, cache.writes)
-			require.ElementsMatch(t, []string{finding.SecretValidityKey, "base_layer_kev", "base_layer_cves", "running_images", "exposed_workloads"}, reader.keys)
+			require.ElementsMatch(t, []string{finding.SecretValidityKey, "base_layer_kev", "base_layer_cves", "running_images", "exposed_workloads", asset.MetaWorkloadExposed}, reader.keys)
 		})
 	}
 }

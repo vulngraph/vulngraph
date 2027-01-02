@@ -263,6 +263,12 @@ func (g *baseGroup) finding(cat imagevuln.Catalogue, prevRep string, now time.Ti
 		"app_runtime":             string(runtime),
 		"attribution":             "os_package_is_base",
 	}
+	repMetadata := withBaseMetadata(rep).Metadata
+	for _, key := range []string{asset.MetaWorkloadExposed, asset.MetaWorkloadReachMeasured} {
+		if v := repMetadata[key]; v != "" {
+			meta[key] = v
+		}
+	}
 	if lcKnown {
 		meta["end_of_life"] = lc.End.Format(time.DateOnly)
 		meta["past_end_of_life"] = strconv.FormatBool(eol)
@@ -293,7 +299,7 @@ func (g *baseGroup) finding(cat imagevuln.Catalogue, prevRep string, now time.Ti
 }
 
 // groupSeverity: High when a base that cannot be patched in place (KEV in the
-// base layer, or end-of-life) runs behind a directly exposed workload; Medium
+// base layer, or end-of-life) runs on a workload with an internet path; Medium
 // for either alone or for critical/high base-layer CVEs; Low otherwise.
 func groupSeverity(s groupStats, eol bool) finding.Severity {
 	switch {
@@ -319,7 +325,7 @@ func groupTitle(label string, images int, s groupStats, eol bool) string {
 
 func groupDescription(label, baseOS string, images int, s groupStats, eol bool, lc distro.Lifecycle) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "%d running container images (%d workloads, %d directly internet-exposed) are built on %s", images, s.workloads, s.exposedWorkloads, label)
+	fmt.Fprintf(&b, "%d running container images (%d workloads, at least %d with a direct or modeled internet path) are built on %s", images, s.workloads, s.exposedWorkloads, label)
 	if baseOS != "" && baseOS != label {
 		fmt.Fprintf(&b, " (%s)", baseOS)
 	}

@@ -153,7 +153,7 @@ func collectGCPDNS(ctx context.Context, client dnsAPI, projectID string, now tim
 // the pod's Workload-Identity service account in GKE, gcloud ADC in
 // local dev. No key is stored on the connector.
 func newDNSClient(ctx context.Context) (*gcpDNSClient, error) {
-	svc, err := dns.NewService(ctx)
+	svc, err := dns.NewService(ctx, clientOptions(ctx)...)
 	if err != nil {
 		return nil, fmt.Errorf("newDNSClient: %w", err)
 	}

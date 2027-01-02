@@ -110,7 +110,7 @@ func kmsKeyMetadata(k *cloudkms.CryptoKey) map[string]string {
 
 // newKMSClient builds the real Cloud KMS-backed kmsAPI via ADC.
 func newKMSClient(ctx context.Context) (kmsAPI, error) {
-	svc, err := cloudkms.NewService(ctx)
+	svc, err := cloudkms.NewService(ctx, clientOptions(ctx)...)
 	if err != nil {
 		return nil, fmt.Errorf("newKMSClient: %w", err)
 	}

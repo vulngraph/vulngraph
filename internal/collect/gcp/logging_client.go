@@ -12,19 +12,19 @@ import (
 
 // newLoggingClient builds the real loggingAPI via ADC.
 func newLoggingClient(ctx context.Context) (loggingAPI, error) {
-	l, err := logging.NewService(ctx)
+	l, err := logging.NewService(ctx, clientOptions(ctx)...)
 	if err != nil {
 		return nil, fmt.Errorf("newLoggingClient: %w", err)
 	}
-	m, err := monitoring.NewService(ctx)
+	m, err := monitoring.NewService(ctx, clientOptions(ctx)...)
 	if err != nil {
 		return nil, fmt.Errorf("newLoggingClient: %w", err)
 	}
-	s, err := storage.NewService(ctx)
+	s, err := storage.NewService(ctx, clientOptions(ctx)...)
 	if err != nil {
 		return nil, fmt.Errorf("newLoggingClient: %w", err)
 	}
-	rm, err := cloudresourcemanager.NewService(ctx)
+	rm, err := cloudresourcemanager.NewService(ctx, clientOptions(ctx)...)
 	if err != nil {
 		return nil, fmt.Errorf("newLoggingClient: %w", err)
 	}

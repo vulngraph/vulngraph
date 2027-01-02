@@ -186,27 +186,27 @@ func binAuthzRule(p *binaryauthorization.Policy, location, name string) (mode st
 
 // newProjectServicesClient builds the real projectServicesAPI via ADC.
 func newProjectServicesClient(ctx context.Context) (projectServicesAPI, error) {
-	ec, err := essentialcontacts.NewService(ctx)
+	ec, err := essentialcontacts.NewService(ctx, clientOptions(ctx)...)
 	if err != nil {
 		return nil, fmt.Errorf("newProjectServicesClient: %w", err)
 	}
-	aa, err := accessapproval.NewService(ctx)
+	aa, err := accessapproval.NewService(ctx, clientOptions(ctx)...)
 	if err != nil {
 		return nil, fmt.Errorf("newProjectServicesClient: %w", err)
 	}
-	su, err := serviceusage.NewService(ctx)
+	su, err := serviceusage.NewService(ctx, clientOptions(ctx)...)
 	if err != nil {
 		return nil, fmt.Errorf("newProjectServicesClient: %w", err)
 	}
-	acm, err := accesscontextmanager.NewService(ctx)
+	acm, err := accesscontextmanager.NewService(ctx, clientOptions(ctx)...)
 	if err != nil {
 		return nil, fmt.Errorf("newProjectServicesClient: %w", err)
 	}
-	rm, err := cloudresourcemanager.NewService(ctx)
+	rm, err := cloudresourcemanager.NewService(ctx, clientOptions(ctx)...)
 	if err != nil {
 		return nil, fmt.Errorf("newProjectServicesClient: %w", err)
 	}
-	ba, err := binaryauthorization.NewService(ctx)
+	ba, err := binaryauthorization.NewService(ctx, clientOptions(ctx)...)
 	if err != nil {
 		return nil, fmt.Errorf("newProjectServicesClient: %w", err)
 	}

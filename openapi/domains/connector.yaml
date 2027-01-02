@@ -197,12 +197,12 @@ components:
         operationId: listOrgAccounts
         tags: [connectors]
         summary: >-
-          An aws_org connector's discovered accounts, what discovery did with
-          each, and the health of each account's child connector.
+          Discovered accounts for aws_org, projects for gcp_org, or subscriptions
+          for azure_tenant, with each child connector's status and health.
         parameters: [ { $ref: '../openapi.yaml#/components/parameters/IdPath' } ]
         responses:
           '200':
-            description: Discovered accounts.
+            description: Discovered accounts, projects, or subscriptions.
             content:
               application/json:
                 schema: { $ref: '#/components/schemas/OrgAccountListing' }
@@ -217,7 +217,8 @@ components:
         summary: >-
           Test a connector's live connection (admin only). aws_org: hub
           credential, organization listing via the management role, and
-          member-role assumption in a sample of active accounts. kubernetes in
+          member-role assumption in a sample of active accounts. gcp_org and
+          azure_tenant test the identity, listing and a sample of member reads. kubernetes in
           eks mode: the AWS identity, eks:DescribeCluster, the API server's TLS
           against the cluster CA and its OIDC issuer against DescribeCluster's,
           and a namespace listing with the kube-system UID. Each step names its
@@ -378,7 +379,7 @@ components:
         edges_deleted: { type: integer }
     ConnectorType:
       type: string
-      enum: [aws, aws_org, gcp, github, kubernetes, okta, google_workspace, azure, cloudflare, oci, demo]
+      enum: [aws, aws_org, gcp, gcp_org, github, kubernetes, okta, google_workspace, azure, azure_tenant, cloudflare, oci, demo]
     SyncStatus:
       type: string
       enum: [pending, ok, error, interrupted]

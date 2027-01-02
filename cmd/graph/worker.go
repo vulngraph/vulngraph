@@ -134,7 +134,8 @@ func worker(ctx context.Context, getenv func(string) string) error {
 	capacityCtx, stopCapacity := context.WithCancel(ctx)
 	defer stopCapacity()
 	safego(capacityCtx, "worker-capacity", func() { capacity.Monitor(capacityCtx) })
-	connectorSvc := connector.NewService(connector.NewPGRepo(pool), cipher).WithOrgDiscoverer(newOrgDiscoverer())
+	connectorSvc := connector.NewService(connector.NewPGRepo(pool), cipher).WithOrgDiscoverer(newOrgDiscoverer()).
+		WithGCPOrgDiscoverer(newGCPOrgDiscoverer()).WithAzureTenantDiscoverer(newAzureTenantDiscoverer())
 
 	// liveAWS makes real-time AWS API calls (IAM GetRole, …) using a connector's
 	// stored credentials. It is the only instance: connector roles trust only

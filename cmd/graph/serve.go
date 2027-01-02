@@ -197,7 +197,8 @@ func serve(ctx context.Context, getenv func(string) string) error {
 	// the connector purge). They must reach the worker's load-set marker.
 	assetSvc := asset.NewService(assetCHRepo).WithLoadSetMarker(loadset.NewService(loadset.NewPGRepo(pool)))
 	connectorSvc := connector.NewService(connector.NewPGRepo(pool), cipher).WithKubernetesTester(eksTester{}).WithOrgDiscoverer(newOrgDiscoverer()).
-		WithAudit(adminAudit)
+		WithAudit(adminAudit).
+		WithGCPOrgDiscoverer(newGCPOrgDiscoverer()).WithAzureTenantDiscoverer(newAzureTenantDiscoverer())
 	assetSvc.WithDeletionProofs(connectorSvc).WithConnectorNames(connectorNames(connectorSvc)).
 		WithKubernetesScopes(kubernetesScopes(connectorSvc))
 	// Settings → Ownership: stored owner tag keys and alias groups, consulted

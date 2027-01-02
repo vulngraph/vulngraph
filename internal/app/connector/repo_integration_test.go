@@ -270,6 +270,15 @@ func TestPGRepo_EveryValidTypeCanActuallyBeCreated(t *testing.T) {
 			if typ == TypeAWSOrg { // values are validated, not only present
 				cfg = orgConfig(nil)
 			}
+			if typ == TypeGCPOrg {
+				cfg[GCPOrgKeyParent] = "organizations/123"
+			}
+			if typ == TypeAzureTenant {
+				cfg[AzureKeyTenantID] = "11111111-1111-1111-1111-111111111111"
+			}
+			if typ == TypeAzure {
+				cfg["subscription_id"] = "22222222-2222-2222-2222-222222222222"
+			}
 			name := "it-" + string(typ) + "-" + time.Now().Format("150405.000000")
 			created, err := svc.Create(ctx, typ, name, cfg, "")
 			require.NoError(t, err, "%s is Valid() but Postgres rejected creating it — connectors_type_check is missing a migration", typ)

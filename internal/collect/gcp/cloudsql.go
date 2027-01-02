@@ -122,7 +122,7 @@ func collectCloudSQL(ctx context.Context, client cloudSQLAPI, projectID string, 
 
 // newCloudSQLClient builds a real Cloud SQL Admin-backed client via ADC.
 func newCloudSQLClient(ctx context.Context) (cloudSQLAPI, error) {
-	svc, err := sqladmin.NewService(ctx)
+	svc, err := sqladmin.NewService(ctx, clientOptions(ctx)...)
 	if err != nil {
 		return nil, fmt.Errorf("newCloudSQLClient: %w", err)
 	}

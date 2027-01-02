@@ -72,6 +72,28 @@ export function AwsOrgSetupGuide({ externalId, onRegenerate }: { externalId: str
   );
 }
 
+export function GcpOrgSetupGuide() {
+  return (
+    <div className="space-y-2 rounded border border-border-subtle bg-surface-2 p-3 text-[11px] text-text-2">
+      <p className="font-medium text-text">Onboard a GCP organization or folder</p>
+      <p>Deploy <code>deploy/terraform/gcp-org</code>, then enter the parent and authentication settings below.</p>
+      <p>Connector <code>auth_mode</code>: <code>ambient</code>, <code>workload_identity_aws</code>, <code>workload_identity_oidc</code>, or <code>service_account_json</code>. Create the connector and use &quot;Test connection&quot;.</p>
+      <p>See <code>docs/onboarding-gcp-org.md</code> for the module and auth settings.</p>
+    </div>
+  );
+}
+
+export function AzureTenantSetupGuide() {
+  return (
+    <div className="space-y-2 rounded border border-border-subtle bg-surface-2 p-3 text-[11px] text-text-2">
+      <p className="font-medium text-text">Onboard an Azure tenant</p>
+      <p>Deploy <code>deploy/terraform/azure-tenant</code>, then enter the tenant and authentication settings below.</p>
+      <p>Connector <code>auth_mode</code>: <code>ambient</code>, <code>client_secret</code>, <code>client_certificate</code>, or <code>workload_identity_oidc</code>. Create the connector and use &quot;Test connection&quot;.</p>
+      <p>See <code>docs/onboarding-azure-tenant.md</code> for the module and auth settings.</p>
+    </div>
+  );
+}
+
 const statusTone: Record<string, "ok" | "warning" | "error"> = {
   active: "ok",
   pending: "warning",
@@ -90,11 +112,13 @@ export function AwsOrgPanel({ connector, isAdmin }: { connector: Connector; isAd
   const [showAccounts, setShowAccounts] = useState(false);
   const accounts = useOrgAccounts(connector.id, showAccounts);
   const test = useTestConnector();
+  const member = connector.type === "gcp_org" ? { singular: "project", plural: "projects" } : connector.type === "azure_tenant" ? { singular: "subscription", plural: "subscriptions" } : { singular: "account", plural: "accounts" };
+  const title = member.plural[0].toUpperCase() + member.plural.slice(1);
 
   return (
     <div className="mt-3 space-y-2">
       <div className="flex flex-wrap gap-1.5">
-        <Button onClick={() => setShowAccounts(!showAccounts)}>{showAccounts ? "Hide accounts" : "Accounts"}</Button>
+        <Button onClick={() => setShowAccounts(!showAccounts)}>{showAccounts ? `Hide ${member.plural}` : title}</Button>
         {isAdmin && (
           <Button onClick={() => test.mutate(connector.id)} disabled={test.isPending}>
             {test.isPending ? "Testing…" : "Test connection"}
@@ -102,29 +126,29 @@ export function AwsOrgPanel({ connector, isAdmin }: { connector: Connector; isAd
         )}
       </div>
       {test.isError && <ErrorNote message={(test.error as Error).message} />}
-      {test.data && <TestReport report={test.data} />}
+      {test.data && <TestReport report={test.data} member={member} aws={connector.type === "aws_org"} />}
       {showAccounts && accounts.isLoading && <Loading />}
       {showAccounts && accounts.isError && <ErrorNote message={(accounts.error as Error).message} />}
       {showAccounts && accounts.data && (
         <>
-          {!accounts.data.discovery_known && <ErrorNote message={`Account discovery is unknown (${accounts.data.reason}); shown accounts are last-known state.`} />}
+          {!accounts.data.discovery_known && <ErrorNote message={`${member.singular[0].toUpperCase() + member.singular.slice(1)} discovery is unknown (${accounts.data.reason}); shown ${member.plural} are last-known state.`} />}
           {accounts.data.discovered_at && <p className="text-[11px] text-text-3">Last successful discovery: {timeAgo(accounts.data.discovered_at)}</p>}
-          <AccountList accounts={accounts.data.accounts} />
+          <AccountList accounts={accounts.data.accounts} member={member} />
         </>
       )}
     </div>
   );
 }
 
-function TestReport({ report: r }: { report: OrgTestReport }) {
+function TestReport({ report: r, member, aws }: { report: OrgTestReport; member: { singular: string; plural: string }; aws: boolean }) {
   return (
     <div className="space-y-1 rounded border border-border-subtle p-2 text-[11px]" data-testid="org-test-report">
       <Step ok={r.hub_ok} label={r.hub_ok ? `Hub identity: ${r.hub_identity ?? ""}` : "Hub identity"} error={r.hub_error} />
       {r.list_ran && (
-        <Step ok={r.list_ok} label={r.list_ok ? `Listed ${r.account_count} accounts` : "List accounts"} error={r.list_error} />
+        <Step ok={r.list_ok} label={r.list_ok ? `Listed ${r.account_count} ${member.plural}` : `List ${member.plural}`} error={r.list_error} />
       )}
       {r.members.map((m) => (
-        <Step key={m.account_id} ok={m.ok} label={`Assume member role in ${m.account_id}${m.ok ? "" : ` — ${m.cause}`}`} error={m.detail} />
+        <Step key={m.account_id} ok={m.ok} label={`${aws ? "Assume member role in" : `Probe ${member.singular}`} ${m.account_id}${m.ok ? "" : ` — ${m.cause}`}`} error={m.detail} />
       ))}
     </div>
   );
@@ -139,16 +163,16 @@ function Step({ ok, label, error }: { ok: boolean; label: string; error?: string
   );
 }
 
-function AccountList({ accounts }: { accounts: OrgAccount[] }) {
+function AccountList({ accounts, member }: { accounts: OrgAccount[]; member: { singular: string; plural: string } }) {
   if (accounts.length === 0) {
-    return <p className="text-[11px] text-text-3">No accounts discovered yet — discovery runs hourly, or click &quot;Sync now&quot;.</p>;
+    return <p className="text-[11px] text-text-3">No {member.plural} discovered yet — discovery runs hourly, or click &quot;Sync now&quot;.</p>;
   }
   return (
     <div className="max-h-64 overflow-y-auto rounded border border-border-subtle">
       <table className="w-full text-left text-[11px]">
         <thead className="text-text-3">
           <tr>
-            <th className="px-2 py-1">Account</th>
+            <th className="px-2 py-1">{member.singular[0].toUpperCase() + member.singular.slice(1)}</th>
             <th className="px-2 py-1">Status</th>
             <th className="px-2 py-1">Connector</th>
           </tr>

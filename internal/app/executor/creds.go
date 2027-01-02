@@ -17,6 +17,7 @@ import (
 	"google.golang.org/api/option"
 
 	"github.com/vulngraph/vulngraph/internal/app/connector"
+	collectgcp "github.com/vulngraph/vulngraph/internal/collect/gcp"
 )
 
 // The executor runs as a DIFFERENT principal from the collector. A
@@ -25,16 +26,16 @@ import (
 // mutate would make the mutation surface whatever that policy happens to
 // allow.
 //
-// So the executor never touches the collection credential. Every provider
-// path below requires an explicitly configured EXECUTION principal and fails
+// The GCP connector identity may mint a token for a distinct execution identity;
+// it is never used directly for writes. Every provider path below requires an
+// explicitly configured EXECUTION principal and fails
 // closed without one (ErrNoExecutionRole): a connector with no separate,
 // narrowly-scoped write role cannot mutate anything, no matter what mode it
 // is in. Distinctness is checked where the connector names other principals:
 // on AWS execute_role_arn must differ from role_arn and readonly_role_arn; on
-// Azure execute_client_id must differ from client_id. GCP collects with the
-// pod's ambient (ADC) identity, which is not in connector config, so
-// execute_service_account cannot be compared against it here; the operator
-// must make sure it is not that service account.
+// Azure execute_client_id must differ from client_id. GCP rejects a configured
+// collector service account as the execution account; ambient identities and
+// credential-file identities must still be checked by the operator.
 const (
 	// ConfigExecuteRoleARN is the AWS role the executor assumes. Required for
 	// every AWS action; must differ from role_arn and readonly_role_arn.
@@ -45,11 +46,13 @@ const (
 	// impersonates. Required for every GCP action.
 	ConfigExecuteServiceAccount = "execute_service_account"
 	// ConfigExecuteClientID / Secret / TenantID are the Azure service principal
-	// the executor authenticates as. client id and secret are required for every
-	// Azure action; the tenant falls back to the connector's tenant_id.
-	ConfigExecuteClientID     = "execute_client_id"
-	ConfigExecuteClientSecret = "execute_client_secret"
-	ConfigExecuteTenantID     = "execute_tenant_id"
+	// the executor authenticates as. Client ID and a secret or certificate are
+	// required; the tenant falls back to the connector's tenant_id.
+	ConfigExecuteClientID                  = "execute_client_id"
+	ConfigExecuteClientSecret              = "execute_client_secret"
+	ConfigExecuteClientCertificatePEM      = "execute_client_certificate_pem"
+	ConfigExecuteClientCertificatePassword = "execute_client_certificate_password"
+	ConfigExecuteTenantID                  = "execute_tenant_id"
 )
 
 // executionAWSConfig builds an AWS config for the connector's EXECUTION role.
@@ -115,16 +118,47 @@ func executionAWSConfig(ctx context.Context, c connector.Connector, region strin
 // executionGCPOptions builds client options that impersonate the connector's
 // EXECUTION service account.
 //
-// The impersonated token is minted from the pod's ambient (ADC) credentials,
-// the same identity the GCP collector uses. The client is given only the
-// impersonated token source, so writes run as execute_service_account rather
-// than as the ambient identity. Nothing here checks that the two differ.
+// The connector identity is used to impersonate a separate execution account;
+// only the resulting execution token is handed to the client.
 func executionGCPOptions(ctx context.Context, c connector.Connector, scope string) ([]option.ClientOption, error) {
 	sa := c.Config[ConfigExecuteServiceAccount]
 	if sa == "" {
 		return nil, fmt.Errorf(
 			"%w: GCP connector %s has no %s — configure a write-scoped service account for the executor to impersonate",
 			ErrNoExecutionRole, c.ID, ConfigExecuteServiceAccount)
+	}
+	if sa == c.Config["impersonate_service_account"] || collectgcp.ImpersonationURL(sa) == c.Config["service_account_impersonation_url"] {
+		return nil, fmt.Errorf("%w: execution service account is the collection identity", ErrNoExecutionRole)
+	}
+	// Strip collector-SA impersonation so execution authenticates from the base
+	// workload identity directly to execute_service_account, never chained
+	// through the read-only collector service account.
+	baseCfg := make(map[string]string, len(c.Config))
+	for k, v := range c.Config {
+		baseCfg[k] = v
+	}
+	delete(baseCfg, "impersonate_service_account")
+	delete(baseCfg, "service_account_impersonation_url")
+	if baseCfg["auth_mode"] == "workload_identity_aws" || baseCfg["auth_mode"] == "workload_identity_oidc" {
+		baseCfg["service_account_impersonation_url"] = collectgcp.ImpersonationURL(sa)
+		// Force one token mint so a missing token file or bad WIF config fails
+		// at construction time instead of mid-mutation, and reuse that source.
+		ts, err := collectgcp.TokenSource(ctx, baseCfg, scope)
+		if err != nil {
+			return nil, fmt.Errorf("%w: GCP connector %s execution credentials: %w", ErrNoExecutionRole, c.ID, err)
+		}
+		if _, err := ts.Token(); err != nil {
+			return nil, fmt.Errorf("%w: GCP connector %s cannot impersonate %s: %w", ErrNoExecutionRole, c.ID, sa, err)
+		}
+		opts := []option.ClientOption{option.WithTokenSource(ts)}
+		if q := baseCfg["quota_project"]; q != "" {
+			opts = append(opts, option.WithQuotaProject(q))
+		}
+		return opts, nil
+	}
+	baseOpts, err := collectgcp.ClientOptions(ctx, baseCfg, "https://www.googleapis.com/auth/cloud-platform")
+	if err != nil {
+		return nil, fmt.Errorf("%w: GCP connector %s base credentials: %w", ErrNoExecutionRole, c.ID, err)
 	}
 	// google.golang.org/api/impersonate rather than the deprecated
 	// option.ImpersonateCredentials: same STS exchange, but it is the supported
@@ -134,7 +168,7 @@ func executionGCPOptions(ctx context.Context, c connector.Connector, scope strin
 		TargetPrincipal: sa,
 		Scopes:          []string{scope},
 		Lifetime:        gcpTokenLifetime,
-	})
+	}, baseOpts...)
 	if err != nil {
 		return nil, fmt.Errorf(
 			"%w: GCP connector %s cannot impersonate %s: %w",
@@ -150,21 +184,37 @@ func executionGCPOptions(ctx context.Context, c connector.Connector, scope strin
 func executionAzureCredential(c connector.Connector) (azcore.TokenCredential, error) {
 	clientID := c.Config[ConfigExecuteClientID]
 	secret := c.Config[ConfigExecuteClientSecret]
+	certPEM := c.Config[ConfigExecuteClientCertificatePEM]
 	tenant := c.Config[ConfigExecuteTenantID]
 	if tenant == "" {
 		tenant = c.Config["tenant_id"]
 	}
 	switch {
-	case clientID == "" || secret == "":
+	case clientID == "" || (secret == "" && certPEM == ""):
 		return nil, fmt.Errorf(
-			"%w: Azure connector %s has no %s/%s — configure a write-scoped service principal for the executor",
-			ErrNoExecutionRole, c.ID, ConfigExecuteClientID, ConfigExecuteClientSecret)
+			"%w: Azure connector %s has no %s and %s or %s — configure a write-scoped service principal for the executor",
+			ErrNoExecutionRole, c.ID, ConfigExecuteClientID, ConfigExecuteClientSecret, ConfigExecuteClientCertificatePEM)
 	case tenant == "":
 		return nil, fmt.Errorf("%w: Azure connector %s has no tenant for the execution principal", ErrNoExecutionRole, c.ID)
-	case clientID == c.Config["client_id"]:
+	case c.Config["client_id"] != "" && strings.EqualFold(clientID, c.Config["client_id"]):
 		return nil, fmt.Errorf(
 			"%w: %s on connector %s is the collection client_id — the executor must not run with the credentials it collects with",
 			ErrNoExecutionRole, ConfigExecuteClientID, c.ID)
+	}
+	if certPEM != "" {
+		var password []byte
+		if p := c.Config[ConfigExecuteClientCertificatePassword]; p != "" {
+			password = []byte(p)
+		}
+		certs, key, err := azidentity.ParseCertificates([]byte(certPEM), password)
+		if err != nil {
+			return nil, fmt.Errorf("executionAzureCredential: parse execution certificate: %w", err)
+		}
+		cred, err := azidentity.NewClientCertificateCredential(tenant, clientID, certs, key, nil)
+		if err != nil {
+			return nil, fmt.Errorf("executionAzureCredential: certificate: %w", err)
+		}
+		return cred, nil
 	}
 	cred, err := azidentity.NewClientSecretCredential(tenant, clientID, secret, nil)
 	if err != nil {
@@ -188,8 +238,8 @@ func missingExecutionPrincipal(c connector.Connector) string {
 			return ConfigExecuteServiceAccount
 		}
 	case connector.TypeAzure:
-		if c.Config[ConfigExecuteClientID] == "" || c.Config[ConfigExecuteClientSecret] == "" {
-			return ConfigExecuteClientID + "/" + ConfigExecuteClientSecret
+		if c.Config[ConfigExecuteClientID] == "" || (c.Config[ConfigExecuteClientSecret] == "" && c.Config[ConfigExecuteClientCertificatePEM] == "") {
+			return ConfigExecuteClientID + "/" + ConfigExecuteClientSecret + " or " + ConfigExecuteClientCertificatePEM
 		}
 	}
 	return ""

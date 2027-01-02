@@ -90,7 +90,7 @@ func TestChangeCasesCoverInventoryConnectors(t *testing.T) {
 	require.NoError(t, yaml.Unmarshal(raw, &spec))
 	inventory := []connector.Type{}
 	for _, kind := range spec.Components.Schemas["ConnectorType"].Enum {
-		if kind != connector.TypeAWSOrg && kind != connector.TypeDemo {
+		if !kind.IsOrg() && kind != connector.TypeDemo {
 			inventory = append(inventory, kind)
 		}
 	}

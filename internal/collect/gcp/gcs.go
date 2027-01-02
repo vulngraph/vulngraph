@@ -103,19 +103,18 @@ func collectGCS(ctx context.Context, client gcsAPI, projectID string, now time.T
 }
 
 // newGCSClient builds a real Cloud Storage-backed gcsAPI via Application Default
-// Credentials — the same OIDC/Workload-Identity path as the compute
-// client; no key on the connector.
+// Credentials are shared with the compute client.
 func newGCSClient(ctx context.Context) (gcsAPI, error) {
-	svc, err := storage.NewService(ctx)
+	svc, err := storage.NewService(ctx, clientOptions(ctx)...)
 	if err != nil {
 		return nil, fmt.Errorf("newGCSClient: %w", err)
 	}
-	policies, _, err := htransport.NewClient(ctx, option.WithScopes(orgpolicy.CloudPlatformScope))
+	policies, _, err := htransport.NewClient(ctx, append([]option.ClientOption{option.WithScopes(orgpolicy.CloudPlatformScope)}, clientOptions(ctx)...)...)
 	if err != nil {
 		log.FromContext(ctx).Warn().Err(err).
 			Msg("gcs: organization policy client unavailable; inherited prevention unknown")
 	}
-	rm, err := cloudresourcemanager.NewService(ctx)
+	rm, err := cloudresourcemanager.NewService(ctx, clientOptions(ctx)...)
 	if err != nil {
 		log.FromContext(ctx).Warn().Err(err).
 			Msg("gcs: project ancestry client unavailable; ancestor prevention unknown")

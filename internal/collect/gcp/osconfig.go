@@ -80,7 +80,7 @@ type osConfigAPI interface {
 }
 
 func defaultOSConfig(ctx context.Context) (osConfigAPI, error) {
-	svc, err := osconfig.NewService(ctx)
+	svc, err := osconfig.NewService(ctx, clientOptions(ctx)...)
 	if err != nil {
 		return nil, fmt.Errorf("defaultOSConfig: %w", err)
 	}

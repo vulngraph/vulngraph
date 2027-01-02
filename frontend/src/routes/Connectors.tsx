@@ -23,7 +23,7 @@ import { HEALTH_LABEL, HEALTH_TONE, countConnectorHealth, lastFullReads, syncFai
 import { ConnectorDiskScan } from "../components/ConnectorDiskScan";
 import { ConnectorEnvironment } from "../components/ConnectorEnvironment";
 import { UncoveredClusters } from "../components/KubernetesCoverage";
-import { AwsOrgPanel, AwsOrgSetupGuide, generateExternalId } from "./AwsOrg";
+import { AwsOrgPanel, AwsOrgSetupGuide, GcpOrgSetupGuide, AzureTenantSetupGuide, generateExternalId } from "./AwsOrg";
 import { KubernetesAccessGuide, KubernetesTestPanel } from "../components/KubernetesConnector";
 
 // Rendered as the Connectors section inside Settings.
@@ -201,7 +201,7 @@ function StatusBtn({ label, active, onClick }: { label: string; active: boolean;
 // a masked single-line input, everything else is plain text.
 function fieldControlKind(key: string): "textarea" | "password" | "text" {
   if (key.endsWith("_pem") || key.endsWith("_json")) return "textarea";
-  if (key.endsWith("_token") || key.endsWith("_secret") || key.includes("secret_access")) return "password";
+  if (key.endsWith("_token") || key.endsWith("_secret") || key.endsWith("_password") || key.includes("secret_access")) return "password";
   return "text";
 }
 
@@ -344,7 +344,7 @@ function ConnectorCard({ connector: c, isAdmin, parentName }: { connector: Conne
           <p className="mt-1 text-text-3">{syncFailureAdvice(c.sync_error)}</p>
         </div>
       )}
-      {c.type === "aws_org" && <AwsOrgPanel connector={c} isAdmin={isAdmin} />}
+      {(c.type === "aws_org" || c.type === "gcp_org" || c.type === "azure_tenant") && <AwsOrgPanel connector={c} isAdmin={isAdmin} />}
       {c.type === "kubernetes" && isAdmin && <KubernetesTestPanel connector={c} />}
       {c.type === "aws" && <ConnectorEKSDiscovery connector={c} isAdmin={isAdmin} />}
       <ConnectorDiskScan connector={c} isAdmin={isAdmin} />
@@ -445,7 +445,7 @@ function ConnectorEKSDiscovery({ connector: c, isAdmin }: { connector: Connector
   );
 }
 
-const connectorTypes: ConnectorType[] = ["aws", "aws_org", "gcp", "azure", "oci", "kubernetes", "cloudflare", "github", "okta", "google_workspace", "demo"];
+const connectorTypes: ConnectorType[] = ["aws", "aws_org", "gcp", "gcp_org", "azure", "azure_tenant", "oci", "kubernetes", "cloudflare", "github", "okta", "google_workspace", "demo"];
 
 // initialConfig pre-fills what the form can choose for the operator: an
 // aws_org connector gets a fresh random ExternalId to paste into the StackSet.
@@ -466,7 +466,7 @@ function CreateConnectorForm() {
 
   const keys = eks ? kubernetesEKSConfigKeys : connectorConfigKeys[type];
   const optionalKeys = [...(eks ? kubernetesEKSOptionalConfigKeys : (connectorOptionalConfigKeys[type] ?? []))];
-  if (type !== "demo" && type !== "aws_org") optionalKeys.push("change_event_secret");
+  if (!["demo", "aws_org", "gcp_org", "azure_tenant"].includes(type)) optionalKeys.push("change_event_secret");
 
   function reset() {
     setName("");
@@ -551,6 +551,8 @@ function CreateConnectorForm() {
             onRegenerate={() => setConfig((prev) => ({ ...prev, external_id: generateExternalId() }))}
           />
         )}
+        {type === "gcp_org" && <GcpOrgSetupGuide />}
+        {type === "azure_tenant" && <AzureTenantSetupGuide />}
         {type === "kubernetes" && (
           <>
             <FormField

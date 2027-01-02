@@ -122,7 +122,7 @@ const containerEndpoint = "https://container.googleapis.com/v1/"
 // endpoint with an authorized client rather than through the generated
 // Service so the raw response body can be decoded twice (decodeClusters).
 func newContainerClient(ctx context.Context) (containerAPI, error) {
-	hc, _, err := htransport.NewClient(ctx, option.WithScopes(container.CloudPlatformScope))
+	hc, _, err := htransport.NewClient(ctx, append([]option.ClientOption{option.WithScopes(container.CloudPlatformScope)}, clientOptions(ctx)...)...)
 	if err != nil {
 		return nil, fmt.Errorf("newContainerClient: %w", err)
 	}

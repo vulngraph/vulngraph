@@ -105,7 +105,7 @@ func apiRestricted(r *apikeys.V2Restrictions) bool {
 
 // newAPIKeysClient builds the real API Keys-backed apiKeysAPI via ADC.
 func newAPIKeysClient(ctx context.Context) (apiKeysAPI, error) {
-	svc, err := apikeys.NewService(ctx)
+	svc, err := apikeys.NewService(ctx, clientOptions(ctx)...)
 	if err != nil {
 		return nil, fmt.Errorf("newAPIKeysClient: %w", err)
 	}

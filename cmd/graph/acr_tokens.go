@@ -38,7 +38,7 @@ func (s *acrTokenSource) Token(ctx context.Context, loginServer string) (imagevu
 	var last error
 	tried := 0
 	for _, c := range list {
-		if c.Type != connector.TypeAzure {
+		if c.Type != connector.TypeAzure && c.Type != connector.TypeAzureTenant {
 			continue
 		}
 		full, err := s.connectors.Get(ctx, c.ID)

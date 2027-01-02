@@ -164,7 +164,7 @@ func tablesWithoutCMEK(ctx context.Context, client bigQueryAPI, projectID, datas
 
 // newBigQueryClient builds the real bigQueryAPI via ADC.
 func newBigQueryClient(ctx context.Context) (bigQueryAPI, error) {
-	svc, err := bigquery.NewService(ctx)
+	svc, err := bigquery.NewService(ctx, clientOptions(ctx)...)
 	if err != nil {
 		return nil, fmt.Errorf("newBigQueryClient: %w", err)
 	}

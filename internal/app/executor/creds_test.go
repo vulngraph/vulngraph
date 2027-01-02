@@ -2,13 +2,20 @@ package executor
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
 	"io"
+	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -210,4 +217,43 @@ func TestExecutionAzureCredential_AcceptsADistinctPrincipal(t *testing.T) {
 	cred, err := executionAzureCredential(c)
 	require.NoError(t, err)
 	require.NotNil(t, cred)
+}
+
+func TestExecutionGCPOptions_UsesConfiguredBase(t *testing.T) {
+	c := rwConnector(connector.TypeGCP, map[string]string{
+		ConfigExecuteServiceAccount: "execute@example.iam.gserviceaccount.com",
+		"auth_mode":                 "workload_identity_oidc", "workload_identity_audience": "//iam.googleapis.com/projects/1/locations/global/workloadIdentityPools/p/providers/p",
+		"oidc_token_file": "/nonexistent/vulngraph-test-oidc-token",
+	})
+	_, err := executionGCPOptions(context.Background(), c, "https://www.googleapis.com/auth/compute")
+	require.ErrorContains(t, err, "vulngraph-test-oidc-token")
+	c.Config["workload_identity_audience"] = ""
+	_, err = executionGCPOptions(context.Background(), c, "scope")
+	require.ErrorContains(t, err, "workload_identity_audience")
+	c.Config["impersonate_service_account"] = c.Config[ConfigExecuteServiceAccount]
+	_, err = executionGCPOptions(context.Background(), c, "scope")
+	require.ErrorIs(t, err, ErrNoExecutionRole)
+}
+
+func TestExecutionAzureCredential_Certificate(t *testing.T) {
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	require.NoError(t, err)
+	template := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "test"}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour), KeyUsage: x509.KeyUsageDigitalSignature}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	require.NoError(t, err)
+	pk, err := x509.MarshalPKCS8PrivateKey(key)
+	require.NoError(t, err)
+	cert := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})) + string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: pk}))
+	c := rwConnector(connector.TypeAzure, map[string]string{"tenant_id": "tenant", "client_id": "collector", ConfigExecuteClientID: "executor", ConfigExecuteClientCertificatePEM: cert})
+	cred, err := executionAzureCredential(c)
+	require.NoError(t, err)
+	require.NotNil(t, cred)
+	require.Empty(t, missingExecutionPrincipal(c))
+	c.Config[ConfigExecuteClientID] = "collector"
+	_, err = executionAzureCredential(c)
+	require.ErrorIs(t, err, ErrNoExecutionRole)
+	c.Config[ConfigExecuteClientID] = "executor"
+	c.Config[ConfigExecuteClientCertificatePEM] = "invalid"
+	_, err = executionAzureCredential(c)
+	require.ErrorContains(t, err, "parse execution certificate")
 }

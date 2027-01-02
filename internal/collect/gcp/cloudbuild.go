@@ -64,7 +64,7 @@ func collectCloudBuild(ctx context.Context, client cloudBuildAPI, projectID stri
 }
 
 func newCloudBuildClient(ctx context.Context) (cloudBuildAPI, error) {
-	svc, err := cloudbuild.NewService(ctx)
+	svc, err := cloudbuild.NewService(ctx, clientOptions(ctx)...)
 	if err != nil {
 		return nil, fmt.Errorf("newCloudBuildClient: %w", err)
 	}

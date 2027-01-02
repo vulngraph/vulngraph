@@ -17,6 +17,8 @@ type Type string
 const (
 	TypeAWS             Type = "aws"
 	TypeAWSOrg          Type = "aws_org" // an AWS Organization: discovers accounts, manages one aws child each (ADR 091)
+	TypeGCPOrg          Type = "gcp_org"
+	TypeAzureTenant     Type = "azure_tenant"
 	TypeGCP             Type = "gcp"
 	TypeGitHub          Type = "github"
 	TypeKubernetes      Type = "kubernetes"
@@ -29,8 +31,23 @@ const (
 )
 
 func (t Type) Valid() bool {
-	return t == TypeAWS || t == TypeAWSOrg || t == TypeGCP || t == TypeGitHub || t == TypeKubernetes ||
+	return t == TypeAWS || t == TypeAWSOrg || t == TypeGCPOrg || t == TypeAzureTenant || t == TypeGCP || t == TypeGitHub || t == TypeKubernetes ||
 		t == TypeOCI || t == TypeCloudflare || t == TypeAzure || t == TypeOkta || t == TypeGoogleWorkspace || t == TypeDemo
+}
+
+func (t Type) IsOrg() bool { return t == TypeAWSOrg || t == TypeGCPOrg || t == TypeAzureTenant }
+
+func (t Type) ChildType() Type {
+	switch t {
+	case TypeAWSOrg:
+		return TypeAWS
+	case TypeGCPOrg:
+		return TypeGCP
+	case TypeAzureTenant:
+		return TypeAzure
+	default:
+		return ""
+	}
 }
 
 // requiredKeys lists the Config keys each provider must supply. Validation is
@@ -44,13 +61,15 @@ var requiredKeys = map[Type][]string{
 	// AWS accepts either OIDC role assumption (role_arn) or static credentials
 	// (aws_access_key_id) as a migration path from an existing asset-inventory
 	// tool. region is always needed.
-	TypeAWS:        {"region"},
-	TypeOCI:        {"tenancy_id", "compartment_id", "region", "namespace", "user_id", "fingerprint", "private_key_pem"},
-	TypeCloudflare: {"account_id", "api_token"},
-	TypeAWSOrg:     {OrgKeyManagementRoleARN, OrgKeyExternalID},
-	TypeGCP:        {"project_id"},
-	TypeGitHub:     {"app_id", "installation_id", "private_key_pem"},
-	TypeKubernetes: {}, // in-cluster auth — no config keys required
+	TypeAWS:         {"region"},
+	TypeOCI:         {"tenancy_id", "compartment_id", "region", "namespace", "user_id", "fingerprint", "private_key_pem"},
+	TypeCloudflare:  {"account_id", "api_token"},
+	TypeAWSOrg:      {OrgKeyManagementRoleARN, OrgKeyExternalID},
+	TypeGCPOrg:      {GCPOrgKeyParent},
+	TypeAzureTenant: {AzureKeyTenantID},
+	TypeGCP:         {"project_id"},
+	TypeGitHub:      {"app_id", "installation_id", "private_key_pem"},
+	TypeKubernetes:  {}, // in-cluster auth — no config keys required
 	// Azure: subscription_id scopes the sync; tenant_id is required when using
 	// Service Principal auth (client_id + client_secret). For Workload Identity
 	// (production target) only subscription_id is needed — ADC resolves the tenant.

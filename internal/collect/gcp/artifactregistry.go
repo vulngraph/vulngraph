@@ -75,7 +75,7 @@ func collectArtifactRegistry(ctx context.Context, client artifactRegistryAPI, pr
 
 // newArtifactRegistryClient builds the real artifactRegistryAPI via ADC.
 func newArtifactRegistryClient(ctx context.Context) (artifactRegistryAPI, error) {
-	svc, err := artifactregistry.NewService(ctx)
+	svc, err := artifactregistry.NewService(ctx, clientOptions(ctx)...)
 	if err != nil {
 		return nil, fmt.Errorf("newArtifactRegistryClient: %w", err)
 	}

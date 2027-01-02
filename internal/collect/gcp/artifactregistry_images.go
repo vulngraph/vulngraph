@@ -95,7 +95,7 @@ func failedErr(failed []string) error {
 }
 
 func newDockerImagesClient(ctx context.Context) (dockerImagesAPI, error) {
-	svc, err := artifactregistry.NewService(ctx)
+	svc, err := artifactregistry.NewService(ctx, clientOptions(ctx)...)
 	if err != nil {
 		return nil, fmt.Errorf("newDockerImagesClient: %w", err)
 	}

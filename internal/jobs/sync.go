@@ -139,10 +139,10 @@ func (w *SyncWorker) Work(ctx context.Context, job *river.Job[SyncConnectorArgs]
 		return river.JobCancel(fmt.Errorf("Work: connector %s is disabled", c.ID))
 	}
 
-	// An aws_org connector is reconciled by DiscoverAWSOrgsArgs; recording a
+	// An organization connector is reconciled by discovery; recording a
 	// "no collector" error here would overwrite its discovery status.
-	if c.Type == connector.TypeAWSOrg {
-		return river.JobCancel(fmt.Errorf("Work: connector %s is an aws_org connector; discovery syncs it", c.ID))
+	if c.Type.IsOrg() {
+		return river.JobCancel(fmt.Errorf("Work: connector %s is an organization connector; discovery syncs it", c.ID))
 	}
 
 	// Full inventories and distinct rule hints have separate durable jobs. Serialize

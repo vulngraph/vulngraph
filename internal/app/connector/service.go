@@ -125,14 +125,14 @@ type AuditRecorder interface {
 // fails closed with a clear error rather than a nil-pointer panic when they
 // are absent.
 type Service struct {
-	repo     Repo
-	cipher   *Cipher
-	assets   AssetPurger
-	findings FindingResolver
-	org      OrgDiscoverer    // nil: aws_org discovery and tests are unavailable
-	audit    AuditRecorder    // nil: no audit rows (the worker and CLI, which make no admin changes)
-	k8s      KubernetesTester // nil: EKS connection tests are unavailable
-	now      func() time.Time
+	repo                     Repo
+	cipher                   *Cipher
+	assets                   AssetPurger
+	findings                 FindingResolver
+	org, gcpOrg, azureTenant OrgDiscoverer    // nil: discovery is unavailable
+	audit                    AuditRecorder    // nil: no audit rows (the worker and CLI, which make no admin changes)
+	k8s                      KubernetesTester // nil: EKS connection tests are unavailable
+	now                      func() time.Time
 }
 
 func NewService(repo Repo, cipher *Cipher) *Service {
@@ -161,16 +161,6 @@ func (s *Service) record(ctx context.Context, action, id string, details map[str
 	}
 }
 
-// anyPresent reports whether at least one of keys has a non-empty value in config.
-func anyPresent(config map[string]string, keys []string) bool {
-	for _, k := range keys {
-		if config[k] != "" {
-			return true
-		}
-	}
-	return false
-}
-
 // Create validates and persists a new connector, encrypting its config.
 func (s *Service) Create(ctx context.Context, typ Type, name string, config map[string]string, eventSource string) (Connector, error) {
 	if !typ.Valid() {
@@ -191,6 +181,9 @@ func (s *Service) Create(ctx context.Context, typ Type, name string, config map[
 	}
 	if config[ChildKeyOrgConnectorID] != "" || config[ChildKeyAWSConnectorID] != "" {
 		return Connector{}, ErrManagedChild
+	}
+	if err := validateConnectorAuthAndOrgConfig(typ, config); err != nil {
+		return Connector{}, fmt.Errorf("Create: %w", err)
 	}
 	if typ == TypeAWSOrg {
 		if err := validateOrgConfig(config); err != nil {
@@ -235,7 +228,7 @@ func (s *Service) Get(ctx context.Context, id string) (Connector, error) {
 	if err != nil {
 		return Connector{}, fmt.Errorf("Get: %w", err)
 	}
-	if err := s.resolveManagedChild(ctx, &c); err != nil {
+	if err := s.resolveAnyManagedChild(ctx, &c); err != nil {
 		return Connector{}, fmt.Errorf("Get: connector %s: %w", id, err)
 	}
 	return c, nil
@@ -363,7 +356,7 @@ func (s *Service) Delete(ctx context.Context, id string) error {
 			}
 		}
 	}
-	if stored.Type == TypeAWSOrg {
+	if stored.Type.IsOrg() {
 		err = s.repo.DeleteOrg(ctx, id)
 	} else {
 		err = s.repo.Delete(ctx, id)
@@ -373,7 +366,7 @@ func (s *Service) Delete(ctx context.Context, id string) error {
 	}
 	s.record(ctx, AuditActionDelete, id, map[string]any{
 		"type": string(stored.Type), "name": stored.Name, "mode": string(stored.Mode),
-		"children_disabled": stored.Type == TypeAWSOrg,
+		"children_disabled": stored.Type.IsOrg(),
 	})
 	return nil
 }
@@ -532,8 +525,9 @@ func (s *Service) tenantSharedByOthers(ctx context.Context, selfID, tenant strin
 		if other.ID == selfID || other.Type != TypeAzure {
 			continue
 		}
-		// List leaves config encrypted; the subscription ID needs Get.
-		full, err := s.Get(ctx, other.ID)
+		// List leaves config encrypted; subscription_id is stored on the child
+		// itself, so getStored avoids failing on orphaned azure_tenant children.
+		full, err := s.getStored(ctx, other.ID)
 		if err != nil {
 			return false, fmt.Errorf("tenantSharedByOthers: %w", err)
 		}

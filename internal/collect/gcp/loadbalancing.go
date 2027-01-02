@@ -280,7 +280,7 @@ func sslPolicyWeakness(link string, byLink map[string]*compute.SslPolicy) (weak 
 
 // newLBClient builds the real Compute-backed lbAPI via ADC.
 func newLBClient(ctx context.Context) (lbAPI, error) {
-	svc, err := compute.NewService(ctx)
+	svc, err := compute.NewService(ctx, clientOptions(ctx)...)
 	if err != nil {
 		return nil, fmt.Errorf("newLBClient: %w", err)
 	}

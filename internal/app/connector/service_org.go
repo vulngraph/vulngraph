@@ -137,6 +137,12 @@ func roleARNIn(managementRoleARN, accountID, roleName string) string {
 // childConfig is everything an org child stores: references only. The hub
 // credential and the ExternalId are resolved from the org on read.
 func childConfig(org Connector, accountID string) map[string]string {
+	if org.Type == TypeGCPOrg {
+		return map[string]string{ChildKeyOrgConnectorID: org.ID, "project_id": accountID}
+	}
+	if org.Type == TypeAzureTenant {
+		return map[string]string{ChildKeyOrgConnectorID: org.ID, "subscription_id": accountID, AzureKeyTenantID: org.Config[AzureKeyTenantID]}
+	}
 	cfg := map[string]string{
 		ChildKeyOrgConnectorID: org.ID,
 		"role_arn":             roleARNIn(org.Config[OrgKeyManagementRoleARN], accountID, memberRoleName(org.Config)),
@@ -210,7 +216,7 @@ func (s *Service) getOrg(ctx context.Context, id string) (Connector, error) {
 	if err != nil {
 		return Connector{}, fmt.Errorf("getOrg: %w", err)
 	}
-	if org.Type != TypeAWSOrg {
+	if !org.Type.IsOrg() {
 		return Connector{}, ErrNotOrgConnector
 	}
 	return org, nil
@@ -254,14 +260,18 @@ func (s *Service) OrgAccountsListing(ctx context.Context, orgID string) (OrgAcco
 
 // TestOrg runs the aws_org connection test.
 func (s *Service) TestOrg(ctx context.Context, orgID string) (OrgTestReport, error) {
-	if s.org == nil {
+	if s.org == nil && s.gcpOrg == nil && s.azureTenant == nil {
 		return OrgTestReport{}, fmt.Errorf("TestOrg: %w", ErrNoOrgDiscoverer)
 	}
 	org, err := s.getOrg(ctx, orgID)
 	if err != nil {
 		return OrgTestReport{}, fmt.Errorf("TestOrg: %w", err)
 	}
-	return s.org.Test(ctx, org.Config), nil
+	d := s.discovererFor(org.Type)
+	if d == nil {
+		return OrgTestReport{}, fmt.Errorf("TestOrg: %w", ErrNoOrgDiscoverer)
+	}
+	return d.Test(ctx, org.Config), nil
 }
 
 // ReconcileAllOrgs runs discovery for every enabled aws_org connector. One
@@ -274,7 +284,7 @@ func (s *Service) ReconcileAllOrgs(ctx context.Context) ([]string, error) {
 	var created []string
 	var errs []error
 	for _, c := range conns {
-		if c.Type != TypeAWSOrg {
+		if !c.Type.IsOrg() {
 			continue
 		}
 		res, err := s.ReconcileOrg(ctx, c.ID)
@@ -297,15 +307,19 @@ func (s *Service) ReconcileAllOrgs(ctx context.Context) ([]string, error) {
 // connector as a sync error and returned: "could not list" must not read as
 // "every account left the organization".
 func (s *Service) ReconcileOrg(ctx context.Context, orgID string) (ReconcileResult, error) {
-	if s.org == nil {
+	if s.org == nil && s.gcpOrg == nil && s.azureTenant == nil {
 		return ReconcileResult{}, fmt.Errorf("ReconcileOrg: %w", ErrNoOrgDiscoverer)
 	}
 	org, err := s.getOrg(ctx, orgID)
 	if err != nil {
 		return ReconcileResult{}, fmt.Errorf("ReconcileOrg: %w", err)
 	}
-	filters := parseOrgFilters(org.Config)
-	discovered, err := s.org.ListAccounts(ctx, org.Config, filters.needsOUs())
+	discoverer := s.discovererFor(org.Type)
+	if discoverer == nil {
+		return ReconcileResult{}, fmt.Errorf("ReconcileOrg: %w", ErrNoOrgDiscoverer)
+	}
+	filters := parseCloudOrgFilters(org.Type, org.Config)
+	discovered, err := discoverer.ListAccounts(ctx, org.Config, filters.needsOUs())
 	if err == nil && len(discovered) == 0 {
 		err = ErrEmptyDiscovery
 	}
@@ -313,12 +327,17 @@ func (s *Service) ReconcileOrg(ctx context.Context, orgID string) (ReconcileResu
 		s.recordOrgSync(ctx, orgID, err, false)
 		return ReconcileResult{}, fmt.Errorf("ReconcileOrg: discovery: %w", err)
 	}
+	if org.Type == TypeAzureTenant {
+		for i := range discovered {
+			discovered[i].ID = strings.ToLower(discovered[i].ID)
+		}
+	}
 	prev, err := s.repo.ListOrgAccounts(ctx, orgID)
 	if err != nil {
 		s.recordOrgSync(ctx, orgID, err, false)
 		return ReconcileResult{}, fmt.Errorf("ReconcileOrg: %w", err)
 	}
-	owners, err := s.awsAccountOwners(ctx, orgID)
+	owners, err := s.accountOwnersFor(ctx, orgID, org.Type.ChildType())
 	if err != nil {
 		s.recordOrgSync(ctx, orgID, err, false)
 		return ReconcileResult{}, fmt.Errorf("ReconcileOrg: %w", err)
@@ -411,7 +430,7 @@ type orphanChild struct {
 // awsAccountOwners finds, for each account, the aws connectors other than
 // this org's own children that collect it, so discovery neither creates a
 // second connector sweeping an account nor ignores a child it can adopt.
-func (s *Service) awsAccountOwners(ctx context.Context, orgID string) (accountOwners, error) {
+func (s *Service) accountOwnersFor(ctx context.Context, orgID string, childType Type) (accountOwners, error) {
 	conns, err := s.repo.List(ctx, false)
 	if err != nil {
 		return accountOwners{}, fmt.Errorf("awsAccountOwners: %w", err)
@@ -419,12 +438,12 @@ func (s *Service) awsAccountOwners(ctx context.Context, orgID string) (accountOw
 	out := accountOwners{owned: map[string]string{}, orphans: map[string]orphanChild{}, stored: map[string]Connector{}, self: map[string]orphanChild{}}
 	parents := map[string]bool{}
 	for _, c := range conns {
-		if c.Type == TypeAWSOrg {
+		if c.Type.IsOrg() && c.Type.ChildType() == childType {
 			parents[c.ID] = true
 		}
 	}
 	for _, c := range conns {
-		if c.Type != TypeAWS {
+		if c.Type != childType {
 			continue
 		}
 		if err := s.decryptInto(&c); err != nil {
@@ -432,7 +451,7 @@ func (s *Service) awsAccountOwners(ctx context.Context, orgID string) (accountOw
 		}
 		out.stored[c.ID] = c.Connector
 		parent := c.Config[ChildKeyOrgConnectorID]
-		acct := awsAccountID(c.Config)
+		acct := childAccountID(childType, c.Config)
 		if parent == orgID {
 			if acct != "" {
 				out.self[acct] = orphanChild{id: c.ID, enabled: c.Enabled}
@@ -455,7 +474,7 @@ func (s *Service) awsAccountOwners(ctx context.Context, orgID string) (accountOw
 // is the account's own status (error), never the whole pass's.
 func (s *Service) applyAccount(ctx context.Context, org Connector, owners accountOwners, f orgFilters,
 	d *DiscoveredAccount, p *OrgAccount, now time.Time, res *ReconcileResult) OrgAccount {
-	status, detail, action := planAccount(f, d)
+	status, detail, action := planCloudAccount(org.Type, f, d)
 	row := OrgAccount{OrgConnectorID: org.ID, Status: status, StatusDetail: detail, LastSeenAt: now}
 	if p != nil {
 		row = *p
@@ -523,13 +542,13 @@ func (s *Service) applyAccount(ctx context.Context, org Connector, owners accoun
 // createChild creates the account's child connector, references only.
 func (s *Service) createChild(ctx context.Context, org Connector, accountID string) (string, error) {
 	cfg := childConfig(org, accountID)
-	if err := checkChildConfig(cfg); err != nil {
+	if err := checkCloudChildConfig(org.Type.ChildType(), cfg); err != nil {
 		return "", fmt.Errorf("createChild: %w", err)
 	}
-	stored, err := s.repo.Create(ctx, Connector{Type: TypeAWS, Name: org.Name + "-" + accountID, Enabled: true},
+	stored, err := s.repo.Create(ctx, Connector{Type: org.Type.ChildType(), Name: org.Name + "-" + accountID, Enabled: true},
 		func(id string) ([]byte, error) { return s.encryptConfig(id, cfg) })
 	if errors.Is(err, ErrNameTaken) {
-		return "", fmt.Errorf("createChild: an aws connector named %q already exists — rename or delete it", org.Name+"-"+accountID)
+		return "", fmt.Errorf("createChild: a %s connector named %q already exists — rename or delete it", org.Type.ChildType(), org.Name+"-"+accountID)
 	}
 	if err != nil {
 		return "", fmt.Errorf("createChild: %w", err)
@@ -546,7 +565,7 @@ func (s *Service) refreshChild(ctx context.Context, org Connector, cur Connector
 	childID := cur.ID
 	want := childConfig(org, accountID)
 	if !maps.Equal(cur.Config, want) {
-		if err := checkChildConfig(want); err != nil {
+		if err := checkCloudChildConfig(org.Type.ChildType(), want); err != nil {
 			return fmt.Errorf("refreshChild: %w", err)
 		}
 		enc, err := s.encryptConfig(childID, want)
@@ -603,6 +622,7 @@ func planAccount(f orgFilters, d *DiscoveredAccount) (OrgAccountStatus, string, 
 // orgFilters are an org connector's account/OU scope rules.
 type orgFilters struct {
 	includeAccounts, excludeAccounts, includeOUs, excludeOUs map[string]bool
+	excludePatterns                                          []*regexp.Regexp
 }
 
 func parseOrgFilters(cfg map[string]string) orgFilters {
@@ -624,6 +644,11 @@ func (f orgFilters) needsOUs() bool { return len(f.includeOUs) > 0 || len(f.excl
 // inScope reports whether the filters keep account a. known is false when the
 // answer depends on an OU path the listing did not provide.
 func (f orgFilters) inScope(a DiscoveredAccount) (in, known bool) {
+	for _, pattern := range f.excludePatterns {
+		if pattern.MatchString(a.ID) {
+			return false, true
+		}
+	}
 	if f.excludeAccounts[a.ID] {
 		return false, true
 	}

@@ -286,7 +286,7 @@ export type AssetDiskScan = Schemas["AssetDiskScan"];
 export type ConnectorDiskScan = Schemas["ConnectorDiskScan"];
 export type DiskScanMode = Schemas["DiskScanMode"];
 export type DeclaredEnvironment = Schemas["DeclaredEnvironment"];
-// aws_org connectors (ADR 091): discovered accounts and the connection test.
+// Organization connectors: discovered members and the connection test.
 export type OrgAccount = Schemas["OrgAccount"];
 export type OrgAccountListing = Schemas["OrgAccountListing"];
 export type OrgTestReport = Schemas["OrgTestReport"];
@@ -378,17 +378,18 @@ export interface CreateAPIKeyResponse extends APIKey {
 }
 
 // connectorConfigKeys mirrors connector/domain.go:requiredKeys — the per-provider
-// config inputs the create form renders. Keep in sync with the backend. Cloud
-// auth is OIDC-only: AWS/GCP take a role/project reference, no secret;
-// only GitHub still supplies a credential. `kubernetes` needs no config in-cluster;
+// config inputs the create form renders. Keep in sync with the backend.
+// `kubernetes` needs no config in-cluster;
 // in eks mode the form uses kubernetesEKSConfigKeys instead.
 export const connectorConfigKeys: Record<ConnectorType, string[]> = {
   aws: ["role_arn", "region"],
   aws_org: ["management_role_arn", "external_id"],
   gcp: ["project_id"],
+  gcp_org: ["parent"],
   github: ["app_id", "installation_id", "private_key_pem"],
   kubernetes: [],
   azure: ["subscription_id"],
+  azure_tenant: ["tenant_id"],
   oci: ["tenancy_id", "compartment_id", "region", "namespace", "user_id", "fingerprint", "private_key_pem"],
   cloudflare: ["account_id", "api_token"],
   okta: ["domain", "api_token"],
@@ -414,6 +415,10 @@ export const kubernetesEKSOptionalConfigKeys = [
 // repo_security_settings set to "off" skips the one-request-per-repository
 // secret scanning read.
 export const connectorOptionalConfigKeys: Partial<Record<ConnectorType, string[]>> = {
+  gcp: ["auth_mode", "workload_identity_audience", "service_account_impersonation_url", "impersonate_service_account", "aws_region", "oidc_token_file", "service_account_json", "quota_project", "execute_service_account"],
+  gcp_org: ["auth_mode", "workload_identity_audience", "service_account_impersonation_url", "impersonate_service_account", "aws_region", "oidc_token_file", "service_account_json", "quota_project", "execute_service_account", "include_folders", "exclude_folders", "include_projects", "exclude_projects", "exclude_project_patterns"],
+  azure: ["auth_mode", "tenant_id", "client_id", "client_secret", "client_certificate_pem", "client_certificate_password", "oidc_token_file", "execute_tenant_id", "execute_client_id", "execute_client_secret", "execute_client_certificate_pem", "execute_client_certificate_password"],
+  azure_tenant: ["auth_mode", "management_group_id", "client_id", "client_secret", "client_certificate_pem", "client_certificate_password", "oidc_token_file", "execute_client_id", "execute_client_secret", "execute_client_certificate_pem", "execute_client_certificate_password", "include_subscriptions", "exclude_subscriptions", "include_management_groups", "exclude_management_groups"],
   oci: ["discovery_mode"],
   github: ["webhook_secret", "repo_security_settings"],
   // In-cluster: the inventory prefix and the cluster's kube-system UID.

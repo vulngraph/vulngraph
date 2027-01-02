@@ -15,13 +15,63 @@ import (
 )
 
 type fakeEFS struct {
-	fss       []efstypes.FileSystemDescription
-	fsPage2   error
-	points    []efstypes.AccessPointDescription
-	backup    map[string]efstypes.Status // absent ⇒ PolicyNotFound
-	backupErr map[string]error
-	policies  map[string]string // absent ⇒ PolicyNotFound
-	policyErr map[string]error
+	fss         []efstypes.FileSystemDescription
+	fsPage2     error
+	points      []efstypes.AccessPointDescription
+	backup      map[string]efstypes.Status // absent ⇒ PolicyNotFound
+	backupErr   map[string]error
+	policies    map[string]string // absent ⇒ PolicyNotFound
+	policyErr   map[string]error
+	targets     map[string][]efstypes.MountTargetDescription
+	targetErr   map[string]int
+	targetStuck map[string]bool
+}
+
+func (f *fakeEFS) DescribeMountTargets(_ context.Context, in *efs.DescribeMountTargetsInput, _ ...func(*efs.Options)) (*efs.DescribeMountTargetsOutput, error) {
+	id, page := awssdk.ToString(in.FileSystemId), fakePage(in.Marker)
+	if f.targetStuck[id] {
+		return &efs.DescribeMountTargetsOutput{NextMarker: awssdk.String("1")}, nil
+	}
+	if fail, ok := f.targetErr[id]; ok && fail == page {
+		return nil, errFakeDenied
+	}
+	targets := f.targets[id]
+	if page >= len(targets) {
+		return &efs.DescribeMountTargetsOutput{}, nil
+	}
+	return &efs.DescribeMountTargetsOutput{MountTargets: targets[page : page+1], NextMarker: fakeNextToken(page, len(targets))}, nil
+}
+
+func TestEFSMountTargetInventory(t *testing.T) {
+	f := &fakeEFS{
+		fss: []efstypes.FileSystemDescription{efsFS("fs-pages", nil), efsFS("fs-empty", nil), efsFS("fs-denied", nil), efsFS("fs-stuck", nil), efsFS("fs-missing", nil)},
+		targets: map[string][]efstypes.MountTargetDescription{
+			"fs-pages":   {{SubnetId: awssdk.String("subnet-b")}, {SubnetId: awssdk.String("subnet-a")}, {SubnetId: awssdk.String("subnet-a")}},
+			"fs-denied":  {{SubnetId: awssdk.String("subnet-a")}, {SubnetId: awssdk.String("subnet-b")}},
+			"fs-missing": {{SubnetId: awssdk.String("subnet-a")}, {}},
+		},
+		targetErr:   map[string]int{"fs-denied": 1},
+		targetStuck: map[string]bool{"fs-stuck": true},
+	}
+	assets, err := collectEFSFileSystems(t.Context(), f, &fakeBackup{}, "region", "", time.Now())
+	require.NoError(t, err)
+	byName := map[string]asset.Asset{}
+	for _, a := range assets {
+		byName[a.Name] = a
+	}
+	require.Equal(t, "3", byName["fs-pages"].Metadata["mount_target_count"])
+	require.Equal(t, "subnet-a,subnet-b", byName["fs-pages"].Metadata["subnet_ids"])
+	require.Equal(t, "0", byName["fs-empty"].Metadata["mount_target_count"])
+	require.NotContains(t, byName["fs-empty"].Metadata, "subnet_ids")
+	require.NotContains(t, byName["fs-denied"].Metadata, "mount_target_count")
+	require.NotContains(t, byName["fs-denied"].Metadata, "subnet_ids")
+	require.NotContains(t, byName["fs-stuck"].Metadata, "mount_target_count")
+	require.NotContains(t, byName["fs-stuck"].Metadata, "subnet_ids")
+	require.Equal(t, "2", byName["fs-missing"].Metadata["mount_target_count"])
+	require.NotContains(t, byName["fs-missing"].Metadata, "subnet_ids")
+	denied := []asset.Asset{byName["fs-denied"]}
+	annotateRouting(denied, map[string]*regionRoutes{})
+	require.NotContains(t, denied[0].Metadata, "in_public_subnet")
 }
 
 func (f *fakeEFS) DescribeFileSystems(_ context.Context, in *efs.DescribeFileSystemsInput, _ ...func(*efs.Options)) (*efs.DescribeFileSystemsOutput, error) {

@@ -395,7 +395,7 @@ func annotateRouting(assets []asset.Asset, routes map[string]*regionRoutes) {
 		switch a.Type {
 		case "ec2_instance":
 			ids = splitCSV(a.Metadata["subnet_id"])
-		case "rds_instance", "ecs_service":
+		case "rds_instance", "ecs_service", "efs_file_system":
 			// An awsvpc ECS task can be placed in any of its service's subnets.
 			ids = splitCSV(a.Metadata["subnet_ids"])
 		case "network_acl":

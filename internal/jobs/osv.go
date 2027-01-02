@@ -501,6 +501,9 @@ func (w *OSVWorker) reconcileSupplyChain(ctx context.Context, inv packageInvento
 		}
 		successors = append(successors, pairsOf(batch)...)
 		for _, f := range batch {
+			if f.Metadata["advisory_source"] == "nodejs" {
+				continue // the runtime feed reconciles only after a successful fetch
+			}
 			listed[f.ID] = firstSeenOf(f)
 			switch {
 			case inv.gone(f):

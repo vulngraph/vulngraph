@@ -53,20 +53,34 @@ func (InternetReach) Name() string { return sourceInternetReach }
 const reachUnreachablePenalty = -25
 
 func (r InternetReach) Evaluate(ctx context.Context, f finding.Finding) (Factor, bool, error) {
-	if r.Reach == nil || f.ResourceID == "" {
+	baseImage := f.Source == "base_image" && f.ResourceType == "container_image"
+	if f.ResourceID == "" {
 		return Factor{}, false, nil
 	}
+	workloadPath := baseImage && f.Metadata[asset.MetaWorkloadExposed] == "true"
+	fallback := func() (Factor, bool, error) {
+		if workloadPath {
+			return Factor{Source: sourceInternetReach, Points: reachPoints(1), Detail: "a workload running this image has a direct or modeled internet path"}, true, nil
+		}
+		return Factor{}, false, nil
+	}
+	if r.Reach == nil {
+		return fallback()
+	}
 	// Only findings where external reachability is the dominant risk driver.
-	if !reachabilityMeaningful(f) {
+	if !baseImage && !reachabilityMeaningful(f) {
 		return Factor{}, false, nil
 	}
 	// A none that the resource's own exposure tier does not confirm is unknown.
 	hops, ok, err := gateReachNone(r.Reach, r.Exposure).InternetHops(ctx, f.ResourceID)
 	if err != nil {
+		if workloadPath {
+			return fallback()
+		}
 		return Factor{}, false, err
 	}
 	if !ok {
-		return Factor{}, false, nil // unknown → no signal (fail-open)
+		return fallback()
 	}
 	switch {
 	case hops == 0:
@@ -91,6 +105,9 @@ func (r InternetReach) Evaluate(ctx context.Context, f finding.Finding) (Factor,
 			Detail: modeledReachDetail(hops),
 		}, true, nil
 	case hops == reachNone:
+		if baseImage {
+			return fallback()
+		}
 		// Definitively unreachable. Never demote a known-exploited finding (the
 		// exploit may not need internet reachability, and KEV must stay urgent).
 		if f.KnownExploited {

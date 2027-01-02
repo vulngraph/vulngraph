@@ -18,6 +18,7 @@ func awsStorageServiceChecks() []Check {
 	return []Check{
 		awsEFSNotEncrypted,
 		awsEFSPolicyPublic,
+		awsEFSMountTargetPublicSubnet,
 		awsEFSNotInBackupPlan,
 		awsEFSAutomaticBackupsDisabled,
 		awsEFSAccessPointRootDirectory,
@@ -38,6 +39,25 @@ func awsStorageServiceChecks() []Check {
 		awsDAXNotEncryptedAtRest,
 		awsDAXNotEncryptedInTransit,
 	}
+}
+
+var awsEFSMountTargetPublicSubnet = Check{
+	ID:          "aws-efs-mount-target-public-subnet",
+	Title:       "EFS file system has a mount target in a public subnet",
+	Description: "A mount target is in a subnet whose route table has an internet gateway route. This placement alone does not establish internet access to the mount target; routing and security groups also govern access.",
+	Remediation: "Move the mount target to a private subnet: in the EFS console, open the file system's Network tab and manage mount targets, or use `aws efs delete-mount-target --mount-target-id ID` followed by `aws efs create-mount-target --file-system-id FS --subnet-id SUBNET --security-groups SG`. Plan for client disruption and restrict the security group to intended clients.",
+	Type:        "misconfiguration",
+	Severity:    finding.SeverityMedium,
+	Provider:    asset.ProviderAWS,
+	AssetType:   "efs_file_system",
+	Violates:    func(a asset.Asset) bool { return a.Metadata["in_public_subnet"] == "true" },
+	EvidenceFor: func(a asset.Asset) map[string]string {
+		ev := map[string]string{"in_public_subnet": "true"}
+		if ids := a.Metadata["subnet_ids"]; ids != "" {
+			ev["subnet_ids"] = ids
+		}
+		return ev
+	},
 }
 
 var awsEFSNotEncrypted = Check{

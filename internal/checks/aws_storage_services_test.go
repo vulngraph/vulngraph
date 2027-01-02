@@ -8,8 +8,43 @@ import (
 	"github.com/vulngraph/vulngraph/internal/app/asset"
 )
 
+func TestEFSMountTargetPublicSubnetRegistered(t *testing.T) {
+	for _, c := range Default().All() {
+		if c.ID != "aws-efs-mount-target-public-subnet" {
+			continue
+		}
+		a := asset.Asset{Metadata: map[string]string{"in_public_subnet": "true", "subnet_ids": "subnet-a"}}
+		require.True(t, c.Violates(a))
+		require.True(t, c.Evaluable(a))
+		require.Equal(t, map[string]string{"in_public_subnet": "true", "subnet_ids": "subnet-a"}, c.EvidenceFor(a))
+		delete(a.Metadata, "subnet_ids")
+		require.Equal(t, map[string]string{"in_public_subnet": "true"}, c.EvidenceFor(a))
+		a.Metadata["in_public_subnet"] = "false"
+		require.True(t, c.Evaluable(a))
+		require.False(t, c.Violates(a))
+		delete(a.Metadata, "in_public_subnet")
+		require.False(t, c.Evaluable(a))
+		return
+	}
+	t.Fatal("EFS mount target check not registered")
+}
+
+func TestEFSMountTargetZeroIsEvaluable(t *testing.T) {
+	c := registered(t, awsEFSMountTargetPublicSubnet.ID)
+	empty := awsAsset("efs_file_system", map[string]string{"mount_target_count": "0", "in_public_subnet": "false"})
+	require.True(t, c.Evaluable(empty))
+	require.False(t, c.Violates(empty))
+	require.False(t, c.Evaluable(awsAsset("efs_file_system", map[string]string{})))
+}
+
 func TestAwsStorageServiceChecksNeverFireOnAbsentData(t *testing.T) {
 	runAbsentDataRows(t, []absentDataRow{
+		{
+			name: "aws-efs-mount-target-public-subnet", check: awsEFSMountTargetPublicSubnet,
+			violating: map[string]string{"in_public_subnet": "true"},
+			compliant: map[string]string{"in_public_subnet": "false"},
+			unknown:   map[string]string{},
+		},
 		{
 			name: "aws-efs-not-encrypted", check: awsEFSNotEncrypted,
 			violating: map[string]string{"encrypted": "false"},

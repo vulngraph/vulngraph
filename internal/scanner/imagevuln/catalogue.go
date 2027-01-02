@@ -59,6 +59,9 @@ func RuntimeOf(purls []string) Runtime {
 	found := map[Runtime]bool{}
 	compiled := false
 	for _, p := range purls {
+		if strings.HasPrefix(p, "pkg:generic/nodejs/node@") {
+			found[RuntimeNode] = true
+		}
 		typ := purlType(p)
 		if rt, ok := interpreterRuntimes[typ]; ok {
 			found[rt] = true

@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"sort"
-	"strconv"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -82,6 +81,7 @@ func enqueueBaseImages(ctx context.Context) {
 // BaseImageInventory is the slice of the asset service the job reads.
 type BaseImageInventory interface {
 	ConfirmedExposureIDs(context.Context, []string) ([]string, error)
+	ExposureAssessByIDs(context.Context, []string) (map[string]asset.ExposureAssessment, error)
 	ListByType(ctx context.Context, assetType string, limit int) ([]asset.Asset, error)
 	EdgesTo(ctx context.Context, dstIDs []string) ([]asset.Edge, error)
 	EdgesOutBatch(ctx context.Context, srcIDs []string, edgeType string) ([]asset.Edge, error)
@@ -101,6 +101,9 @@ type BaseImageWorker struct {
 	findings  vmVulnFindingStore
 	catalogue imagevuln.Catalogue
 	metrics   BaseImageCoverageObserver
+	reach     interface {
+		InternetHops(context.Context, string) (int, bool, error)
+	}
 	// deletions: see VMVulnWorker.deletions.
 	deletions DeletionRecords
 }
@@ -111,13 +114,14 @@ func (BaseImageWorker) Timeout(_ *river.Job[RefreshBaseImagesArgs]) time.Duratio
 
 // runningImage is one live container image some workload runs.
 type runningImage struct {
-	img       asset.Asset
-	base      asset.ImageBase
-	scanned   bool // the sweep recorded an identity for it
-	workloads []string
-	exposed   []string          // the workloads running it that are directly internet-exposed
-	purls     []string          // its runs_package destinations
-	repos     map[string]string // owning repo id → file declaring the image
+	img             asset.Asset
+	base            asset.ImageBase
+	scanned         bool // the sweep recorded an identity for it
+	workloads       []string
+	exposed         []string // workloads with a direct or modeled internet path
+	exposureUnknown bool
+	purls           []string          // its runs_package destinations
+	repos           map[string]string // owning repo id → file declaring the image
 }
 
 // identity is the image's coverage state (obs.BaseIdentity*).
@@ -310,11 +314,7 @@ func (w *BaseImageWorker) attachEdges(ctx context.Context, batch []*runningImage
 	return nil
 }
 
-// attachExposure marks an image exposed when a workload running it has a
-// direct exposed_to_internet edge — the same rule the supply-chain image
-// lineage uses (enrich.SupplyChainExposure.imageDeployExposure). A workload
-// fronted by a load balancer or ingress is reached by enrich's internet-hops
-// BFS on the finding itself, not here.
+// attachExposure combines confirmed direct exposures with modeled paths.
 func (w *BaseImageWorker) attachExposure(ctx context.Context, running []*runningImage) error {
 	seen := map[string]bool{}
 	var workloads []string
@@ -336,10 +336,43 @@ func (w *BaseImageWorker) attachExposure(ctx context.Context, running []*running
 			exposed[id] = true
 		}
 	}
+	unknown := map[string]bool{}
+	var unreached []string
+	for _, wl := range workloads {
+		if exposed[wl] {
+			continue
+		}
+		if w.reach == nil {
+			unknown[wl] = true
+			continue
+		}
+		hops, known, err := w.reach.InternetHops(ctx, wl)
+		if err != nil || !known {
+			unknown[wl] = true
+		} else if hops >= 0 {
+			exposed[wl] = true
+		} else {
+			unreached = append(unreached, wl)
+		}
+	}
+	for start := 0; start < len(unreached); start += baseImageWorkloadBatch {
+		batch := unreached[start:min(start+baseImageWorkloadBatch, len(unreached))]
+		assessments, err := w.assets.ExposureAssessByIDs(ctx, batch)
+		for _, id := range batch {
+			a, ok := assessments[id]
+			confirmed := ok && ((a.Tier == asset.PublicAccessNone && a.Why == "") || a.Why == asset.ExposureUnknownNotEvaluated)
+			if err != nil || !confirmed {
+				unknown[id] = true
+			}
+		}
+	}
 	for _, r := range running {
 		for _, wl := range r.workloads {
 			if exposed[wl] {
 				r.exposed = append(r.exposed, wl)
+			}
+			if unknown[wl] {
+				r.exposureUnknown = true
 			}
 		}
 	}
@@ -383,6 +416,9 @@ func eolFindings(running []*runningImage, now time.Time) []finding.Finding {
 		for _, c := range imageChecks {
 			if f, ok := c.Evaluate(a, now); ok {
 				f.Source = baseImageSource
+				if a.Metadata[asset.MetaWorkloadReachMeasured] == "true" {
+					f.Metadata[asset.MetaWorkloadReachMeasured] = "true"
+				}
 				out = append(out, f)
 			}
 		}
@@ -399,7 +435,19 @@ func withBaseMetadata(r *runningImage) asset.Asset {
 		a.Metadata[k] = v
 	}
 	a.Metadata[asset.MetaBaseImageSource] = r.base.BaseImageSource
-	a.Metadata[asset.MetaWorkloadExposed] = strconv.FormatBool(len(r.exposed) > 0)
+	delete(a.Metadata, asset.MetaWorkloadExposed)
+	delete(a.Metadata, asset.MetaWorkloadReachMeasured)
+	if !r.exposureUnknown && len(r.workloads) > 0 {
+		a.Metadata[asset.MetaWorkloadReachMeasured] = "true"
+	} else if r.exposureUnknown {
+		a.Metadata[asset.MetaWorkloadReachMeasured] = "false"
+	}
+	switch {
+	case len(r.exposed) > 0:
+		a.Metadata[asset.MetaWorkloadExposed] = "true"
+	case !r.exposureUnknown && len(r.workloads) > 0:
+		a.Metadata[asset.MetaWorkloadExposed] = "false"
+	}
 	if r.base.BaseOS != "" {
 		a.Metadata[asset.MetaBaseOS] = r.base.BaseOS
 	}

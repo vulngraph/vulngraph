@@ -38,6 +38,12 @@ func TestNoCheckFiresOnEmptyMetadata(t *testing.T) {
 func TestChecksNeverFireOnAbsentData(t *testing.T) {
 	runAbsentDataRows(t, []absentDataRow{
 		{
+			name: "aws-efs-mount-target-public-subnet", check: awsEFSMountTargetPublicSubnet,
+			violating: map[string]string{"in_public_subnet": "true"},
+			compliant: map[string]string{"in_public_subnet": "false"},
+			unknown:   map[string]string{"subnet_ids": "subnet-a"},
+		},
+		{
 			name: "gcp-gce-no-oslogin", check: gcpGCENoOSLogin,
 			violating: map[string]string{"oslogin": "false"},
 			compliant: map[string]string{"oslogin": "true"},

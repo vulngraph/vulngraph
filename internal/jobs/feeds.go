@@ -13,12 +13,13 @@ import (
 // egress.Disabled (envswitch.Parse spellings; an unrecognised value is a startup
 // error); egress.OfflineEnv (OFFLINE_MODE=true) turns them all off at once. docs/configuration.md#network-egress is the operator-facing list.
 const (
-	KEVDisabledEnv           = "INTEL_KEV_DISABLED"      // CISA KEV catalog
-	EPSSDisabledEnv          = "INTEL_EPSS_DISABLED"     // FIRST.org EPSS scores
-	MalFeedDisabledEnv       = "INTEL_MALFEED_DISABLED"  // OSV malicious-packages feed on GitHub
-	OSVDisabledEnv           = "INTEL_OSV_DISABLED"      // api.osv.dev package queries
-	ALASDisabledEnv          = "INTEL_ALAS_DISABLED"     // Amazon Linux advisories (cdn.amazonlinux.com updateinfo)
-	ELSADisabledEnv          = "INTEL_ELSA_DISABLED"     // Oracle Linux advisories (yum.oracle.com updateinfo)
+	KEVDisabledEnv           = "INTEL_KEV_DISABLED"     // CISA KEV catalog
+	EPSSDisabledEnv          = "INTEL_EPSS_DISABLED"    // FIRST.org EPSS scores
+	MalFeedDisabledEnv       = "INTEL_MALFEED_DISABLED" // OSV malicious-packages feed on GitHub
+	OSVDisabledEnv           = "INTEL_OSV_DISABLED"     // api.osv.dev package queries
+	ALASDisabledEnv          = "INTEL_ALAS_DISABLED"    // Amazon Linux advisories (cdn.amazonlinux.com updateinfo)
+	ELSADisabledEnv          = "INTEL_ELSA_DISABLED"    // Oracle Linux advisories (yum.oracle.com updateinfo)
+	NodeJSDisabledEnv        = "INTEL_NODEJS_DISABLED"
 	DomainMonitorDisabledEnv = "DOMAIN_MONITOR_DISABLED" // crt.sh certificate-transparency lookups
 )
 
@@ -35,6 +36,7 @@ type Feeds struct {
 	OSV           bool
 	ALAS          bool
 	ELSA          bool
+	NodeJS        bool
 	DomainMonitor bool
 }
 
@@ -56,6 +58,7 @@ func FeedsFromEnv(getenv func(string) string) (Feeds, error) {
 		OSV:           on(OSVDisabledEnv),
 		ALAS:          on(ALASDisabledEnv),
 		ELSA:          on(ELSADisabledEnv),
+		NodeJS:        on(NodeJSDisabledEnv),
 		DomainMonitor: on(DomainMonitorDisabledEnv),
 	}
 	if len(errs) > 0 {
@@ -78,6 +81,7 @@ func (f Feeds) Disabled() []string {
 		{f.OSV, OSVDisabledEnv},
 		{f.ALAS, ALASDisabledEnv},
 		{f.ELSA, ELSADisabledEnv},
+		{f.NodeJS, NodeJSDisabledEnv},
 		{f.DomainMonitor, DomainMonitorDisabledEnv},
 	} {
 		if !feed.on {

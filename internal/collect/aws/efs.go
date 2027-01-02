@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -26,6 +28,7 @@ var efsSensitiveActions = []string{
 type efsAPI interface {
 	DescribeFileSystems(context.Context, *efs.DescribeFileSystemsInput, ...func(*efs.Options)) (*efs.DescribeFileSystemsOutput, error)
 	DescribeAccessPoints(context.Context, *efs.DescribeAccessPointsInput, ...func(*efs.Options)) (*efs.DescribeAccessPointsOutput, error)
+	DescribeMountTargets(context.Context, *efs.DescribeMountTargetsInput, ...func(*efs.Options)) (*efs.DescribeMountTargetsOutput, error)
 	// DescribeBackupPolicy and DescribeFileSystemPolicy answer "none set"
 	// with PolicyNotFound, an observation rather than a failed read.
 	DescribeBackupPolicy(context.Context, *efs.DescribeBackupPolicyInput, ...func(*efs.Options)) (*efs.DescribeBackupPolicyOutput, error)
@@ -53,10 +56,33 @@ func collectEFSFileSystems(ctx context.Context, client efsAPI, plans backupPlanA
 		return nil, fmt.Errorf("collectEFSFileSystems: %w", err)
 	}
 	metas := make([]map[string]string, len(fss))
-	var backupFailed, policyFailed atomic.Int32
+	var backupFailed, policyFailed, targetsFailed atomic.Int32
 	eachBounded(ctx, len(fss), eachBoundedTimeout, "efs", func(ctx context.Context, i int) {
 		metas[i] = efsMetadata(fss[i])
 		id := fss[i].FileSystemId
+		if targets, err := listEFSMountTargets(ctx, client, id); err != nil {
+			targetsFailed.Add(1)
+		} else {
+			metas[i]["mount_target_count"] = strconv.Itoa(len(targets))
+			subnets := map[string]bool{}
+			complete := true
+			for _, target := range targets {
+				subnet := awssdk.ToString(target.SubnetId)
+				if subnet == "" {
+					complete = false
+				} else {
+					subnets[subnet] = true
+				}
+			}
+			if complete && len(subnets) > 0 {
+				ids := make([]string, 0, len(subnets))
+				for subnet := range subnets {
+					ids = append(ids, subnet)
+				}
+				sort.Strings(ids)
+				metas[i]["subnet_ids"] = strings.Join(ids, ",")
+			}
+		}
 		var notFound *efstypes.PolicyNotFound
 		switch bp, err := client.DescribeBackupPolicy(ctx, &efs.DescribeBackupPolicyInput{FileSystemId: id}); {
 		case err == nil && bp.BackupPolicy != nil:
@@ -89,6 +115,10 @@ func collectEFSFileSystems(ctx context.Context, client efsAPI, plans backupPlanA
 		log.FromContext(ctx).Warn().Str("region", region).Int32("file_systems", n).
 			Msg("efs: file system policy unreadable (check elasticfilesystem:DescribeFileSystemPolicy); public grant unknown for those file systems")
 	}
+	if n := targetsFailed.Load(); n > 0 {
+		log.FromContext(ctx).Warn().Str("region", region).Int32("file_systems", n).
+			Msg("efs: mount targets unreadable (check elasticfilesystem:DescribeMountTargets); subnet placement unknown for those file systems")
+	}
 	if len(fss) > 0 {
 		stampEFSBackupPlanCoverage(ctx, plans, fss, metas, region)
 	}
@@ -110,6 +140,25 @@ func collectEFSFileSystems(ctx context.Context, client efsAPI, plans backupPlanA
 		})
 	}
 	return append(assets, points...), nil
+}
+
+func listEFSMountTargets(ctx context.Context, client efsAPI, id *string) ([]efstypes.MountTargetDescription, error) {
+	var targets []efstypes.MountTargetDescription
+	var marker *string
+	for {
+		page, err := client.DescribeMountTargets(ctx, &efs.DescribeMountTargetsInput{FileSystemId: id, Marker: marker})
+		if err != nil {
+			return nil, fmt.Errorf("listEFSMountTargets: %w", err)
+		}
+		targets = append(targets, page.MountTargets...)
+		if lastPage(page.NextMarker) {
+			return targets, nil
+		}
+		if err := checkTokenAdvanced(marker, page.NextMarker); err != nil {
+			return nil, fmt.Errorf("listEFSMountTargets: %w", err)
+		}
+		marker = page.NextMarker
+	}
 }
 
 func listEFSFileSystems(ctx context.Context, client efsAPI) ([]efstypes.FileSystemDescription, error) {

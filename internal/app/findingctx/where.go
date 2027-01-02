@@ -442,6 +442,8 @@ func exposureLine(fc FindingContext, kind string, scoped bool) WhereLine {
 	switch {
 	case e.ObservedPublicAccess():
 		return line(WhereYes, "yes: internet-exposed (confirmed)"+publicNote, resourceLinks(f)...)
+	case e.ModeledReach():
+		return line(WhereYes, "yes: a modeled internet path reaches it"+publicNote)
 	case transitivelyReachable(f):
 		return line(WhereYes, "yes: reachable from an internet-exposed asset"+publicNote)
 	case e.InternetFacing && e.PossiblyExposed():

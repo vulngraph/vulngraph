@@ -3751,9 +3751,12 @@
         "job:refresh_distro_advisories",
         "module:internal/intel/rpmver/rpmver.go",
         "module:internal/intel/updateinfo/fetch.go",
+        "module:internal/intel/nodejs/nodejs.go",
+        "module:internal/intel/nodejs/semver.go",
         "module:internal/intel/updateinfo/sources.go",
         "module:internal/intel/updateinfo/updateinfo.go",
-        "module:internal/jobs/distro_advisories.go"
+        "module:internal/jobs/distro_advisories.go",
+        "module:internal/jobs/node_advisories.go"
       ],
       "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
     },
@@ -4230,6 +4233,8 @@
       "entries": [
         "module:internal/scanner/pkginventory/chisel.go",
         "module:internal/scanner/pkginventory/langpackages.go",
+        "module:internal/scanner/pkginventory/node_runtime.go",
+        "module:internal/scanner/pkginventory/lockfiles.go",
         "module:internal/scanner/pkginventory/osinventory.go",
         "module:internal/scanner/pkginventory/packages.go",
         "module:internal/scanner/pkginventory/purl.go",

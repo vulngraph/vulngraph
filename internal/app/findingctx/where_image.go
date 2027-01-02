@@ -60,7 +60,7 @@ func runnersComplete(loc asset.Locations) bool {
 
 // baseGroupCounts reads a base-image finding's group counts: the running
 // images built on the base, the workloads running them and how many of those
-// are directly internet-exposed (confirmed). ok is false for any other
+// have a direct or modeled internet path. ok is false for any other
 // finding, or when the counts are missing.
 func baseGroupCounts(fc FindingContext) (images, workloads, exposed int, ok bool) {
 	f := fc.Finding
@@ -155,11 +155,16 @@ func imageRunningAnswer(fc FindingContext) WhereLine {
 }
 
 // imageExposureLine is an image's exposure: that of the workloads running it.
-// A base-image finding counts the group's directly exposed workloads first.
+// A base-image finding counts the group's reachable workloads first.
 // For an account-limited caller (scoped) a "no" is unknown: the workloads were
 // read within its accounts, and one in another account may be exposed.
 func imageExposureLine(fc FindingContext, scoped bool) WhereLine {
 	l := imageExposureAnswer(fc)
+	if scoped && fc.Finding.Source != baseImageSource {
+		if direct := runnerExposureLine(fc); direct.State == WhereNo {
+			l = direct
+		}
+	}
 	if scoped && l.State == WhereNo {
 		return unknown("no workload in this credential's accounts running it is internet-exposed; " + lineageWithheld)
 	}
@@ -168,19 +173,35 @@ func imageExposureLine(fc FindingContext, scoped bool) WhereLine {
 
 func imageExposureAnswer(fc FindingContext) WhereLine {
 	own := runnerExposureLine(fc)
+	direct := own.State == WhereYes
+	if fc.Finding.Source == baseImageSource {
+		if own.State != WhereYes && fc.Finding.Metadata[asset.MetaWorkloadExposed] == "true" {
+			own = line(WhereYes, "yes: a workload running it has a direct or modeled internet path")
+		}
+		for _, factor := range fc.Factors {
+			if own.State != WhereYes && factor.Source == "internet_reach" && factor.Points > 0 {
+				own = line(WhereYes, "yes: a modeled internet path reaches this image")
+			}
+		}
+		if own.State == WhereNo && (fc.Finding.Metadata[asset.MetaWorkloadExposed] != "false" || fc.Finding.Metadata[asset.MetaWorkloadReachMeasured] != "true") {
+			own = unknown("a modeled internet path to the workloads has not been ruled out")
+		}
+	} else if own.State == WhereNo {
+		own = unknown("a modeled internet path to the workloads has not been ruled out")
+	}
 	_, workloads, exposed, ok := baseGroupCounts(fc)
 	if !ok {
 		return own
 	}
-	if exposed > 0 {
-		return line(WhereYes, fmt.Sprintf("yes: %d of the %s running an image on this base %s directly internet-exposed (confirmed)",
-			exposed, countNoun(workloads, false, "workload", "workloads"), isAre(exposed)))
+	if exposed > 0 && !direct {
+		return line(WhereYes, fmt.Sprintf("yes: at least %d of the %s running an image on this base %s a direct or modeled internet path",
+			exposed, countNoun(workloads, false, "workload", "workloads"), pluralWord(exposed, "has", "have")))
 	}
 	if own.State == WhereYes || own.State == WherePossible {
 		return own
 	}
-	return unknown(fmt.Sprintf("none of the %s running an image on this base is directly internet-exposed (confirmed), "+
-		"but exposure through a load balancer, an ingress or a possible tier is graded only for this image's own workloads (%s)",
+	return unknown(fmt.Sprintf("no internet path was recorded for the %s running an image on this base, "+
+		"but their exposure may be unmeasured; detailed exposure is graded only for this image's own workloads (%s)",
 		countNoun(workloads, false, "workload", "workloads"), own.Text))
 }
 

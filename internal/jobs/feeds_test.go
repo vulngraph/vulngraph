@@ -11,7 +11,7 @@ import (
 )
 
 func TestFeedsFromEnv(t *testing.T) {
-	all := Feeds{KEV: true, EPSS: true, MalFeed: true, OSV: true, ALAS: true, ELSA: true, DomainMonitor: true}
+	all := Feeds{KEV: true, EPSS: true, MalFeed: true, OSV: true, ALAS: true, ELSA: true, NodeJS: true, DomainMonitor: true}
 	without := func(edit func(*Feeds)) Feeds {
 		f := all
 		edit(&f)
@@ -29,6 +29,7 @@ func TestFeedsFromEnv(t *testing.T) {
 		{"OSV off", map[string]string{OSVDisabledEnv: "true"}, without(func(f *Feeds) { f.OSV = false })},
 		{"ALAS off", map[string]string{ALASDisabledEnv: "true"}, without(func(f *Feeds) { f.ALAS = false })},
 		{"ELSA off", map[string]string{ELSADisabledEnv: "true"}, without(func(f *Feeds) { f.ELSA = false })},
+		{"Node off", map[string]string{NodeJSDisabledEnv: "true"}, without(func(f *Feeds) { f.NodeJS = false })},
 		{"domain monitor off", map[string]string{DomainMonitorDisabledEnv: "true"}, without(func(f *Feeds) { f.DomainMonitor = false })},
 		{"1 and yes switch a feed off", map[string]string{KEVDisabledEnv: "1", OSVDisabledEnv: "yes"}, without(func(f *Feeds) { f.KEV, f.OSV = false, false })},
 		{"off and 0 leave a feed on", map[string]string{KEVDisabledEnv: "off", OSVDisabledEnv: "0"}, all},
@@ -60,9 +61,9 @@ func TestFeedsFromEnvRejectsUnrecognisedValues(t *testing.T) {
 }
 
 func TestFeedsDisabledNamesTheSwitches(t *testing.T) {
-	assert.Empty(t, Feeds{KEV: true, EPSS: true, MalFeed: true, OSV: true, ALAS: true, ELSA: true, DomainMonitor: true}.Disabled())
+	assert.Empty(t, Feeds{KEV: true, EPSS: true, MalFeed: true, OSV: true, ALAS: true, ELSA: true, NodeJS: true, DomainMonitor: true}.Disabled())
 	assert.Equal(t,
-		[]string{KEVDisabledEnv, EPSSDisabledEnv, MalFeedDisabledEnv, OSVDisabledEnv, ALASDisabledEnv, ELSADisabledEnv, DomainMonitorDisabledEnv},
+		[]string{KEVDisabledEnv, EPSSDisabledEnv, MalFeedDisabledEnv, OSVDisabledEnv, ALASDisabledEnv, ELSADisabledEnv, NodeJSDisabledEnv, DomainMonitorDisabledEnv},
 		Feeds{}.Disabled())
 }
 

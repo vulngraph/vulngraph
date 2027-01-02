@@ -25,8 +25,9 @@ A kubernetes connector with config `mode: eks` reads an EKS cluster named by `re
 2. **Bound to the cluster before anything is collected.** TLS verifies the API server against
    DescribeCluster's CA (verification is never skipped). The endpoint must be that region's EKS
    domain on 443. `cluster_arn`, when set, must equal the ARN DescribeCluster returns (which pins
-   the account). The API server's own OIDC issuer must equal DescribeCluster's, and an issuer that
-   cannot be read refuses the sync. The kube-system UID then goes through the same scope gate as
+   the account). When readable, the API server's OIDC issuer must equal DescribeCluster's. A 403
+   on the discovery document uses the issuer from DescribeCluster instead; other discovery errors
+   refuse the sync. The kube-system UID then goes through the same scope gate as
    an in-cluster read (`collect.ObserveKubernetesIdentity`), and the scope is `cluster_name` as
    before, so a remote and an in-cluster connector cannot share a scope or stand in for each
    other's cluster.
@@ -38,16 +39,17 @@ A kubernetes connector with config `mode: eks` reads an EKS cluster named by `re
    A failed sweep's error names its cause (no access entry for role X, the access entry lacks a
    read, the endpoint is private or not admitted, TLS does not verify, the token stopped working
    mid-sync). Unlike in-cluster, where a forbidden best-effort list is a tolerated coverage gap,
-   any 401, 403 or unanswered request in a remote sweep makes it partial, with the refused
-   resources named, so no deletion is decided from a read the access entry cut short.
+   any 401, resource 403 or unanswered request in a remote sweep makes it partial, with the refused
+   resources named, so no deletion is decided from a read the access entry cut short. A 403 on the
+   issuer document alone does not make the sweep partial when DescribeCluster supplies the issuer.
 
 ## Consequences
 
 - Operators create an access entry for the role, bound to the `vulngraph-collector` group of
   `deploy/kubernetes/eks-remote-collector-rbac.yaml` (the chart's collector and policy-engine
   rules, kept equal by test), and grant `eks:DescribeCluster`. `AmazonEKSViewPolicy` alone does
-  not cover the RBAC objects or the issuer document, so with it a sync fails or is partial,
-  each with its cause.
+  not cover the RBAC objects, so missing resource reads make the sync partial. A 403 on issuer
+  discovery alone falls back to the issuer returned by DescribeCluster.
 - `POST /api/connectors/{id}/test` runs the same steps for an eks-mode connector.
 - Other managed distributions (GKE, AKS) would follow the same shape: a cloud API for endpoint
   and CA, a short-lived token from the connector's cloud identity, the same identity binding.

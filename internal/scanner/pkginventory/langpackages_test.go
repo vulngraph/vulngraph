@@ -53,6 +53,15 @@ func TestClassifyManifestCoversEveryParser(t *testing.T) {
 			path: "usr/lib/ruby/gems/3.1.0/specifications/rack-2.2.3.gemspec",
 			want: InstalledPackage{Ecosystem: "RubyGems", Name: "rack", Version: "2.2.3"},
 		},
+		{KindNpmLock, "app/package-lock.json", `{"packages":{"node_modules/example":{"version":"1.2.3"}}}`, InstalledPackage{Ecosystem: "npm", Name: "example", Version: "1.2.3"}},
+		{KindPyRequirements, "app/requirements.txt", "example==1.2.3\n", InstalledPackage{Ecosystem: "PyPI", Name: "example", Version: "1.2.3"}},
+		{KindUvLock, "app/uv.lock", "[[package]]\nname = \"example\"\nversion = \"1.2.3\"\n", InstalledPackage{Ecosystem: "PyPI", Name: "example", Version: "1.2.3"}},
+		{KindPoetryLock, "app/poetry.lock", "[[package]]\nname = \"example\"\nversion = \"1.2.3\"\n", InstalledPackage{Ecosystem: "PyPI", Name: "example", Version: "1.2.3"}},
+		{KindCargoLock, "app/Cargo.lock", "[[package]]\nname = \"example\"\nversion = \"1.2.3\"\n", InstalledPackage{Ecosystem: "crates.io", Name: "example", Version: "1.2.3"}},
+		{KindPnpmLock, "app/pnpm-lock.yaml", "packages:\n  example@1.2.3: {}\n", InstalledPackage{Ecosystem: "npm", Name: "example", Version: "1.2.3"}},
+		{KindYarnLock, "app/yarn.lock", "example@^1.0:\n  version \"1.2.3\"\n", InstalledPackage{Ecosystem: "npm", Name: "example", Version: "1.2.3"}},
+		{KindGemfileLock, "app/Gemfile.lock", "GEM\n  specs:\n    example (1.2.3)\n", InstalledPackage{Ecosystem: "RubyGems", Name: "example", Version: "1.2.3"}},
+		{KindNodeVersionHeader, "usr/include/node/node_version.h", "#define NODE_MAJOR_VERSION 1\n#define NODE_MINOR_VERSION 2\n#define NODE_PATCH_VERSION 3\n", InstalledPackage{Ecosystem: "Node.js", Name: "node", Version: "1.2.3"}},
 	}
 
 	covered := map[ManifestKind]bool{}
@@ -92,8 +101,8 @@ func TestClassifyManifest_Rejections(t *testing.T) {
 			"node_modules/tar/test/fixtures/pkg/package.json", fileMode, 40},
 		{"an application's own package.json is not an installed package",
 			"usr/src/app/package.json", fileMode, 40},
-		{"a lockfile below the root describes a build, not an install",
-			"var/www/vendor/bower-asset/inputmask/package-lock.json", fileMode, 40},
+		{"a lockfile inside an installed dependency is ignored",
+			"app/node_modules/example/package-lock.json", fileMode, 40},
 		{"a gemspec outside specifications/ is a source file",
 			"usr/src/app/rack.gemspec", fileMode, 40},
 		// Sized well inside the ceiling so only the .so rule can reject it: on a

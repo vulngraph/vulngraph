@@ -185,6 +185,11 @@ func TestAnnotateRouting(t *testing.T) {
 		{ID: "db-private", Type: "rds_instance", Metadata: map[string]string{"subnet_ids": "subnet-priv"}},
 		{ID: "db-partly-unknown", Type: "rds_instance", Metadata: map[string]string{"subnet_ids": "subnet-priv,subnet-tgw"}},
 		{ID: "db-no-group", Type: "rds_instance", Metadata: map[string]string{}},
+		{ID: "fs-public", Type: "efs_file_system", Metadata: map[string]string{"subnet_ids": "subnet-priv,subnet-pub"}},
+		{ID: "fs-private", Type: "efs_file_system", Metadata: map[string]string{"subnet_ids": "subnet-priv"}},
+		{ID: "fs-unknown", Type: "efs_file_system", Metadata: map[string]string{"subnet_ids": "subnet-priv,subnet-tgw"}},
+		{ID: "fs-no-targets", Type: "efs_file_system", Metadata: map[string]string{}},
+		{ID: "fs-empty", Type: "efs_file_system", Metadata: map[string]string{"mount_target_count": "0"}},
 	}
 	annotateRouting(assets, map[string]*regionRoutes{"eu-west-1": rr})
 
@@ -208,6 +213,7 @@ func TestAnnotateRouting(t *testing.T) {
 	}{
 		{"i-pub", "true"}, {"i-priv", "false"}, {"i-tgw", ""}, {"i-unread", ""}, {"i-nosubnet", ""},
 		{"db-mixed", "true"}, {"db-private", "false"}, {"db-partly-unknown", ""}, {"db-no-group", ""},
+		{"fs-public", "true"}, {"fs-private", "false"}, {"fs-unknown", ""}, {"fs-no-targets", ""}, {"fs-empty", "false"},
 	} {
 		v, ok := in(tc.id)
 		if tc.want == "" {

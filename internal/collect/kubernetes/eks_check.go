@@ -54,8 +54,11 @@ func testEKS(ctx context.Context, cp eksControlPlane, t eksTarget, wantUID strin
 	if err != nil {
 		return append(checks, EKSCheck{Name: "cluster_identity", Detail: err.Error()})
 	}
-	checks = append(checks, EKSCheck{Name: "cluster_identity", OK: true,
-		Detail: "TLS verified against the cluster's certificate authority; the API server's OIDC issuer matches DescribeCluster (" + cl.Issuer + ")"})
+	detail := "TLS verified against the cluster's certificate authority; the API server's OIDC issuer matches DescribeCluster (" + cl.Issuer + ")"
+	if real.issuerFallback != "" {
+		detail = "TLS verified against the cluster's certificate authority; issuer from DescribeCluster (discovery document forbidden): " + cl.Issuer
+	}
+	checks = append(checks, EKSCheck{Name: "cluster_identity", OK: true, Detail: detail})
 
 	namespaces, err := real.ListNamespaces(ctx)
 	if err != nil {

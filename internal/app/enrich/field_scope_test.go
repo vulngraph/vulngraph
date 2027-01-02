@@ -67,6 +67,7 @@ func scopeFixtures() []finding.Finding {
 		f("guardduty-coverage", "aws_guardduty", "guardduty-coverage", "coverage", finding.SeverityMedium, "i-1", "ec2_instance"),
 		f("no-resource", "cspm", "aws-account-password-policy", "misconfiguration", finding.SeverityLow, "", ""),
 		f("base-image", "base_image", "base-ubuntu-22.04", "root_cause", finding.SeverityHigh, "img-1", "container_image"),
+		f("base-image-reachable", "base_image", "container-image-os-end-of-life", "misconfiguration", finding.SeverityHigh, "image-modeled", "container_image"),
 		f("ci-access", "ci_access", "oidc-unpinned", "unmonitored_federation", finding.SeverityMedium, "role-a", "iam_role"),
 		f("not-in-inventory", "cspm", "aws-ec2-imdsv1", "misconfiguration", finding.SeverityMedium, "i-gone", "ec2_instance"),
 	}
@@ -78,6 +79,9 @@ func scopeFixtures() []finding.Finding {
 type probeReach struct{}
 
 func (probeReach) InternetHops(_ context.Context, id string) (int, bool, error) {
+	if id == "image-modeled" {
+		return 1, true, nil
+	}
 	if id == "i-1" {
 		return 2, true, nil
 	}

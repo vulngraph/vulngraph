@@ -74,6 +74,9 @@ func ecosystemFamily(ecosystem string) string {
 // images or for VMs but never for both. TestPURLMatchesImageScanner drives the
 // image scanner and the filesystem walk over a shared fixture.
 func PURL(p InstalledPackage) string {
+	if p.Ecosystem == "Node.js" {
+		return fmt.Sprintf("pkg:generic/nodejs/%s@%s", strings.ToLower(p.Name), p.Version)
+	}
 	if m, ok := purlEcosystemType[ecosystemFamily(p.Ecosystem)]; ok {
 		name, version := PURLName(m.typ, p.Name), PURLVersion(m.typ, p.Version)
 		if m.scope != "" {

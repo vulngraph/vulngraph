@@ -5,6 +5,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/vulngraph/vulngraph/internal/app/asset"
 	"github.com/vulngraph/vulngraph/internal/app/enrich"
 	"github.com/vulngraph/vulngraph/internal/app/enrichcache"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
@@ -61,7 +62,7 @@ func threatEvidence(f finding.Finding) string {
 // rootCauseMetaKeys are the membership counts of each root-cause finding kind
 // that decide whether it must re-score (enrichcache.FingerprintInput.RootCause).
 var rootCauseMetaKeys = map[string][]string{
-	"base_image": {"base_layer_kev", "base_layer_cves", "running_images", "exposed_workloads"},
+	"base_image": {"base_layer_kev", "base_layer_cves", "running_images", "exposed_workloads", asset.MetaWorkloadExposed},
 	"vm_vuln":    {"affected_instances", "exposed_instances"},
 }
 

@@ -34,6 +34,8 @@ type realK8s struct {
 	// remote is the EKS session of a client reading the cluster from
 	// outside it (eks.go); nil in-cluster.
 	remote *eksSession
+	// issuerFallback is set only when remote issuer discovery was forbidden.
+	issuerFallback string
 }
 
 func (r *realK8s) ListNamespaces(ctx context.Context) ([]corev1.Namespace, error) {
@@ -211,6 +213,9 @@ const issuerDiscoveryTimeout = 10 * time.Second
 // cluster it is — see identity.go for why that matters and what the value joins
 // to on the cloud side.
 func (r *realK8s) ServiceAccountIssuer(ctx context.Context) (string, error) {
+	if r.issuerFallback != "" {
+		return r.issuerFallback, nil
+	}
 	ctx, cancel := context.WithTimeout(ctx, issuerDiscoveryTimeout)
 	defer cancel()
 	raw, err := r.cs.Discovery().RESTClient().Get().

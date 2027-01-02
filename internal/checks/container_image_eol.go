@@ -23,7 +23,7 @@ import (
 //
 // An image whose release is unknown (no os-release, a scratch image, an
 // unlisted release) is never graded. Severity is High when a workload running
-// the image is directly internet-exposed, Medium otherwise — the same rule as
+// the image has a direct or modeled internet path, Medium otherwise — the same rule as
 // the VM end-of-life checks, with the workload's exposure standing in for the
 // VM's public IP.
 

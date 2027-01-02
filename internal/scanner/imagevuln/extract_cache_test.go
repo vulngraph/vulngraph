@@ -180,6 +180,18 @@ func TestUnmarshalExtractedRejectsCorruptAndOversized(t *testing.T) {
 	}
 }
 
+func TestUnmarshalExtractedRejectsOldSchema(t *testing.T) {
+	for _, version := range []string{"1", "2"} {
+		var b bytes.Buffer
+		w := gzip.NewWriter(&b)
+		_, err := w.Write([]byte(`{"version":` + version + `,"image":{"Base":{"Source":"unknown"},"Executables":{"Complete":true}}}`))
+		require.NoError(t, err)
+		require.NoError(t, w.Close())
+		_, err = UnmarshalExtracted(b.Bytes())
+		require.Error(t, err)
+	}
+}
+
 func TestReferenceDigestMismatchRejectedEvenOnCacheHit(t *testing.T) {
 	d1, d2 := "sha256:"+strings.Repeat("a", 64), "sha256:"+strings.Repeat("b", 64)
 	_, err := pullReference("example/image@"+d1, d2)

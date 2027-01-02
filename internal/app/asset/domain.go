@@ -339,9 +339,9 @@ const (
 	MetaBaseImageDigest = "base_image_digest" // the named base's digest, when it gives one
 	MetaBaseImageSource = "base_image_source" // annotation | os_release | unknown
 	MetaBaseOS          = "base_os"           // base OS release coordinate ("Debian:12"); absent when unknown
-	// MetaWorkloadExposed: "true" when a workload running the image is directly
-	// internet-exposed, "false" when none is; set alongside the base keys.
-	MetaWorkloadExposed = "workload_internet_exposed"
+	// MetaWorkloadExposed records direct or modeled workload reach, when known.
+	MetaWorkloadExposed       = "workload_internet_exposed"
+	MetaWorkloadReachMeasured = "workload_reach_measured" // excludes legacy direct-only negatives
 )
 
 // ImageBase is one container image's recorded base identity, keyed by the

@@ -208,11 +208,33 @@ func TestEKSIdentityMismatchIsRefused(t *testing.T) {
 	_, _, err = describeEKS(t.Context(), cp, testTarget)
 	require.ErrorIs(t, err, errEKSIdentity, "cluster_arn binds the account")
 
-	// The issuer cannot be read: identity unverified, so nothing is collected.
-	_, err = openTestEKS(t, newFakeControlPlane(ca), startEKS(t, ca, &fakeAPIServer{issuer: testEKSIssuer,
-		status: map[string]int{openIDConfigurationPath: http.StatusForbidden}}))
+}
+
+func TestEKSForbiddenIssuerUsesDescribeCluster(t *testing.T) {
+	ca := newTestCA(t)
+	cp := newFakeControlPlane(ca)
+	api := &fakeAPIServer{issuer: testEKSIssuer, status: map[string]int{openIDConfigurationPath: http.StatusForbidden}}
+	dial := startEKS(t, ca, api)
+	real, err := openTestEKS(t, cp, dial)
+	require.NoError(t, err)
+	issuer, err := real.ServiceAccountIssuer(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, testEKSIssuer, issuer)
+	res, err := remoteCollector(real).Collect(t.Context(), nil)
+	require.NoError(t, err)
+	require.False(t, res.Partial, "%v", res.PartialReasons)
+	require.Equal(t, testEKSIssuer, res.Assets[0].Metadata["oidc_issuer"])
+	checks := testEKS(t.Context(), cp, testTarget, "uid-a", dial, time.Now)
+	require.Len(t, checks, 4)
+	require.True(t, checks[2].OK)
+	require.Contains(t, checks[2].Detail, "DescribeCluster")
+	require.NotContains(t, checks[2].Detail, "matches")
+}
+
+func TestEKSDiscoveryServerErrorFails(t *testing.T) {
+	ca := newTestCA(t)
+	_, err := openTestEKS(t, newFakeControlPlane(ca), startEKS(t, ca, &fakeAPIServer{status: map[string]int{openIDConfigurationPath: http.StatusInternalServerError}}))
 	require.ErrorContains(t, err, "cannot verify the API server's identity")
-	require.ErrorContains(t, err, testPrincipal)
 }
 
 func TestDescribeEKS_NamedCauses(t *testing.T) {

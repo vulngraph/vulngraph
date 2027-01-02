@@ -235,6 +235,53 @@ func (r *CHRepo) ByIDs(ctx context.Context, ids []string) ([]Finding, error) {
 	return out, nil
 }
 
+// queueSummaryByIDs selects only the current values the governor's live
+// eligibility and grouping consume. Both tables are scoped to the same ids.
+const queueSummaryByIDs = `SELECT f.id, argMax(f.type, f.synced_at),
+	argMax(f.title, f.synced_at), argMax(f.check_id, f.synced_at),
+	argMax(f.resolved_at, f.synced_at), fe.score_band, fe.must_fix_class
+	FROM findings f LEFT JOIN (
+		SELECT id, argMax(score_band, enriched_at) AS score_band,
+			argMax(must_fix_class, enriched_at) AS must_fix_class
+		FROM finding_enrichment WHERE id IN (%s) GROUP BY id
+	) fe ON fe.id = f.id
+	WHERE f.id IN (%s) GROUP BY f.id, fe.score_band, fe.must_fix_class`
+
+// QueueSummaryByIDs returns only fields required by the live queue summary.
+func (r *CHRepo) QueueSummaryByIDs(ctx context.Context, ids []string) ([]Finding, error) {
+	batches, err := dbutil.CHStringBatches(ids)
+	if err != nil {
+		return nil, fmt.Errorf("QueueSummaryByIDs: %w", err)
+	}
+	var out []Finding
+	for _, batch := range batches {
+		if len(batch) == 0 {
+			continue
+		}
+		qCtx, cancel := context.WithTimeout(ctx, batchReadTimeout)
+		if len(batch) <= 10 {
+			qCtx = r.ch.WithQuerySettings(qCtx, map[string]any{"max_threads": 1})
+		}
+		places, args := dbutil.CHIn(batch)
+		args = append(append([]any{}, args...), args...)
+		err = r.ch.Select(qCtx, func(rows driver.Rows) error {
+			for rows.Next() {
+				var f Finding
+				if err := rows.Scan(&f.ID, &f.Type, &f.Title, &f.CheckID, &f.ResolvedAt, &f.ScoreBand, &f.MustFixClass); err != nil {
+					return fmt.Errorf("scan: %w", err)
+				}
+				out = append(out, f)
+			}
+			return rows.Err()
+		}, fmt.Sprintf(queueSummaryByIDs, places, places), args...)
+		cancel()
+		if err != nil {
+			return nil, fmt.Errorf("QueueSummaryByIDs: %w", err)
+		}
+	}
+	return out, nil
+}
+
 func (r *CHRepo) byIDsBatch(ctx context.Context, ids []string) ([]Finding, error) {
 	if len(ids) == 0 {
 		return nil, nil

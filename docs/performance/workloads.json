@@ -4606,7 +4606,7 @@
         "openapi:/api/users/{id}",
         "openapi:/api/users/{id}/revoke-sessions"
       ],
-      "next_action": "Measure required scenarios on all profiles/native architectures; retain raw costs and independent persisted-output readback."
+      "next_action": "Measure required scenarios on all profiles/native architectures, including queue summary and negotiated responses through internal/httpsrv/gzip.go; retain raw costs and independent persisted-output readback."
     },
     {
       "id": "http.alerts",

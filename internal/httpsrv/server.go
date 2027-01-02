@@ -131,7 +131,7 @@ type Handlers struct {
 func middleware(mux http.Handler, sec SecurityConfig) http.Handler {
 	return obs.HTTPMiddleware(withRequestID(withRecover(
 		withSecurityHeaders(sec.TLSProxy, withHostAllowlist(sec.AllowedHosts,
-			withCSRF(sec.AllowedOrigins, withBodyLimit(withDeadline(mux))))))))
+			withCSRF(sec.AllowedOrigins, withBodyLimit(withDeadline(withGzip(withThemeBootCache(mux))))))))))
 }
 
 // New wires all routes and returns a server ready to ListenAndServe.

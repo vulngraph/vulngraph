@@ -217,7 +217,7 @@ func match(held *pendingSet, st *pending, r fetched) {
 	case r.v.withdrawn:
 	case targetFor(p.Ecosystem).recheck && r.v.noAffected:
 		st.answer.Incomplete = true
-	case r.v.affectsPackage(p):
+	case r.v.affectsPackage(decodedPackage(p)):
 		held.retain(st, r.v)
 	}
 }

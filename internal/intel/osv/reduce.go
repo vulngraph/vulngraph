@@ -16,8 +16,11 @@ package osv
 // before the reduction (match). TestQueryEach_MatchesTheWholeRecordPath pins
 // that findings come out exactly as from the whole record.
 func (v Vuln) reducedFor(p *Package) Vuln {
+	original := p
+	decoded := decodedPackage(*p)
+	p = &decoded
 	v.fixed, v.rating, v.shipped = v.FixedVersion(*p), v.distroRating(*p), v.shippedUnder(*p)
-	v.reducedTo = p
+	v.reducedTo = original
 	v.affected, v.scores = nil, nil
 	return v
 }

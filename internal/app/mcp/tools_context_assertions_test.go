@@ -31,8 +31,24 @@ type assertionsFindings struct {
 	err  error
 }
 
-func (f assertionsFindings) List(context.Context, finding.Filter) ([]finding.Finding, error) {
-	return f.rows, f.err
+func (f assertionsFindings) List(_ context.Context, flt finding.Filter) ([]finding.Finding, error) {
+	if f.err != nil {
+		return nil, f.err
+	}
+	out := make([]finding.Finding, 0, len(f.rows))
+	for _, r := range f.rows {
+		if flt.MustFixOnly && r.MustFixClass != "must_fix" {
+			continue
+		}
+		if flt.MustFixClass == "unknown" && r.MustFixClass != "" {
+			continue
+		}
+		out = append(out, r)
+	}
+	if flt.Limit > 0 && len(out) > flt.Limit {
+		out = out[:flt.Limit]
+	}
+	return out, nil
 }
 
 type assertionsGraph struct {
@@ -274,6 +290,17 @@ func TestAccountAssertionsKeepUnknownsAndFailures(t *testing.T) {
 	h = assertionTestHandler()
 	h.findings = assertionsFindings{rows: []finding.Finding{{ID: "f", ResourceID: "a"}}}
 	require.Equal(t, "unknown", run(h, "no_must_fix_findings").Verdict)
+
+	h = assertionTestHandler()
+	many := make([]finding.Finding, 150)
+	for i := range many {
+		many[i] = finding.Finding{ID: "routine", ResourceID: "a", MustFixClass: "routine"}
+	}
+	many = append(many, finding.Finding{ID: "urgent-1", ResourceID: "a", MustFixClass: "must_fix"})
+	h.findings = assertionsFindings{rows: many}
+	mf := run(h, "no_must_fix_findings")
+	require.Equal(t, "fail", mf.Verdict)
+	require.Equal(t, []string{"urgent-1"}, mf.Evidence)
 
 	h = assertionTestHandler()
 	g = h.cypher.(assertionsGraph)

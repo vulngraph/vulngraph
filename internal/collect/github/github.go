@@ -316,6 +316,9 @@ func (c *Collector) sweep(ctx context.Context, cfg map[string]string, sel unitSe
 			"language":       r.Language,
 			"default_branch": r.DefaultBranch,
 		}
+		if r.PushedAt != "" {
+			meta["pushed_at"] = r.PushedAt
+		}
 		for k, v := range workflows.Metadata[r.FullName] {
 			meta[k] = v
 		}

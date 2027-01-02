@@ -205,6 +205,7 @@ func unreadSupplyChain(packageID string) *SupplyChainPath {
 func (s *Service) readRepositoryPath(ctx context.Context, packageID string, path *SupplyChainPath, types map[string]string) LineageRead {
 	repos, truncated, err := s.repoLineage.LineageSources(ctx, []string{packageID}, "depends_on", maxRepos)
 	if err != nil {
+		log.FromContext(ctx).Warn().Err(err).Str("package_id", packageID).Msg("respond: repository lineage read failed")
 		return LineageUnavailable
 	}
 	path.RepoRead = LineageComplete
@@ -233,6 +234,7 @@ func (s *Service) readRepositoryPath(ctx context.Context, packageID string, path
 	}
 	targets, truncated, err := s.repoLineage.LineageTargets(ctx, path.RepoIDs, "deploys_to", maxWorkloads)
 	if err != nil {
+		log.FromContext(ctx).Warn().Err(err).Str("package_id", packageID).Msg("respond: repository deployment read failed")
 		return LineageUnavailable
 	}
 	for _, e := range targets {
@@ -252,6 +254,7 @@ func (s *Service) readRepositoryPath(ctx context.Context, packageID string, path
 func (s *Service) readRuntimePath(ctx context.Context, packageID string, types map[string]string, running map[string]bool) (read LineageRead, imageLineage, lineage bool) {
 	sources, truncated, err := s.repoLineage.LineageSources(ctx, []string{packageID}, "runs_package", asset.MaxLineageImages+asset.MaxLineageVMs)
 	if err != nil {
+		log.FromContext(ctx).Warn().Err(err).Str("package_id", packageID).Msg("respond: package runtime lineage read failed")
 		return LineageUnavailable, false, false
 	}
 	read = LineageComplete

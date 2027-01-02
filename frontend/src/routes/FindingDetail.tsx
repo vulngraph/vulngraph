@@ -38,6 +38,7 @@ export function FindingDetail() {
   const escalation = useEscalationPaths(resourceId);
   const belief = useBelief(id);
   const isPackage = !!resourceId && (q.data?.resource_type === "package" || isPackageId(resourceId));
+  const isAccountResource = !!resourceId && ACCOUNT_RESOURCE_TYPES.has(q.data?.resource_type ?? "");
   // Same key as PackageInstallSummary's read, so this shares its request.
   const locations = useAssetLocations(resourceId ?? "", isPackage);
 
@@ -59,6 +60,7 @@ export function FindingDetail() {
   const caveats = repeatedCoverage(f);
   const fixLocation = f.impact?.fix_location;
   const hasFixLocation = fixLocation?.kind === "cloud_console" || (fixLocation?.kind === "source_repo" && !!fixLocation.repo);
+  const graphTarget = graphTargetForFinding(f, isPackage, isAccountResource, locations.data?.images, blastAssets);
 
   return (
     <div>
@@ -96,7 +98,31 @@ export function FindingDetail() {
             >
               Ask AI →
             </button>
-            {f.resource_id && <Link to="/investigate/graph" search={{ q: `MATCH (a {id: ${JSON.stringify(f.resource_id)}}) RETURN a`, autorun: "1" }} className="rounded-lg border border-border-subtle px-3 py-1.5 text-[11px] text-teal hover:underline">Open in Graph →</Link>}
+            {graphTarget ? (
+              <Link
+                to="/investigate/graph"
+                search={{ q: `MATCH (a {id: ${JSON.stringify(graphTarget.seed)}}) OPTIONAL MATCH (a)-[r]-(b) RETURN a, r, b LIMIT 50`, autorun: 1 }}
+                className="rounded-lg border border-border-subtle px-3 py-1.5 text-[11px] text-teal hover:underline"
+              >
+                {graphTarget.label}
+              </Link>
+            ) : isAccountResource && f.resource_id ? (
+              <Link
+                to="/investigate/assets"
+                search={{ account_id: [f.resource_id] }}
+                className="rounded-lg border border-border-subtle px-3 py-1.5 text-[11px] text-teal hover:underline"
+              >
+                View account assets →
+              </Link>
+            ) : isPackage && f.resource_id && (
+              <Link
+                to="/investigate/assets/$id"
+                params={{ id: f.resource_id }}
+                className="rounded-lg border border-border-subtle px-3 py-1.5 text-[11px] text-teal hover:underline"
+              >
+                View package locations →
+              </Link>
+            )}
           </div>
       </section>
 
@@ -450,6 +476,39 @@ function repeatedCoverage(f: FindingContext): string[] {
 
 function shortCoverage(text: string, caveats: string[]): string {
   return caveats.reduce((s, caveat) => s.replace(caveat, "see Coverage & assumptions"), text);
+}
+
+// Packages are not loaded as nodes in the in-memory graph engine, so linking a
+// package finding directly to pkg:* returns 0 nodes. Pick a real graph-loaded
+// carrier (running workload, repo, installed image, or blast asset) instead.
+type findingSupplyChain = {
+  workloads?: Array<{ id?: string; type?: string }>;
+  repo_ids?: string[];
+};
+
+const ACCOUNT_RESOURCE_TYPES = new Set(["aws_account", "gcp_project", "azure_subscription", "cloud_account"]);
+
+function graphTargetForFinding(
+  f: FindingContext,
+  isPackage: boolean,
+  isAccountResource: boolean,
+  images?: Array<{ id?: string }>,
+  blastAssets?: Array<{ id?: string }>,
+): { seed: string; label: string } | null {
+  if (isAccountResource) return null;
+  if (!isPackage) {
+    return f.resource_id ? { seed: f.resource_id, label: "Open in Graph →" } : null;
+  }
+  const sc = (f as FindingContext & { supply_chain?: findingSupplyChain }).supply_chain;
+  const workload = sc?.workloads?.find((w) => w.id)?.id;
+  if (workload) return { seed: workload, label: "Open workload in Graph →" };
+  const repo = sc?.repo_ids?.find((r) => r) || f.provenance?.source_repo;
+  if (repo) return { seed: repo, label: "Open repo in Graph →" };
+  const image = images?.find((img) => img.id)?.id;
+  if (image) return { seed: image, label: "Open image in Graph →" };
+  const blast = blastAssets?.find((a) => a.id && !isPackageId(a.id))?.id;
+  if (blast) return { seed: blast, label: "Open in Graph →" };
+  return null;
 }
 
 // cleanResourceId makes resource IDs human-readable.

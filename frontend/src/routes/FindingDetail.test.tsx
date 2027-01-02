@@ -399,7 +399,77 @@ test("shared coverage clauses are available once and admin declarations sit besi
   expect(within(screen.getByTestId("where-environment")).getByRole("link", { name: "+ Declare env" })).toHaveAttribute("href", "/settings?sub=connectors");
   fireEvent.click(screen.getByText("Coverage & assumptions (1)"));
   expect(strip).toHaveAttribute("open");
-  expect(screen.getByRole("link", { name: "Open in Graph →" }).getAttribute("href")).toContain("i-123");
+  const graphHref = screen.getByRole("link", { name: "Open in Graph →" }).getAttribute("href") ?? "";
+  expect(graphHref).toContain("i-123");
+  expect(graphHref).toContain("OPTIONAL");
+  expect(graphHref).toContain("autorun=1");
+  expect(graphHref).not.toContain("%221%22");
+});
+
+test("package findings link Open in Graph to a graph-loaded workload or repo, never a dead pkg:* query", async () => {
+  const pkgFinding = {
+    ...context,
+    resource_id: "pkg:npm/vite@5.1.7",
+    resource_type: "package",
+    supply_chain: { workloads: [{ id: "arn:aws:ecs:us-east-1:111:service/app/web", type: "ecs_service" }], repo_ids: ["org/web"], running: 1 },
+  };
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/findings/f1", () => HttpResponse.json(pkgFinding)),
+    http.get("/api/beliefs/f1", () => new HttpResponse(null, { status: 404 })),
+    http.get("/api/assets/:id/locations", () => HttpResponse.json({ asset_id: "pkg:npm/vite@5.1.7", images: [], image_count: 0, running_image_count: 0, accounts: [], truncated: false, running_truncated: false, other_runner_count: 0, other_runners_known: true, other_runners_at_least: false })),
+  );
+  renderApp("/investigate/findings/f1");
+  const link = await screen.findByRole("link", { name: "Open workload in Graph →" });
+  expect(link.getAttribute("href")).toContain("service%2Fapp%2Fweb");
+  expect(link.getAttribute("href")).not.toContain("pkg%3Anpm");
+});
+
+test("package findings without a graph carrier link to package locations instead of an empty graph query", async () => {
+  const pkgFinding = {
+    ...context,
+    resource_id: "pkg:npm/vite@5.1.7",
+    resource_type: "package",
+    supply_chain: { workloads: [], repo_ids: [], running: 0 },
+    blast: { count: 0, known: false, graph_assets: [], graph_edges: [] },
+  };
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/findings/f1", () => HttpResponse.json(pkgFinding)),
+    http.get("/api/beliefs/f1", () => new HttpResponse(null, { status: 404 })),
+    http.get("/api/assets/:id/locations", () => HttpResponse.json({ asset_id: "pkg:npm/vite@5.1.7", images: [], image_count: 0, running_image_count: 0, accounts: [], truncated: false, running_truncated: false, other_runner_count: 0, other_runners_known: true, other_runners_at_least: false })),
+  );
+  renderApp("/investigate/findings/f1");
+  expect(await screen.findByRole("link", { name: "View package locations →" })).toHaveAttribute("href", "/investigate/assets/pkg%3Anpm%2Fvite%405.1.7");
+  expect(screen.queryByRole("link", { name: /in Graph/ })).not.toBeInTheDocument();
+});
+
+test("cloud account findings link to filtered account assets instead of a dead asset or graph node", async () => {
+  const known = { state: "known", text: "AWS account 237124340075", links: [{ kind: "asset", id: "237124340075", label: "237124340075" }] };
+  const acctFinding = {
+    ...context,
+    resource_id: "237124340075",
+    resource_type: "aws_account",
+    where: {
+      kind: "cloud", what: known, location: known, running: { state: "not_applicable", text: "does not apply" },
+      exposure: { state: "unknown", text: "unknown" }, blast: { state: "unknown", text: "unknown" },
+      origin: { state: "unknown", text: "unknown" }, owner: { state: "unknown", text: "unknown" },
+      environment: { state: "unknown", text: "unknown" }, fix: { state: "known", text: "review spend" },
+    },
+  };
+  server.use(
+    meHandler("viewer"),
+    http.get("/api/findings/f1", () => HttpResponse.json(acctFinding)),
+    http.get("/api/beliefs/f1", () => new HttpResponse(null, { status: 404 })),
+  );
+  renderApp("/investigate/findings/f1");
+  const acctBtn = await screen.findByRole("link", { name: "View account assets →" });
+  expect(decodeURIComponent(acctBtn.getAttribute("href") ?? "")).toContain("/investigate/assets?account_id=");
+  expect(decodeURIComponent(acctBtn.getAttribute("href") ?? "")).toContain("237124340075");
+  expect(screen.queryByRole("link", { name: /in Graph/ })).not.toBeInTheDocument();
+  const whereLink = screen.getByRole("link", { name: "237124340075 →" });
+  expect(decodeURIComponent(whereLink.getAttribute("href") ?? "")).toContain("/investigate/assets?account_id=");
+  expect(decodeURIComponent(whereLink.getAttribute("href") ?? "")).toContain("237124340075");
 });
 
 test("a repeated live blast limitation remains accessible once without turning unknown into no", async () => {

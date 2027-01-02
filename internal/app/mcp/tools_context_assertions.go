@@ -365,6 +365,35 @@ func (h *Handler) assertAccountFindings(ctx context.Context, account string, r *
 		return
 	}
 	assertionPass(r, "no matching open findings observed")
+	if r.Check == "no_must_fix_findings" {
+		// Push must_fix filtering down to the query so large accounts with tens
+		// of thousands of routine findings do not hit the pagination ceiling.
+		rows, err := h.findings.List(ctx, finding.Filter{ResourceAccountIn: []string{account}, MustFixOnly: true, Limit: 20})
+		if err != nil {
+			assertionUnknown(r, "finding read failed")
+			return
+		}
+		for _, x := range rows {
+			if x.ResolvedAt.IsZero() && x.MustFixClass == "must_fix" {
+				assertionFail(r, "matching open finding observed", x.ID)
+			}
+		}
+		if r.Verdict == "fail" {
+			return
+		}
+		unclassified, err := h.findings.List(ctx, finding.Filter{ResourceAccountIn: []string{account}, MustFixClass: "unknown", Limit: 1})
+		if err != nil {
+			assertionUnknown(r, "finding read failed")
+			return
+		}
+		for _, x := range unclassified {
+			if x.ResolvedAt.IsZero() && x.MustFixClass == "" {
+				assertionUnknown(r, "finding urgency is not classified")
+				return
+			}
+		}
+		return
+	}
 	f := finding.Filter{ResourceAccountIn: []string{account}, Limit: 100}
 	for page := 0; page < 10; page++ {
 		rows, err := h.findings.List(ctx, f)

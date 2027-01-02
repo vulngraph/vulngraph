@@ -126,7 +126,7 @@
   "frontend.cypher frontend/src/routes/DomainMonitor.tsx#exposed": "nodes=59 edges=58 rows=0 truncated=false sha=68ffd9d3d5320b85",
   "frontend.cypher frontend/src/routes/DomainMonitor.tsx#exposed-findings": "nodes=22 edges=21 rows=0 truncated=false sha=1487204183e49ea4",
   "frontend.cypher frontend/src/routes/Explore.tsx#Explore": "nodes=0 edges=0 rows=0 truncated=false sha=0b9e24d5c285e617",
-  "frontend.cypher frontend/src/routes/FindingDetail.tsx#FindingDetail": "error: RunForSavedQuery: execCypher [MATCH (a {id: 0}) RETURN a...]: Conversion exception: Cast failed. Could not convert \"ec2_instance-0\" to INT64.",
+  "frontend.cypher frontend/src/routes/FindingDetail.tsx#FindingDetail": "error: RunForSavedQuery: execCypher [MATCH (a {id: 0}) OPTIONAL MATCH (a)-[r]-(b) RETURN a, r, b LIMIT 50...]: Conversion exception: Cast failed. Could not convert \"ec2_instance-0\" to INT64.",
   "frontend.cypher frontend/src/routes/Identity.tsx#assume-chains": "nodes=39 edges=50 rows=0 truncated=false sha=3b34bfdd4f671de5",
   "frontend.cypher frontend/src/routes/Identity.tsx#attack-chain": "nodes=28 edges=35 rows=0 truncated=false sha=162faee017c67643",
   "frontend.cypher frontend/src/routes/Identity.tsx#cross-account": "nodes=18 edges=14 rows=0 truncated=false sha=91b2c1b03fc3e922",

@@ -618,6 +618,9 @@ func decodeMalRecord(path string, body io.Reader) (MalRecord, error) {
 	var affected []Package
 	for _, a := range raw.Affected {
 		for _, v := range a.Versions {
+			if IsNPMSecurityHolder(a.Package.Ecosystem, v) {
+				continue
+			}
 			affected = append(affected, Package{
 				Ecosystem: a.Package.Ecosystem,
 				Name:      a.Package.Name,

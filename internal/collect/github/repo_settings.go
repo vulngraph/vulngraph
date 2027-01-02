@@ -29,8 +29,8 @@ const (
 	repoSecuritySettingsConfig = "repo_security_settings"
 
 	// deployKeysPerRepo is how many deploy keys one query reads per repo. A repo
-	// with more has a cut-short list and no count: the key that matters may be on
-	// the next page. GitHub counts the connection's requested node limit, not
+	// with more has a cut-short list; observed write keys are a lower bound,
+	// while a truncated list without a write key stays unknown. GitHub counts the connection's requested node limit, not
 	// what comes back: a 100-repo batch asks for 100*deployKeysPerRepo = 1,000
 	// nodes, about 1 point of the 5,000 point/hour budget (a static estimate).
 	deployKeysPerRepo = 10
@@ -187,27 +187,27 @@ func (c *Collector) repoSettingsBatch(ctx context.Context, baseURL, token string
 	return got, nil
 }
 
-// writeDeployKeys counts the deploy keys that can push. It reports false, and
-// the caller writes nothing, for a connection that was refused, cut short or
-// holds a key whose access was not returned: a count of what was read is not a
-// count of what exists. totalCount must equal the nodes read.
+// writeDeployKeys counts observed write keys. A positive count is a lower
+// bound; zero is known only when the entire connection was read.
 func writeDeployKeys(d *settingsRepo, refused bool) (int, bool) {
 	k := d.DeployKeys
-	// A real empty list decodes to a non-nil slice; null or absent nodes, or a
-	// total the nodes do not add up to, is a list that was not read.
-	if refused || k == nil || k.PageInfo.HasNextPage || k.Nodes == nil || k.TotalCount == nil || *k.TotalCount != len(k.Nodes) {
+	// A real empty list decodes to a non-nil slice. A mismatched total or an
+	// incomplete node makes zero unknown, but cannot undo a positive observation.
+	if refused || k == nil || k.Nodes == nil {
 		return 0, false
 	}
 	n := 0
+	complete := !k.PageInfo.HasNextPage && k.TotalCount != nil && *k.TotalCount == len(k.Nodes)
 	for _, node := range k.Nodes {
 		if node == nil || node.ReadOnly == nil {
-			return 0, false
+			complete = false
+			continue
 		}
 		if !*node.ReadOnly {
 			n++
 		}
 	}
-	return n, true
+	return n, n > 0 || complete
 }
 
 func enabledWord(on bool) string {

@@ -47,7 +47,7 @@ func TestTokenScopeBoundariesAndPotentialFindings(t *testing.T) {
 				s := "2026-11-01"
 				snap.Installations[0].SuspendedAt = &s
 			}
-			token := iac.WorkflowToken{Job: "build", AppID: "123", Scope: tc.scope, Owner: tc.owner, Repositories: []string{"private"}, PublicInput: true, UntrustedExecution: true, Condition: tc.condition, PermissionScope: tc.permissionScope, Permissions: tc.permissions}
+			token := iac.WorkflowToken{Federated: true, Job: "build", AppID: "123", Scope: tc.scope, Owner: tc.owner, Repositories: []string{"private"}, PublicInput: true, UntrustedExecution: true, Condition: tc.condition, PermissionScope: tc.permissionScope, Permissions: tc.permissions}
 			_, edges, findings := projectWorkflowVisibility("https://api.github.com", repos[0], workflowSnapshot{Coverage: "complete", Workflows: []iac.WorkflowSupplyChain{{Path: ".github/workflows/ci.yml", Tokens: []iac.WorkflowToken{token}}}}, newAppScopeIndex(snap, repos))
 			require.Len(t, findings, tc.want)
 			for _, e := range edges {
@@ -98,25 +98,25 @@ func TestAppInventoryDeniedAndRevocations(t *testing.T) {
 	c := New()
 	c.client = srv.Client()
 	repos := []repo{{FullName: "org/public"}, {FullName: "org/private"}}
-	first := c.collectAppInventory(context.Background(), srv.URL, "jwt", "token", "456", repos, false, nil)
+	first := c.collectAppInventory(context.Background(), srv.URL, "jwt", "token", "456", repos, false, nil, map[string]string{permOrgAdministration: "read"})
 	require.Equal(t, "complete", first.Snapshot.Coverage)
 	require.Len(t, first.Snapshot.Installations, 1)
 	require.Len(t, first.Snapshot.Installations[0].Members, 2)
 	prior := map[string]string{"snapshot": jsonString(first.Snapshot)}
 	denied = true
-	failed := c.collectAppInventory(context.Background(), srv.URL, "jwt", "token", "456", repos, false, prior)
+	failed := c.collectAppInventory(context.Background(), srv.URL, "jwt", "token", "456", repos, false, prior, map[string]string{permOrgAdministration: "read"})
 	require.Equal(t, "unknown", failed.Snapshot.Coverage)
 	require.Len(t, failed.Snapshot.Installations[0].Members, 2)
 	require.Equal(t, "unknown", failed.Snapshot.Installations[0].Coverage)
 	denied = false
 	suspended = true
-	changed := c.collectAppInventory(context.Background(), srv.URL, "jwt", "token", "456", repos, false, prior)
+	changed := c.collectAppInventory(context.Background(), srv.URL, "jwt", "token", "456", repos, false, prior, map[string]string{permOrgAdministration: "read"})
 	require.NotEqual(t, installationGrantID(srv.URL, first.Snapshot.Installations[0]), installationGrantID(srv.URL, changed.Snapshot.Installations[0]))
 	for _, e := range changed.Edges {
 		require.NotEqual(t, "github_grant_repository", e.EdgeType)
 	}
 	removed = true
-	deleted := c.collectAppInventory(context.Background(), srv.URL, "jwt", "token", "456", repos, false, prior)
+	deleted := c.collectAppInventory(context.Background(), srv.URL, "jwt", "token", "456", repos, false, prior, map[string]string{permOrgAdministration: "read"})
 	require.Empty(t, deleted.Snapshot.Installations)
 }
 

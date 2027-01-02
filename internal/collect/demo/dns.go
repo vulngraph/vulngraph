@@ -35,7 +35,7 @@ func (b *builder) dns() {
 
 	b.add(asset.Asset{
 		ID: infraRepo, Name: infraRepo, Type: "github_repo", Provider: asset.ProviderGitHub, Region: "global",
-		Metadata: map[string]string{"full_name": infraRepo, "visibility": "private", "default_branch": "main"},
+		Metadata: map[string]string{"full_name": infraRepo, "visibility": "private", "is_fork": "false", "default_branch": "main"},
 	})
 	b.add(asset.Asset{
 		ID: "declared_tf_resource:" + infraRepo + ":aws_ecs_service.ai_gateway", Name: "aws_ecs_service.ai_gateway",

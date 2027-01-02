@@ -212,6 +212,11 @@ func (s *Service) ResolveOwners(ctx context.Context, assets []Asset, tagKeys []s
 		bySrc[e.SrcID] = append(bySrc[e.SrcID], e)
 	}
 	var repoIDs []string
+	for _, a := range assets {
+		if _, done := out[a.ID]; !done && !TagsUnknown(a) && (a.Type == "github_workflow" || a.Type == "github_app_token_scope") && a.Metadata["repo"] != "" {
+			repoIDs = append(repoIDs, a.Metadata["repo"])
+		}
+	}
 	for _, id := range need {
 		if e, ok := BestDefiningEdge(bySrc[id]); ok {
 			repoIDs = append(repoIDs, e.DstID)

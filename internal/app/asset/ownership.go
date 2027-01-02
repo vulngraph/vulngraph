@@ -189,6 +189,24 @@ func ResolveOwnership(a Asset, ev OwnershipEvidence, tagKeys []string) Ownership
 	if TagsUnknown(a) {
 		return Ownership{Evidence: "tags:unread"}
 	}
+	if (a.Type == "github_workflow" || a.Type == "github_app_token_scope") && a.Metadata["repo"] != "" {
+		id := a.Metadata["repo"]
+		if repo, found := ev.Repos[id]; found {
+			path := a.Metadata["workflow_path"]
+			if owner, pattern, ok := ParseCodeowners(repo.Metadata[MetaCodeowners]).Owner(path); ok {
+				confidence := OwnerConfidenceHigh
+				if path == "" {
+					confidence = OwnerConfidenceMedium
+				}
+				return Ownership{Team: NormalizeOwner(owner), Contact: OwnerContact(owner), Source: OwnerSourceCodeowners, Confidence: confidence, Evidence: "codeowners:" + id + ":" + pattern}
+			}
+			if owner := ResolveOwnership(repo, OwnershipEvidence{}, tagKeys); owner.Team != "" {
+				return owner
+			}
+			name := "repo:" + strings.ToLower(id)
+			return Ownership{Team: name, Contact: name, Source: OwnerSourceIaC, Confidence: OwnerConfidenceHigh, Evidence: "repo:" + id}
+		}
+	}
 	if a.Type == "github_repo" {
 		if owner, pattern, ok := ParseCodeowners(a.Metadata[MetaCodeowners]).Owner(""); ok {
 			return Ownership{
@@ -276,6 +294,15 @@ func (s *Service) ResolveOwner(ctx context.Context, a Asset, tagKeys []string) (
 	tagKeys = cfg.Keys(tagKeys)
 	if v, _ := TagOwner(a, tagKeys); v != "" {
 		return canonicalOwner(ResolveOwnership(a, OwnershipEvidence{}, tagKeys), cfg), nil // no graph read needed
+	}
+	if (a.Type == "github_workflow" || a.Type == "github_app_token_scope") && a.Metadata["repo"] != "" && !TagsUnknown(a) {
+		repo, err := s.repo.GetAsset(ctx, a.Metadata["repo"])
+		if err == nil {
+			return canonicalOwner(ResolveOwnership(a, OwnershipEvidence{Repos: map[string]Asset{repo.ID: repo}}, tagKeys), cfg), nil
+		}
+		if !errors.Is(err, ErrNotFound) {
+			return Ownership{}, fmt.Errorf("ResolveOwner: parent repo: %w", err)
+		}
 	}
 	edges, err := s.repo.EdgesOut(ctx, a.ID, EdgeTypeDefinedIn)
 	if err != nil {

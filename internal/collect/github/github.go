@@ -309,6 +309,8 @@ func (c *Collector) sweep(ctx context.Context, cfg map[string]string, sel unitSe
 	for _, r := range repos {
 		meta := map[string]string{
 			"visibility":     r.Visibility,
+			"is_fork":        strconv.FormatBool(r.Fork),
+			"is_template":    strconv.FormatBool(r.IsTemplate),
 			"sbom_coverage":  sbomCoverage[r.FullName],
 			"archived":       strconv.FormatBool(r.Archived),
 			"language":       r.Language,
@@ -324,6 +326,9 @@ func (c *Collector) sweep(ctx context.Context, cfg map[string]string, sel unitSe
 			meta[k] = v
 		}
 		meta["app_inventory_coverage"] = appInventory.Snapshot.Coverage
+		if len(appInventory.Snapshot.MissingPermissions) > 0 {
+			meta["app_inventory_missing_permissions"] = jsonString(appInventory.Snapshot.MissingPermissions)
+		}
 		// Absent = we never observed the branch's protection state. Writing
 		// "disabled" there would turn a missing App permission into a flood of false findings.
 		if bp, ok := branchProtection[r.FullName]; ok {

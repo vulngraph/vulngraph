@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/vulngraph/vulngraph/internal/app/compliance"
@@ -69,9 +70,17 @@ func (b *responseBuffer) Write(p []byte) (int, error) {
 var errUncacheable = errors.New("readcache: response is not cacheable")
 var errResponseTooLarge = errors.New("readcache: response is too large")
 
+func bypassesReadCache(r *http.Request) bool {
+	if r.Method != http.MethodGet {
+		return true
+	}
+	cc := strings.ToLower(r.Header.Get("Cache-Control"))
+	return strings.Contains(cc, "no-cache") || strings.Contains(cc, "no-store")
+}
+
 func cachedRead(cache *readcache.Cache[cachedResponse], next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet {
+		if bypassesReadCache(r) {
 			next(w, r)
 			return
 		}

@@ -115,7 +115,7 @@ func TestGitHubWorkflowLintClosesOnlyOnObservation(t *testing.T) {
 
 func TestGitHubWorkflowLintEvidence(t *testing.T) {
 	a := workflowAsset(cleanLint(map[string]string{"lint_unpinned_actions": unpinned, "workflow_path": ".github/workflows/ci.yml"}))
-	require.Equal(t, map[string]string{"workflow_path": ".github/workflows/ci.yml", "lint_unpinned_actions": unpinned}, githubWorkflowUnpinnedAction.EvidenceFor(a))
+	require.Equal(t, map[string]string{"workflow_path": ".github/workflows/ci.yml", "lint_unpinned_actions": unpinned, "source_visibility": "public"}, githubWorkflowUnpinnedAction.EvidenceFor(a))
 }
 
 // A workflow whose runner is an expression, a group or a custom label has no
@@ -128,4 +128,12 @@ func TestGitHubWorkflowSelfHostedUnknownRunnerIsNotEvaluable(t *testing.T) {
 	require.True(t, ok)
 	require.False(t, c.Violates(a))
 	require.False(t, c.Evaluable(a), "an unknown runner must not close an open finding")
+}
+
+func TestWorkflowEvidenceCarriesParentAndVisibility(t *testing.T) {
+	a := workflowAsset(cleanLint(map[string]string{"repo": "example/repo", "source_visibility": "public", "source_is_fork": "true", "workflow_path": ".github/workflows/test.yml"}))
+	e := githubWorkflowNoPermissions.EvidenceFor(a)
+	require.Equal(t, "example/repo", e["repo"])
+	require.Equal(t, "public", e["source_visibility"])
+	require.Equal(t, "true", e["source_is_fork"])
 }

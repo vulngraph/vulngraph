@@ -28,6 +28,17 @@ func bumped(base []FieldLogic, f Field, s Scope) []FieldLogic {
 	return out
 }
 
+// baselineFields lets the generic versioning tests exercise a synthetic v1
+// registry independently of the deployed, scoped workflow bump.
+func baselineFields() []FieldLogic {
+	out := make([]FieldLogic, len(Fields))
+	copy(out, Fields)
+	for i := range out {
+		out[i].Bumps = append([]Bump(nil), out[i].Bumps[0])
+	}
+	return out
+}
+
 var (
 	guardduty = Key{Source: "aws_guardduty", CheckID: "Recon:EC2/PortProbe", Type: "threat"}
 	coverage  = Key{Source: "aws_guardduty", CheckID: "guardduty-coverage", Type: "coverage"}
@@ -40,6 +51,7 @@ var (
 // and every pass watermark reads, as the global version it replaced: no row
 // stored before per-field versions misses the change gate or needs a pass.
 func TestFieldRegistryIsWellFormed(t *testing.T) {
+	withFields(t, baselineFields())
 	require.NoError(t, ValidateFields(Fields))
 	require.Equal(t, LogicVersion, Signature())
 	for _, k := range []Key{{}, guardduty, pkg, cspm} {
@@ -48,6 +60,16 @@ func TestFieldRegistryIsWellFormed(t *testing.T) {
 		require.True(t, PlanFor(Stored{Legacy: LogicVersion, Versions: VersionsFor(k)}, k).Empty())
 	}
 	require.True(t, LogicVersionHotScope().Empty(), "the baseline declares no scoped bump")
+}
+
+func TestHotScopeDeduplicatesAcrossFields(t *testing.T) {
+	scope := Scope{Sources: []string{"cspm"}, CheckIDs: []string{"check-a", "check-b"}}
+	fields := bumped(baselineFields(), FieldScore, scope)
+	fields = bumped(fields, FieldMustFix, scope)
+	withFields(t, fields)
+	hot := LogicVersionHotScope()
+	require.Equal(t, []string{"cspm"}, hot.Sources)
+	require.Equal(t, []string{"check-a", "check-b"}, hot.CheckIDs)
 }
 
 func TestValidateFieldsRejectsMalformedDeclarations(t *testing.T) {
@@ -127,6 +149,7 @@ func TestScopeMatches(t *testing.T) {
 // the version stored, or the row predates the baseline; a scoped bump leaves
 // every other finding's stored version current.
 func TestStaleFields(t *testing.T) {
+	withFields(t, baselineFields())
 	withFields(t, bumped(Fields, FieldMustFix, threatFix))
 	baseline := Stored{Legacy: LogicVersion}
 	current := func(k Key) Stored { return Stored{Legacy: LogicVersion, Versions: VersionsFor(k)} }
@@ -164,6 +187,7 @@ func fieldNames() []Field {
 // The cascade reaches every field that reads a field's output, directly or
 // through another, and no other.
 func TestDependentsCascade(t *testing.T) {
+	withFields(t, baselineFields())
 	tests := map[Field][]Field{
 		FieldDependents:  {FieldSafety, FieldConsistency, FieldBelief},
 		FieldSafety:      {FieldConsistency, FieldBelief},
@@ -184,6 +208,7 @@ func TestDependentsCascade(t *testing.T) {
 // column moves; both together are one re-score that recomputes the
 // backfilled field too.
 func TestPlanFor(t *testing.T) {
+	withFields(t, baselineFields())
 	both := bumped(bumped(Fields, FieldMustFix, threatFix), FieldDependents, Scope{All: true})
 	tests := []struct {
 		name   string
@@ -216,6 +241,7 @@ func TestPlanFor(t *testing.T) {
 // findings), a must-fix bump scoped to GuardDuty re-scores its 11 findings
 // and no other, and the dependents backfill re-scores none.
 func TestBumpSelectsOnlyRowsInScope(t *testing.T) {
+	withFields(t, baselineFields())
 	corpus := map[Key]int{
 		pkg: 46606, {Source: "vm_vuln", Type: "vulnerable_package"}: 33719, cspm: 23306,
 		{Source: "cspm", Type: "ciem_privesc"}: 2778, {Source: "iac", Type: "misconfiguration"}: 2637,
@@ -247,6 +273,7 @@ func TestBumpSelectsOnlyRowsInScope(t *testing.T) {
 // only they miss the change gate; their context fingerprint never moves (the
 // version-only re-score skip). A backfilled field's bump moves none.
 func TestScopedBumpMovesOnlyInScopeFingerprints(t *testing.T) {
+	withFields(t, baselineFields())
 	in := func(k Key) FingerprintInput {
 		return FingerprintInput{FindingID: "f", Source: k.Source, CheckID: k.CheckID, Type: k.Type, Severity: "high", ResourceID: "r"}
 	}
@@ -276,4 +303,15 @@ func TestEncode(t *testing.T) {
 	require.Equal(t, LogicVersion+"+must_fix.3+score.2", Encode(Versions{FieldScore: 2, FieldMustFix: 3, FieldSafety: 1}, nil))
 	require.Equal(t, LogicVersion+"+score.2", Encode(Versions{FieldScore: 2, FieldDependents: 4}, verdict))
 	require.Equal(t, "v37+score.2", storedVersion("v37", Versions{FieldScore: 2}))
+}
+
+func TestWorkflowRiskVersionsAreScoped(t *testing.T) {
+	require.NoError(t, ValidateFields(Fields))
+	for _, id := range workflowRiskScope.CheckIDs {
+		key := Key{Source: "cspm", CheckID: id}
+		require.Equal(t, 2, VersionsFor(key)[FieldScore])
+		require.Equal(t, 2, VersionsFor(key)[FieldMustFix])
+	}
+	require.Equal(t, 1, VersionsFor(cspm)[FieldScore])
+	require.Equal(t, 1, VersionsFor(cspm)[FieldMustFix])
 }

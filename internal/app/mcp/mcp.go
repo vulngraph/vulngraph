@@ -534,6 +534,29 @@ func (h *Handler) list(ctx context.Context) []tool {
 	return out
 }
 
+func unescapeLookupArguments(args map[string]any) {
+	keys := map[string]bool{"finding_id": true, "check_id": true, "checks": true, "asset_id": true, "identifier": true, "identifiers": true, "resource_id": true, "resource": true, "subject_id": true, "target_id": true, "id": true, "cluster": true, "ids": true, "cloud_resource_id": true}
+	var visit func(any, bool) any
+	visit = func(value any, lookup bool) any {
+		switch v := value.(type) {
+		case string:
+			if lookup {
+				return promptfence.Unescape(v)
+			}
+		case []any:
+			for i := range v {
+				v[i] = visit(v[i], lookup)
+			}
+		case map[string]any:
+			for k, item := range v {
+				v[k] = visit(item, lookup || keys[k])
+			}
+		}
+		return value
+	}
+	visit(args, false)
+}
+
 func (h *Handler) call(ctx context.Context, params json.RawMessage) (any, *rpcError) {
 	var p struct {
 		Name      string         `json:"name"`
@@ -569,6 +592,7 @@ func (h *Handler) call(ctx context.Context, params json.RawMessage) (any, *rpcEr
 	if rerr := h.checkLimit(ctx, t); rerr != nil {
 		return nil, rerr
 	}
+	unescapeLookupArguments(p.Arguments)
 	result, err := t.handler(ctx, p.Arguments)
 	if rerr := budgetError(err); rerr != nil {
 		return nil, rerr

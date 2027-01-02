@@ -34,7 +34,7 @@ func thirdPartyPosture(i appInstallation, relationship string) map[string]string
 	active := thirdParty && i.SuspendedAt == nil
 	return map[string]string{
 		metaThirdPartyHighRiskWrite: boolString(active && holdsWrite(i.Permissions, highRiskPermissions)),
-		metaThirdPartyAllReposWrite: boolString(active && i.Selection == "all" && holdsWrite(i.Permissions, nil)),
+		metaThirdPartyAllReposWrite: boolString(active && i.Selection == "all" && holdsRepositoryWrite(i.Permissions)),
 		metaThirdPartySuspended:     boolString(thirdParty && i.SuspendedAt != nil),
 	}
 }
@@ -55,4 +55,13 @@ func boolString(b bool) string {
 		return "true"
 	}
 	return "false"
+}
+
+// GitHub's repository permission names, excluding organization-scoped grants.
+var repositoryWritePermissions = []string{
+	"actions", "actions_variables", "administration", "artifact_metadata", "attestations", "checks", "code_scanning_alerts", "codespaces", "codespaces_lifecycle_admin", "codespaces_metadata", "codespaces_secrets", "contents", "custom_properties", "dependabot_secrets", "deployments", "discussions", "environments", "issues", "merge_queues", "metadata", "packages", "pages", "pull_requests", "repository_advisories", "repository_custom_properties", "repository_hooks", "repository_projects", "secret_scanning_alerts", "secrets", "security_events", "single_file", "statuses", "variables", "vulnerability_alerts", "workflows",
+}
+
+func holdsRepositoryWrite(permissions map[string]string) bool {
+	return holdsWrite(permissions, repositoryWritePermissions)
 }

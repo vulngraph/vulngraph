@@ -68,6 +68,9 @@ func (h *harness) do(ctx context.Context, c caller, method, path string, body an
 	if err != nil {
 		return 0, nil, err
 	}
+	if method == http.MethodGet {
+		req.Header.Set("Cache-Control", "no-cache")
+	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}

@@ -83,9 +83,10 @@ func (i *appInstallation) UnmarshalJSON(data []byte) error {
 }
 
 type appSnapshot struct {
-	Apps          []appIdentity     `json:"apps"`
-	Installations []appInstallation `json:"installations"`
-	Coverage      string            `json:"coverage"`
+	Apps               []appIdentity     `json:"apps"`
+	Installations      []appInstallation `json:"installations"`
+	Coverage           string            `json:"coverage"`
+	MissingPermissions []string          `json:"missing_permissions,omitempty"`
 }
 
 type appInventory struct {
@@ -113,7 +114,7 @@ func (c *Collector) appGET(ctx context.Context, baseURL, token, path string, out
 
 // collectAppInventory never mints a token for another installation. The org
 // listing reveals grants, but selected membership of other Apps stays unknown.
-func (c *Collector) collectAppInventory(ctx context.Context, baseURL, jwtToken, token, installationID string, repos []repo, reposPartial bool, prior map[string]string) appInventory {
+func (c *Collector) collectAppInventory(ctx context.Context, baseURL, jwtToken, token, installationID string, repos []repo, reposPartial bool, prior map[string]string, permissions map[string]string) appInventory {
 	out := appInventory{ID: visibilityID(baseURL, "inventory", installationID)}
 	var previous appSnapshot
 	_ = json.Unmarshal([]byte(prior["snapshot"]), &previous)
@@ -164,6 +165,13 @@ func (c *Collector) collectAppInventory(ctx context.Context, baseURL, jwtToken, 
 		}
 	}
 	for org := range organizations {
+		if !canReadOrg(permissions, permOrgAdministration) {
+			complete = false
+			if len(out.Snapshot.MissingPermissions) == 0 {
+				out.Snapshot.MissingPermissions = append(out.Snapshot.MissingPermissions, permOrgAdministration)
+			}
+			continue
+		}
 		rows, ok := c.listAppInstallations(ctx, baseURL, token, "/orgs/"+url.PathEscape(org)+"/installations", true)
 		if !ok {
 			complete = false

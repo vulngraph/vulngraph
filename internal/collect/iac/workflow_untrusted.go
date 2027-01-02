@@ -274,8 +274,8 @@ func untrustedExpression(s string) string {
 // untrustedJob finds the first step that runs pull-request-controlled input for
 // someone without write access. Steps that are disabled or sit behind a
 // same-repository guard never run for such a person, so they neither check out
-// nor execute. Only run steps and local actions count as execution after an
-// untrusted checkout; a step that fetches the code does not execute it itself.
+// nor execute. Run steps, local actions and known code-executing actions count
+// after an untrusted checkout; fetching the code does not execute it itself.
 func untrustedJob(job supplyJob, forkFlag bool) *WorkflowUntrusted {
 	checkout := ""
 	for i, step := range job.Steps {
@@ -286,6 +286,8 @@ func untrustedJob(job supplyJob, forkFlag bool) *WorkflowUntrusted {
 		switch {
 		case step.Run != "" && checkout != "":
 			return &WorkflowUntrusted{Step: i, Reason: "run_after_checkout", Evidence: checkout}
+		case checkout != "" && executesCheckoutAction(action, step):
+			return &WorkflowUntrusted{Step: i, Reason: "action_after_checkout", Evidence: checkout}
 		case strings.HasPrefix(step.Uses, "./") && checkout != "":
 			return &WorkflowUntrusted{Step: i, Reason: "local_action_after_checkout", Evidence: checkout}
 		case untrustedExpression(step.Run) != "":
@@ -300,4 +302,14 @@ func untrustedJob(job supplyJob, forkFlag bool) *WorkflowUntrusted {
 		}
 	}
 	return nil
+}
+
+func executesCheckoutAction(action string, step supplyStep) bool {
+	switch action {
+	case "docker/build-push-action", "golangci/golangci-lint-action", "github/codeql-action/autobuild":
+		return true
+	case "actions/setup-node":
+		return scalarArg(step.With, "cache") != ""
+	}
+	return (strings.HasPrefix(action, "reviewdog/") && action != "reviewdog/action-setup") || strings.HasPrefix(action, "super-linter/")
 }

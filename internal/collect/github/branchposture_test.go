@@ -62,7 +62,7 @@ func TestBranchPosture(t *testing.T) {
 		{
 			name:  "ruleset review with a bypass actor",
 			rules: []reviewRule{withRuleset(pullRequestRule(1, false), "ACTIVE", &totalCount{TotalCount: 2})},
-			want: map[string]string{"review_admins_exempt": "false", "review_stale_kept": "false", "force_push_allowed": "true",
+			want: map[string]string{"review_admins_exempt": "false", "review_stale_kept": "true", "force_push_allowed": "true",
 				"status_checks_missing": "true", "ruleset_bypass_present": "true", "review_missing": "false"},
 		},
 		{
@@ -74,20 +74,20 @@ func TestBranchPosture(t *testing.T) {
 		{
 			name:  "a review ruleset with a bypass actor: the bypass check reports it, not the missing review",
 			rules: []reviewRule{withRuleset(pullRequestRule(1, false), "ACTIVE", &totalCount{TotalCount: 1}), ruleOf("DELETION", "ACTIVE", zero)},
-			want: map[string]string{"review_missing": "false", "review_admins_exempt": "false", "review_stale_kept": "false",
+			want: map[string]string{"review_missing": "false", "review_admins_exempt": "false", "review_stale_kept": "true",
 				"force_push_allowed": "true", "status_checks_missing": "true", "ruleset_bypass_present": "true"},
 		},
 		{
 			name:  "a review ruleset whose bypass list was not returned: the missing review is unknown and no bypass is claimed",
 			rules: []reviewRule{withRuleset(pullRequestRule(1, false), "ACTIVE", nil)},
-			want: map[string]string{"review_admins_exempt": "false",
+			want: map[string]string{"review_admins_exempt": "false", "review_stale_kept": "true",
 				"force_push_allowed": "true", "status_checks_missing": "true"},
 		},
 		{
-			name:    "a classic review beside a review ruleset whose bypass list was not returned: administrators and stale approvals are unknown",
+			name:    "a classic review beside a ruleset with an unknown bypass list: stale review settings are known",
 			classic: classicReview(false, false),
 			rules:   []reviewRule{withRuleset(pullRequestRule(1, false), "ACTIVE", nil)},
-			want:    map[string]string{"review_missing": "false", "force_push_allowed": "false", "status_checks_missing": "true"},
+			want:    map[string]string{"review_missing": "false", "review_stale_kept": "true", "force_push_allowed": "false", "status_checks_missing": "true"},
 		},
 		{
 			name:  "a proven bypass actor is a finding although another ruleset's list was not returned",
@@ -165,7 +165,7 @@ func TestBranchPosture(t *testing.T) {
 			name:    "a classic review beside an unobserved list: only a ruleset review settles administrators and stale approvals",
 			classic: classicReview(false, true),
 			rules:   []reviewRule{{Type: "PULL_REQUEST"}},
-			want:    map[string]string{"review_missing": "false", "review_stale_kept": "false"},
+			want:    map[string]string{"review_missing": "false"},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -217,11 +217,11 @@ func TestBranchPosture_ChecksOverTheDerivedKeys(t *testing.T) {
 			"github-repo-ruleset-bypass-actors": {false, false}, "github-repo-no-required-status-checks": {false, false}}},
 		{"review ruleset whose bypass list was not returned", nil, []reviewRule{withRuleset(pullRequestRule(1, false), "ACTIVE", nil)}, false, map[string]outcome{
 			"github-repo-no-required-review": {false, false}, "github-repo-admins-bypass-review": {false, true},
-			"github-repo-stale-reviews-not-dismissed": {false, false}, "github-repo-force-push-allowed": {true, true},
+			"github-repo-stale-reviews-not-dismissed": {true, true}, "github-repo-force-push-allowed": {true, true},
 			"github-repo-ruleset-bypass-actors": {false, false}, "github-repo-no-required-status-checks": {true, true}}},
 		{"classic review beside such a ruleset", classicReview(false, false), []reviewRule{withRuleset(pullRequestRule(1, false), "ACTIVE", nil)}, false, map[string]outcome{
 			"github-repo-no-required-review": {false, true}, "github-repo-admins-bypass-review": {false, false},
-			"github-repo-stale-reviews-not-dismissed": {false, false}, "github-repo-force-push-allowed": {false, true},
+			"github-repo-stale-reviews-not-dismissed": {true, true}, "github-repo-force-push-allowed": {false, true},
 			"github-repo-ruleset-bypass-actors": {false, false}, "github-repo-no-required-status-checks": {true, true}}},
 		{"rule with no ruleset", nil, []reviewRule{{Type: "PULL_REQUEST"}}, false, map[string]outcome{
 			"github-repo-no-required-review": {false, false}, "github-repo-admins-bypass-review": {false, false},
@@ -265,7 +265,7 @@ func TestThirdPartyPosture(t *testing.T) {
 		{"any write on all repositories", inst("observed", "all", map[string]string{"issues": "write"}, nil), "third_party", judged("false", "true", "false")},
 		{"admin level counts as write", inst("observed", "all", map[string]string{"secrets": "admin"}, nil), "third_party", judged("true", "true", "false")},
 		{"read-only", inst("observed", "all", map[string]string{"contents": "read", "administration": "read"}, nil), "third_party", judged("false", "false", "false")},
-		{"look-alike permission name", inst("observed", "all", map[string]string{"contents_extra": "write"}, nil), "third_party", judged("false", "true", "false")},
+		{"look-alike permission name", inst("observed", "all", map[string]string{"contents_extra": "write"}, nil), "third_party", judged("false", "false", "false")},
 		{"each widened permission", inst("observed", "selected", map[string]string{"organization_administration": "write"}, nil), "third_party", judged("true", "false", "false")},
 		{"members", inst("observed", "selected", map[string]string{"members": "write"}, nil), "third_party", judged("true", "false", "false")},
 		{"dependabot secrets", inst("observed", "selected", map[string]string{"dependabot_secrets": "write"}, nil), "third_party", judged("true", "false", "false")},
@@ -289,4 +289,21 @@ func TestThirdPartyPosture(t *testing.T) {
 			require.Equal(t, tc.want, thirdPartyPosture(tc.i, tc.relationship))
 		})
 	}
+}
+
+func TestStaleReviewStrictestRuleAndTruncation(t *testing.T) {
+	keep := withRuleset(pullRequestRule(1, false), "ACTIVE", &totalCount{})
+	dismiss := withRuleset(pullRequestRule(1, false), "ACTIVE", &totalCount{})
+	dismiss.Parameters.DismissStaleReviewsOnPush = true
+	require.Equal(t, "false", posture(classicReview(true, true), []reviewRule{keep}, false)[metaReviewStaleKept])
+	require.Equal(t, "false", posture(nil, []reviewRule{keep, dismiss}, false)[metaReviewStaleKept])
+	require.NotContains(t, posture(classicReview(true, false), []reviewRule{keep}, true), metaReviewStaleKept)
+	require.NotContains(t, posture(classicReview(true, true), []reviewRule{keep}, true), metaReviewStaleKept)
+	nonReview := &reviewClassic{BypassPullRequestAllowances: &totalCount{TotalCount: 4}}
+	rules, ok := observeBranchRules(nonReview, nil, false)
+	require.True(t, ok)
+	require.NotContains(t, rules.Metadata(), "classic_review_bypass_actors")
+	rules, ok = observeBranchRules(nil, []reviewRule{keep}, false)
+	require.True(t, ok)
+	require.NotContains(t, branchPosture(asset.UnknownReview(), rules, true), metaReviewStaleKept)
 }

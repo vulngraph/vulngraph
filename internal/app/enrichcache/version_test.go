@@ -179,6 +179,7 @@ func TestMarkFullPassComplete_RecordsDeployedVersion(t *testing.T) {
 // LogicVersion, and requires it to match: if Fingerprint stopped using the constant,
 // this fails.
 func TestLogicVersionDrivesTheFingerprintPrefix(t *testing.T) {
+	withFields(t, baselineFields())
 	in := FingerprintInput{
 		FindingID: "f1", CheckID: "c", Type: "misconfiguration", Severity: "high",
 		ResourceID: "r", PrivescBucket: "0",
@@ -277,6 +278,7 @@ func TestStaleLogic(t *testing.T) {
 // version is not stale, an older or unrecorded one is, no verdict is a
 // measured never-scored, and a failed read is an error, never "current".
 func TestScoreLogic(t *testing.T) {
+	withFields(t, baselineFields())
 	repo := &fakeVersionRepo{logic: map[string]Stored{
 		"cur": {Legacy: LogicVersion}, "old": {Legacy: "v1"}, "pre": {Legacy: ""},
 		"vec": {Legacy: LogicVersion, Versions: VersionsFor(Key{})},
@@ -308,6 +310,7 @@ func TestScoreLogic(t *testing.T) {
 // only, and a backfilled field's bump makes no score stale: the score, band
 // and must-fix class it would recompute did not move.
 func TestScoreLogicFollowsTheScopedBump(t *testing.T) {
+	withFields(t, baselineFields())
 	base := Fields
 	stored := Stored{Legacy: LogicVersion}
 	withFields(t, bumped(base, FieldMustFix, threatFix))

@@ -29,6 +29,7 @@ type settingsFake struct {
 	permissions string
 	repos       []string          // full names; the suffix "!" marks the repo archived
 	forking     map[string]string // full name -> allow_forking JSON literal ("" omits the field)
+	forks       map[string]bool
 	graphql     map[string]any    // full name -> repository value (nil = null)
 	graphErrors map[string][]any  // full name -> error paths (alias is added)
 	rest        map[string]string // full name -> response body of GET /repos/{full}
@@ -61,6 +62,9 @@ func (f *settingsFake) server(t *testing.T) *httptest.Server {
 			forking := ""
 			if v := f.forking[name]; v != "" {
 				forking = `,"allow_forking":` + v
+			}
+			if f.forks[name] {
+				forking += `,"fork":true`
 			}
 			parts = append(parts, fmt.Sprintf(`{"name":%q,"full_name":%q,"html_url":"https://gh/%s","visibility":"private","archived":%t,"language":"Go","default_branch":"main"%s}`,
 				strings.TrimPrefix(name, "org/"), name, name, archived, forking))
@@ -351,7 +355,7 @@ func TestWriteDeployKeys(t *testing.T) {
 		{"none", deployKeys(false), false, 0, true},
 		{"all read-only", deployKeys(false, true, true), false, 0, true},
 		{"mixed", deployKeys(false, true, false, false), false, 2, true},
-		{"cut short with a write key seen", deployKeys(true, false), false, 0, false},
+		{"cut short with a write key seen", deployKeys(true, false), false, 1, true},
 		{"cut short, nothing seen", deployKeys(true), false, 0, false},
 		{"access not returned", deployKeys(false, true, nil), false, 0, false},
 		{"connection null", nil, false, 0, false},
@@ -359,8 +363,8 @@ func TestWriteDeployKeys(t *testing.T) {
 		{"nodes null", withTotal(0, nil), false, 0, false},
 		{"nodes absent", map[string]any{"totalCount": 0, "pageInfo": map[string]any{"hasNextPage": false}}, false, 0, false},
 		{"total absent", map[string]any{"pageInfo": map[string]any{"hasNextPage": false}, "nodes": []any{}}, false, 0, false},
-		{"total larger than nodes", withTotal(3, []any{map[string]any{"readOnly": false}}), false, 0, false},
-		{"total smaller than nodes", withTotal(0, []any{map[string]any{"readOnly": false}}), false, 0, false},
+		{"total larger than nodes", withTotal(3, []any{map[string]any{"readOnly": false}}), false, 1, true},
+		{"total smaller than nodes", withTotal(0, []any{map[string]any{"readOnly": false}}), false, 1, true},
 		{"real empty list", withTotal(0, []any{}), false, 0, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -423,4 +427,11 @@ func TestCollectSecurityAnalysis_ReadsCodeSecurity(t *testing.T) {
 	require.Equal(t, settingDisabled, out["org/split"][metaCodeSecurity], "code_security wins over the umbrella")
 	require.Equal(t, settingDisabled, out["org/umbrella"][metaCodeSecurity])
 	require.NotContains(t, out["org/neither"], metaCodeSecurity, "unreported is unknown, never disabled")
+}
+
+func TestCollectRecordsForkOnRepo(t *testing.T) {
+	f := &settingsFake{permissions: `{"metadata":"read","administration":"read"}`, repos: []string{"org/fork", "org/ordinary"}, forks: map[string]bool{"org/fork": true}}
+	meta := f.collect(t, validConfig(t))
+	require.Equal(t, "true", meta["org/fork"]["is_fork"])
+	require.Equal(t, "false", meta["org/ordinary"]["is_fork"])
 }

@@ -1,6 +1,7 @@
 package checks
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -70,4 +71,10 @@ func TestGitHubWriteDeployKeyCheckIgnoresAnUnobservedCount(t *testing.T) {
 			require.False(t, c.Evaluable(a), "an omitted count must not close a finding")
 		}
 	}
+}
+
+func TestDeployKeyRemediationStartsWithFix(t *testing.T) {
+	c, ok := Default().ByID("github-repo-write-deploy-key")
+	require.True(t, ok)
+	require.True(t, strings.HasPrefix(c.Remediation, "Delete the write-enabled deploy key"))
 }

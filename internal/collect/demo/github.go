@@ -22,7 +22,7 @@ const (
 // The real detector's scope/coverage boundaries are tested in collect/github.
 func (b *builder) github() {
 	b.githubAsset(publicRepo, "github_repo", publicRepo, map[string]string{
-		"full_name": publicRepo, "visibility": "public", "default_branch": "main",
+		"full_name": publicRepo, "visibility": "public", "is_fork": "false", "default_branch": "main",
 	})
 	b.githubAsset(appID, "github_app", "Acme release bot", map[string]string{
 		"app_id": "1001", "slug": "acme-release-bot", "app_visibility": "unknown",

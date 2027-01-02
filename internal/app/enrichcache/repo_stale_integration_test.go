@@ -18,6 +18,7 @@ import (
 // band; no band lists every stale finding; a finding on the current logic is
 // never listed.
 func TestPGRepo_StaleLogicIDsByBand(t *testing.T) {
+	withFields(t, baselineFields())
 	ctx := context.Background()
 	pool, err := db.NewPool(ctx, pgDSN, db.MaxConnsWorker)
 	require.NoError(t, err)

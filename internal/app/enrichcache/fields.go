@@ -123,6 +123,16 @@ var baselineScope = Scope{All: true}
 
 const baselineWhy = "the enrichment logic of global LogicVersion v38"
 
+// workflowRiskScope is restricted to the checks whose score or urgency uses
+// workflow targets and GitHub OIDC trust posture.
+var workflowRiskScope = Scope{CheckIDs: []string{
+	"github-workflow-pull-request-target-checkout", "github-workflow-expression-injection",
+	"github-workflow-run-fork-artifact", "github-workflow-self-hosted-runner-public-repo",
+	"github-app-key-untrusted-job", "github-app-public-input-private-access",
+	"github-workflow-public-input-cloud-aws", "github-workflow-public-input-cloud-gcp", "github-workflow-public-input-cloud-azure",
+	"github-workflow-unpinned-action", "aws-iam-github-oidc-unscoped-subject", "aws-iam-github-oidc-wildcard-repo",
+}}
+
 // Fields is the registry: every stored enrichment output, declared once. To
 // change a field's logic, append a Bump with the next version and the scope
 // the change can reach; never edit a released bump.
@@ -148,13 +158,13 @@ var Fields = []FieldLogic{
 		Field:    FieldMustFix,
 		Columns:  []string{"must_fix_class", "must_fix_reason"},
 		Baseline: true,
-		Bumps:    []Bump{{Version: 1, Scope: baselineScope, Why: baselineWhy}},
+		Bumps:    []Bump{{Version: 1, Scope: baselineScope, Why: baselineWhy}, {Version: 2, Scope: workflowRiskScope, Why: "workflow and GitHub OIDC urgency"}},
 	},
 	{
 		Field:    FieldScore,
 		Columns:  []string{"score", "score_band"},
 		Baseline: true,
-		Bumps:    []Bump{{Version: 1, Scope: baselineScope, Why: baselineWhy}},
+		Bumps:    []Bump{{Version: 1, Scope: baselineScope, Why: baselineWhy}, {Version: 2, Scope: workflowRiskScope, Why: "workflow and GitHub OIDC risk floors"}},
 	},
 	{
 		Field:     FieldRouting,

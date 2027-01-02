@@ -17,6 +17,12 @@ func TestGitHubDemoSeparatesTokenScopeFromKeyAndExecution(t *testing.T) {
 		"github-workflow-public-input-cloud-aws": "demo:github:workflow:community-review:v1",
 	}
 	require.Len(t, res.Findings, len(checks))
+	for _, a := range res.Assets {
+		if a.Type == "github_repo" {
+			require.NotEmpty(t, a.Metadata["is_fork"], "demo github_repo %s must set is_fork like the real GitHub collector", a.ID)
+			require.NotEmpty(t, a.Metadata["visibility"], "demo github_repo %s must set visibility", a.ID)
+		}
+	}
 	for _, f := range res.Findings {
 		require.Equal(t, checks[f.CheckID], f.ResourceID)
 		require.Equal(t, "true", f.Metadata["demo"])

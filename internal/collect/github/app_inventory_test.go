@@ -168,7 +168,7 @@ func TestAppInventoryRecordsOwnershipAndTargets(t *testing.T) {
 		})
 	c := New()
 	c.client = srv.Client()
-	inv := c.collectAppInventory(t.Context(), srv.URL, "jwt", "token", "1", nil, false, nil)
+	inv := c.collectAppInventory(t.Context(), srv.URL, "jwt", "token", "1", nil, false, nil, map[string]string{permOrgAdministration: "read"})
 	require.Equal(t, "complete", inv.Snapshot.Coverage)
 
 	apps := metadataByName(inv.Assets, "github_app")
@@ -248,7 +248,7 @@ func TestOwnAppKnownFromItsInstallationWhenAppReadFails(t *testing.T) {
 	srv := appInventoryServer(t, "", "", nil)
 	c := New()
 	c.client = srv.Client()
-	inv := c.collectAppInventory(t.Context(), srv.URL, "jwt", "token", "1", nil, false, nil)
+	inv := c.collectAppInventory(t.Context(), srv.URL, "jwt", "token", "1", nil, false, nil, map[string]string{permOrgAdministration: "read"})
 	require.Equal(t, "unknown", inv.Snapshot.Coverage)
 	row := metadataByName(inv.Assets, "github_app_installation")["vulngraph@acme"]
 	require.Equal(t, "own", row["app_relationship"])

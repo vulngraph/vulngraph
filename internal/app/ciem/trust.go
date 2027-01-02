@@ -427,6 +427,7 @@ type trustStatement struct {
 	// TagSession governs tagging, not entry. A Deny scoped to one action must
 	// not be credited with blocking another.
 	Action    json.RawMessage `json:"Action"`
+	NotAction json.RawMessage `json:"NotAction"`
 	Principal json.RawMessage `json:"Principal"`
 	// NotPrincipal applies the statement to everyone EXCEPT the listed
 	// principals. "Deny NotPrincipal role/ci" is how a trust is pinned to

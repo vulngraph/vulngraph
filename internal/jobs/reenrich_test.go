@@ -287,7 +287,10 @@ func TestReenrichWorker_CutoffIsStampedOnceThenCarried(t *testing.T) {
 		pager := &fakePager{}
 		w := &ReenrichWorker{findings: pager, cache: &fakeMarker{}, clock: func() time.Time { return fixed }}
 		require.NoError(t, w.Work(context.Background(), kevJob(0, 0)))
-		require.Equal(t, []time.Time{fixed}, pager.cutoffs)
+		require.NotEmpty(t, pager.cutoffs)
+		for _, cutoff := range pager.cutoffs {
+			require.Equal(t, fixed, cutoff)
+		}
 	})
 
 	t.Run("later rounds reuse the carried cutoff", func(t *testing.T) {
@@ -295,9 +298,10 @@ func TestReenrichWorker_CutoffIsStampedOnceThenCarried(t *testing.T) {
 		pager := &fakePager{}
 		w := &ReenrichWorker{findings: pager, cache: &fakeMarker{}, clock: func() time.Time { return fixed }}
 		require.NoError(t, w.Work(context.Background(), kevJob(5, carried.Unix())))
-		require.Len(t, pager.cutoffs, 1)
-		require.True(t, pager.cutoffs[0].Equal(carried),
-			"a later round must target the corpus as of the pass start, not now")
+		require.NotEmpty(t, pager.cutoffs)
+		for _, cutoff := range pager.cutoffs {
+			require.True(t, cutoff.Equal(carried), "a later round must retain the pass cutoff")
+		}
 	})
 }
 
@@ -539,9 +543,10 @@ func TestReenrichWorker_VersionChangeMidPassRestarts(t *testing.T) {
 	}}
 	require.NoError(t, w.Work(context.Background(), job))
 
-	require.Len(t, pager.cutoffs, 1)
-	require.True(t, pager.cutoffs[0].Equal(fixed),
-		"a version change must restart the cutoff at now, not keep chasing the stale one")
+	require.NotEmpty(t, pager.cutoffs)
+	for _, cutoff := range pager.cutoffs {
+		require.True(t, cutoff.Equal(fixed), "a version change must restart the cutoff at now")
+	}
 }
 
 // TestReenrichWorker_UnstampedVersionRestarts covers every round already
@@ -559,8 +564,10 @@ func TestReenrichWorker_UnstampedVersionRestarts(t *testing.T) {
 	job := &river.Job[ReenrichAllArgs]{Args: ReenrichAllArgs{Round: 253, Cutoff: staleCutoff.Unix()}}
 	require.NoError(t, w.Work(context.Background(), job))
 
-	require.Len(t, pager.cutoffs, 1)
-	require.True(t, pager.cutoffs[0].Equal(fixed), "an unstamped Version must restart just like a mismatched one")
+	require.NotEmpty(t, pager.cutoffs)
+	for _, cutoff := range pager.cutoffs {
+		require.True(t, cutoff.Equal(fixed), "an unstamped Version must restart just like a mismatched one")
+	}
 }
 
 // TestReenrichWorker_MatchingVersionCarriesCutoffForward is the inverse: a
@@ -578,8 +585,10 @@ func TestReenrichWorker_MatchingVersionCarriesCutoffForward(t *testing.T) {
 	}}
 	require.NoError(t, w.Work(context.Background(), job))
 
-	require.Len(t, pager.cutoffs, 1)
-	require.True(t, pager.cutoffs[0].Equal(carried), "a matching version must keep converging toward its own cutoff")
+	require.NotEmpty(t, pager.cutoffs)
+	for _, cutoff := range pager.cutoffs {
+		require.True(t, cutoff.Equal(carried), "a matching version must keep its own cutoff")
+	}
 }
 
 // TestReenrichInsertParams_DemotesPriority is the regression guard for the

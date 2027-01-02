@@ -141,7 +141,7 @@ func TestFederatedAppTokenRaisesThePublicInputFinding(t *testing.T) {
 		want         string
 	}{
 		{"federated, untrusted checkout", workflowYAML("on: pull_request_target\n", jobIDTokenWrite, headCheckoutStep, runStep, federatedTokenStep), "github_app_oidc_exchange"},
-		{"no id-token write is not federated", workflowYAML("on: pull_request_target\n", "", headCheckoutStep, runStep, federatedTokenStep), "github_app_installation_token"},
+		{"no id-token write is not federated", workflowYAML("on: pull_request_target\n", "", headCheckoutStep, runStep, federatedTokenStep), ""},
 		{"federated, no untrusted execution", workflowYAML("on: pull_request_target\n", jobIDTokenWrite, baseCheckoutStep, federatedTokenStep), ""},
 		{"federated, trusted trigger", workflowYAML("on: push\n", jobIDTokenWrite, headCheckoutStep, runStep, federatedTokenStep), ""},
 	} {

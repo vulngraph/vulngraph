@@ -80,11 +80,7 @@ func reviewPosture(m map[string]string, req asset.ReviewRequirement, rules branc
 	case required && complete && rules.ReviewBypassKnown && adminKnown:
 		m[metaReviewAdminsExempt] = strconv.FormatBool(req.AdminEnforced == asset.ReviewNotRequired)
 	}
-	switch {
-	case !required && rulesObserved && rules.ReviewBypassKnown, required && req.DismissesStale:
-		// An unreturned bypass list leaves a review ruleset unclassified: it may bind and dismiss.
-		m[metaReviewStaleKept] = "false"
-	case required && complete && rules.ReviewBypassKnown:
-		m[metaReviewStaleKept] = "true"
+	if complete {
+		m[metaReviewStaleKept] = strconv.FormatBool(rules.HasActiveReviewRule && !rules.AnyRuleDismissesStale && !req.DismissesStale)
 	}
 }

@@ -46,7 +46,7 @@ const (
 // Rulesets are deliberately NOT consulted here: branch_protection keeps its
 // classic-only meaning. Which rulesets bind the branch, and whether it requires
 // a review, is collectReviewRequirements.
-func (c *Collector) collectBranchProtection(ctx context.Context, baseURL, token string, repos []repo) map[string]string {
+func (c *Collector) collectBranchProtection(ctx context.Context, baseURL, token string, repos []repo, verified bool) map[string]string {
 	targets := make([]repo, 0, len(repos))
 	for _, r := range repos {
 		if r.Archived || r.DefaultBranch == "" || !strings.Contains(r.FullName, "/") {
@@ -95,17 +95,11 @@ func (c *Collector) collectBranchProtection(ctx context.Context, baseURL, token 
 			Msg("branch protection observed on NO repo of this installation — the App is missing administration:read, or every query was refused; findings for these repos will be scored on missing data")
 	}
 
-	// A token that cannot read protection does not error — GraphQL answers
-	// branchProtectionRule: null, which is byte-identical to "this branch is
-	// genuinely unprotected". The only thing that separates them is scale: across
-	// thousands of repositories, a real estate always has some protected repos,
-	// and a uniform zero is the signature of a missing `administration: read` App
-	// permission. Taking it at face value would turn a permission gap into a
-	// flood of false findings.
-	//
-	// Below bpUniformNullFloor repos the argument does not hold — a small
-	// installation really can have nothing protected — so the answer stands.
-	if protected == 0 && len(result) >= bpUniformNullFloor {
+	// An unknown token may return null for every unreadable rule without an
+	// error. Keep the scale guard for that case, but a verified administration
+	// grant can legitimately observe no classic rules (for example, when the
+	// organization uses rulesets instead).
+	if protected == 0 && len(result) >= bpUniformNullFloor && !verified {
 		log.FromContext(ctx).Error().Int("repos_read", len(result)).
 			Msg("branch protection read as absent on EVERY repo — treating as a permission gap, not an estate of zero; check the App's administration:read permission")
 		return map[string]string{}

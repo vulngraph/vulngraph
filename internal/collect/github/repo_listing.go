@@ -22,6 +22,8 @@ type repo struct {
 	HTMLURL       string    `json:"html_url"`
 	Visibility    string    `json:"visibility"`
 	Archived      bool      `json:"archived"`
+	Fork          bool      `json:"fork"`
+	IsTemplate    bool      `json:"is_template"`
 	Language      string    `json:"language"`
 	DefaultBranch string    `json:"default_branch"`
 	// AllowForking is nil when the listing did not carry the field.

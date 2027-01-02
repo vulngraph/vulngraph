@@ -34,15 +34,21 @@ func workflowLintSeverity(base finding.Severity) func(asset.Asset) finding.Sever
 
 func workflowLintEvidence(key string) func(asset.Asset) map[string]string {
 	return func(a asset.Asset) map[string]string {
-		return map[string]string{"workflow_path": a.Metadata["workflow_path"], key: a.Metadata[key]}
+		evidence := map[string]string{"workflow_path": a.Metadata["workflow_path"], key: a.Metadata[key]}
+		for _, field := range []string{"repo", "source_visibility", "source_is_fork"} {
+			if value := a.Metadata[field]; value != "" {
+				evidence[field] = value
+			}
+		}
+		return evidence
 	}
 }
 
 var githubWorkflowUnpinnedAction = Check{
 	ID:          "github-workflow-unpinned-action",
-	Title:       "GitHub workflow uses a third-party action that is not pinned to a commit SHA",
-	Description: "A step or reusable-workflow call references an action outside GitHub's own organizations by a tag or branch. Whoever controls that repository can move the ref to new code that then runs in this workflow with its token and secrets. Local actions, docker:// references and actions/ and github/ actions are not listed. Severity is medium, one level higher when the workflow exchanges its OIDC token for a GitHub App token.",
-	Remediation: "Pin each listed action to the full 40-character commit SHA of a release, keeping the version in a trailing comment (`uses: owner/action@<sha> # v1.2.3`), and let Dependabot or Renovate update the pin.",
+	Title:       "GitHub workflow uses an unpinned third-party action or container image",
+	Description: "A step or reusable-workflow call references a third-party action by a tag or branch, or uses a container image without a SHA-256 digest. Whoever controls that repository can move the ref to new code that then runs in this workflow with its token and secrets. Local actions, same-owner actions and actions/ and github/ actions are not listed. Container images without a SHA-256 digest are listed. Severity is medium, one level higher when the workflow exchanges its OIDC token for a GitHub App token.",
+	Remediation: "Pin each listed action to the full 40-character commit SHA of a release, and each container image to a SHA-256 digest. Keep the action version in a trailing comment and let Dependabot or Renovate update the pin.",
 	Type:        "misconfiguration",
 	Severity:    finding.SeverityMedium,
 	SeverityFor: workflowLintSeverity(finding.SeverityMedium),

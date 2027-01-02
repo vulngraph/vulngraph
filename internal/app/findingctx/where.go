@@ -418,6 +418,9 @@ func workloadLinks(sc *respond.SupplyChainPath) []WhereLink {
 func exposureLine(fc FindingContext, kind string, scoped bool) WhereLine {
 	e := fc.Exposure
 	f := fc.Finding
+	if (f.ResourceType == "github_workflow" || f.ResourceType == "github_app_token_scope") && f.Metadata["source_visibility"] == "public" {
+		return line(WhereKnown, "public repository: workflows triggered by pull requests or issues can receive untrusted input")
+	}
 	publicNote := ""
 	if e.PublicRepository {
 		publicNote = "; its source code is public, which discloses it but is not internet exposure"

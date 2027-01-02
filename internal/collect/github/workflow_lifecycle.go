@@ -2,6 +2,7 @@ package github
 
 import (
 	"encoding/json"
+	"strconv"
 	"strings"
 
 	"github.com/vulngraph/vulngraph/internal/app/finding"
@@ -9,9 +10,9 @@ import (
 	"github.com/vulngraph/vulngraph/internal/collect/iac"
 )
 
-// workflowClosures closes only paths that a successful new observation rules
-// out. Absence from a failed API read, an unknown identity, or inaccessible
-// selected membership is never remediation evidence.
+// workflowClosures closes superseded IDs and paths that a successful new
+// observation rules out. A failed read or unknown identity is not remediation
+// evidence.
 func workflowClosures(baseURL string, repos []repo, prior map[string]map[string]string, current workflowInventory, apps appInventory) []collect.FindingClosure {
 	idx := newAppScopeIndex(apps.Snapshot, repos)
 	var priorApps appSnapshot
@@ -22,6 +23,7 @@ func workflowClosures(baseURL string, repos []repo, prior map[string]map[string]
 		active[f.ID] = true
 	}
 	var closures []collect.FindingClosure
+	legacyClosed := map[string]bool{}
 	for _, r := range repos {
 		var old, now workflowSnapshot
 		if json.Unmarshal([]byte(prior[r.FullName]["workflow_snapshot"]), &old) != nil {
@@ -77,22 +79,58 @@ func workflowClosures(baseURL string, repos []repo, prior map[string]map[string]
 				}
 			}
 			for _, cloud := range w.Cloud {
-				id := "github-workflow-public-input-cloud-" + cloud.Provider + ":" + oldID
-				if active[id] {
-					continue
-				}
-				safe := !exists
+				prefix := "github-workflow-public-input-cloud-" + cloud.Provider + ":" + oldID
+				jobID := prefix + ":job:" + cloud.Job
+				stepID := jobID + ":" + strconv.Itoa(cloud.Step)
+				providerPotential, jobPotential, providerActive, jobActive := false, false, false, false
 				if exists {
-					potential := false
 					for _, next := range replacement.Cloud {
-						if next.Provider == cloud.Provider && cloudPathPotential(next) {
-							potential = true
+						if next.Provider != cloud.Provider || !cloudPathPotential(next) {
+							continue
+						}
+						providerPotential = true
+						newID := "github-workflow-public-input-cloud-" + next.Provider + ":" + workflowID(baseURL, r.FullName, replacement) + ":job:" + next.Job + ":" + strconv.Itoa(next.Step)
+						providerActive = providerActive || active[newID]
+						if next.Job == cloud.Job {
+							jobPotential = true
+							jobActive = jobActive || active[newID]
 						}
 					}
-					safe = safe || !potential
 				}
-				if safe {
-					closures = append(closures, pathClosure(id))
+				for _, candidate := range []struct {
+					id      string
+					retire  bool
+					migrate bool
+				}{
+					{prefix, providerActive || !providerPotential, providerActive},
+					{jobID, jobActive || !jobPotential, jobActive},
+				} {
+					if candidate.retire && !active[candidate.id] && !legacyClosed[candidate.id] {
+						legacyClosed[candidate.id] = true
+						closure := pathClosure(candidate.id)
+						if candidate.migrate {
+							closure.Note = "Superseded by step-specific workflow findings in a complete GitHub observation."
+						}
+						closures = append(closures, closure)
+					}
+				}
+				if !active[stepID] && !legacyClosed[stepID] {
+					stepPotential := false
+					if exists {
+						for _, next := range replacement.Cloud {
+							if next.Provider == cloud.Provider && next.Job == cloud.Job && next.Step == cloud.Step && cloudPathPotential(next) {
+								stepPotential = true
+							}
+						}
+					}
+					if !stepPotential || (jobActive && workflowID(baseURL, r.FullName, replacement) != oldID) {
+						legacyClosed[stepID] = true
+						closure := pathClosure(stepID)
+						if stepPotential {
+							closure.Note = "Superseded by a step-specific workflow finding in a complete GitHub observation."
+						}
+						closures = append(closures, closure)
+					}
 				}
 			}
 		}
@@ -101,7 +139,7 @@ func workflowClosures(baseURL string, repos []repo, prior map[string]map[string]
 }
 
 func tokenPathRuledOut(baseURL string, r repo, t iac.WorkflowToken, idx appScopeIndex, coverage string) bool {
-	if !t.PublicInput || !t.UntrustedExecution || t.Condition == "disabled" {
+	if (!t.CredentialProvided && !t.Federated) || !t.PublicInput || !t.UntrustedExecution || t.Condition == "disabled" {
 		return true
 	}
 	_, count, resolution, permissions := resolveTokenScope(baseURL, r, t, "", idx, "complete")

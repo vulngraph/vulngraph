@@ -308,6 +308,7 @@ export function useFindingSummary() {
   return useQuery({
     queryKey: ["finding-summary"],
     queryFn: () => api.get<FindingSummary>("/api/findings/summary"),
+    staleTime: 60_000,
   });
 }
 
@@ -451,6 +452,7 @@ export function useNotes(subjectKind: NoteSubjectKind, subjectId: string) {
         `/api/notes?subject_kind=${subjectKind}&subject_id=${encodeURIComponent(subjectId)}`,
       ),
     enabled: !!subjectId,
+    staleTime: 60_000,
   });
 }
 
@@ -715,6 +717,7 @@ export function useFindingCodeFix(findingId: string) {
     queryKey: ["finding-code-fix", findingId],
     queryFn: () => api.get<FindingCodeFix>(`/api/findings/${encodeURIComponent(findingId)}/code-fix`),
     enabled: !!findingId,
+    staleTime: 60_000,
   });
 }
 
@@ -1495,7 +1498,7 @@ export function useAssetChanges(id: string) {
 // ── Connectors ──────────────────────────────────────────────────────────────
 
 export function useConnectors() {
-  return useQuery({ queryKey: ["connectors"], queryFn: () => api.get<Connector[]>("/api/connectors") });
+  return useQuery({ queryKey: ["connectors"], queryFn: () => api.get<Connector[]>("/api/connectors"), staleTime: 60_000 });
 }
 
 // ── Cost ─────────────────────────────────────────────────────────────────────
@@ -2195,7 +2198,7 @@ export function useGraphStatus() {
   return useQuery({
     queryKey: ["graph-status"],
     queryFn: () => api.get<GraphStatus>("/api/graph/status"),
-    staleTime: 30 * 1000,
+    staleTime: 60_000,
     retry: false,
   });
 }

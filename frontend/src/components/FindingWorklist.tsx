@@ -42,8 +42,6 @@ export function FindingWorklist({
   const isAdmin = useIsAdmin();
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [reason, setReason] = useState("");
-  // Row click opens the finding in a slide-over so triage never leaves the
-  // worklist; the explicit "Open ↗" link is the escape hatch to the full page.
   const [selectedFindingId, setSelectedFindingId] = useState<string | null>(null);
   const sentinelRef = useRef<HTMLDivElement>(null);
   const bulk = useBulkSuppress();
@@ -132,11 +130,10 @@ export function FindingWorklist({
               {items.map((f, i) => (
                 <tr
                   key={f.id}
-                  onClick={() => setSelectedFindingId(f.id)}
                   // The first rows are what a reader opens; warming every row a
                   // pointer crosses would run a blast walk per row.
                   onMouseEnter={i < PREVIEW_PREFETCH_ROWS ? () => prefetch(f.id) : undefined}
-                  className="group cursor-pointer border-b border-border-subtle/50 align-top hover:bg-surface-2/40 max-md:flex max-md:flex-wrap max-md:items-start"
+                  className="group border-b border-border-subtle/50 align-top hover:bg-surface-2/40 max-md:flex max-md:flex-wrap max-md:items-start"
                 >
                   {isAdmin && (
                     <td className="py-2 max-md:w-8 max-md:shrink-0" onClick={(e) => e.stopPropagation()}>
@@ -145,7 +142,7 @@ export function FindingWorklist({
                   )}
                   <td className="py-2 max-md:shrink-0 max-md:pr-2"><ScoreBadge score={f.score} band={f.score_band} /></td>
                   <td className="py-2 max-md:min-w-0 max-md:flex-1">
-                    <span className="break-words text-text transition-colors group-hover:text-teal">{f.title}</span>
+                    <Link to="/investigate/findings/$id" params={{ id: f.id }} onFocus={() => prefetch(f.id)} className="break-words text-text hover:text-teal hover:underline">{f.title}</Link>
                     {f.resource_id && (
                       <div data-cell="resource-inline" className="break-all font-mono text-[11px] text-text-2 md:hidden">
                         {resourceLabels.get(f.resource_id)}
@@ -153,19 +150,9 @@ export function FindingWorklist({
                     )}
                     <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-2 text-[11px] text-text-3">
                       {f.known_exploited && <KevBadge />}
-                      <MustFixBadge cls={f.must_fix_class} state={f.enrichment_state} access={f.public_access} />
-                      {f.check_id && <span data-cell="check-id" className="min-w-0 break-all font-mono">{f.check_id}</span>}
-                      {/* Explicit full-page escape hatch — the row itself opens the panel. */}
-                      <Link
-                        to="/investigate/findings/$id"
-                        params={{ id: f.id }}
-                        onClick={(e) => e.stopPropagation()}
-                        onFocus={() => prefetch(f.id)}
-                        title="Open the full finding page"
-                        className="text-[11px] text-text-3 hover:text-teal"
-                      >
-                        Open ↗
-                      </Link>
+                      {(accent !== "red" || f.must_fix_class !== "must_fix") && <MustFixBadge cls={f.must_fix_class} state={f.enrichment_state} access={f.public_access} />}
+                      {f.check_id && accent !== "red" && <span data-cell="check-id" className="min-w-0 break-all font-mono">{f.check_id}</span>}
+                      <button type="button" onClick={() => setSelectedFindingId(f.id)} className="text-teal hover:underline" aria-label={`Preview ${f.title}`}>Preview</button>
                     </div>
                   </td>
                   {/* The evidence stays on phones, stacked under the title: a row

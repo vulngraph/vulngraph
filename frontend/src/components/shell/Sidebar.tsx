@@ -10,7 +10,7 @@ const CLOSED_GROUPS_KEY = "graph-nav-closed-groups";
 
 function readClosedGroups(): Set<string> {
   try {
-    const v: unknown = JSON.parse(readPref(CLOSED_GROUPS_KEY) ?? "[]");
+    const v: unknown = JSON.parse(readPref(CLOSED_GROUPS_KEY) ?? '["Inventory","Agent","System"]');
     return new Set(Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
   } catch {
     return new Set();

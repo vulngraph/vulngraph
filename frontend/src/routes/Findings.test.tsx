@@ -309,7 +309,7 @@ test("Must fix shows an active compromise with its threat-based reason", async (
 
   expect(await screen.findByText("Credentials used outside AWS")).toBeInTheDocument();
   expect(screen.getByText(/must fix on the observed threat itself/)).toBeInTheDocument();
-  expect(screen.getByText(/Real attack path that is exploitable, an active threat, or a live leaked key/)).toBeInTheDocument();
+  expect(screen.getByText(/Real exploitable attack path, active threat, or exposed credential/)).toBeInTheDocument();
   expect(screen.getByText("active threat", { selector: "[data-chip='why-urgent']" })).toBeInTheDocument();
 });
 
@@ -350,6 +350,7 @@ test("Must fix applies the ?q= search filter, not just the All tab", async () =>
 test("Must fix distinguishes an unenriched corpus from a genuinely clean one", async () => {
   server.use(
     meHandler("viewer"),
+    http.get("/api/findings/summary", () => HttpResponse.json({ ...emptySummary, total: 1, by_must_fix_class: { unknown: 1 } })),
     http.get("/api/findings", ({ request }) => {
       if (new URL(request.url).searchParams.get("must_fix") === "true") {
         return HttpResponse.json({ items: [], next_cursor: "" }); // nothing matches the tier
@@ -362,9 +363,9 @@ test("Must fix distinguishes an unenriched corpus from a genuinely clean one", a
     }),
   );
 
-  renderApp("/investigate/findings");
+  renderApp("/investigate/findings?view=urgent");
 
-  expect(await screen.findByText(/enrichment has not run/i)).toBeInTheDocument();
+  expect(await screen.findByText(/1 finding has no urgency class yet/i)).toBeInTheDocument();
   expect(screen.queryByText(/Nothing meets the must-fix bar/i)).not.toBeInTheDocument();
 });
 
@@ -761,7 +762,7 @@ test("a long check id on a worklist row wraps", async () => {
   renderApp("/investigate/findings");
   const cell = await screen.findByText(id);
   expect(cell).toHaveClass("break-all", "min-w-0");
-  expect(cell.parentElement).toHaveClass("flex-wrap", "min-w-0");
+  expect(cell.closest("details")).toBeInTheDocument();
 });
 
 // The tabs are Urgent, Quick wins and All, each with its count; the old view
@@ -1019,4 +1020,20 @@ test("a compliance link lists one check's live evidence", async () => {
   // list never asks for live_only without a check (a 400).
   fireEvent.click(screen.getByRole("button", { name: "Clear the check filter" }));
   await waitFor(() => expect(screen.queryByText("live evidence only")).not.toBeInTheDocument());
+});
+
+test("urgent does not probe an unfiltered page and missing classes remain unknown", async () => {
+  const reads: string[] = [];
+  server.use(meHandler("viewer"),
+    http.get("/api/findings/summary", () => HttpResponse.json(emptySummary)),
+    http.get("/api/findings", ({ request }) => {
+      reads.push(new URL(request.url).search);
+      return HttpResponse.json({ items: [], next_cursor: "" });
+    }),
+  );
+  renderApp("/investigate/findings?view=urgent");
+  expect(await screen.findByText(/How many findings are unclassified could not be loaded/)).toBeInTheDocument();
+  expect(reads.length).toBeGreaterThan(0);
+  expect(reads.every((s) => new URLSearchParams(s).get("must_fix") === "true")).toBe(true);
+  expect(screen.queryByText(/Every open finding has a class/)).not.toBeInTheDocument();
 });

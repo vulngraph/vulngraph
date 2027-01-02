@@ -64,3 +64,12 @@ test("a list row's urgency badge carries the stored public-access verdict", asyn
   expect(screen.getByText(/^Exposed · no exploit evidence/)).toBeInTheDocument();
   expect(screen.getAllByText(/Not urgent/)).toHaveLength(1);
 });
+
+test("urgent titles open the full finding and Preview opens the panel", async () => {
+  server.use(meHandler("viewer"), http.get("/api/findings", () => HttpResponse.json({ items: [{ ...base, id: "f1", title: "A finding", must_fix_class: "must_fix", must_fix_reason: "active compromise detected · blast radius unmeasured" }], next_cursor: "" })));
+  renderApp("/investigate/findings?view=urgent");
+  expect(await screen.findByRole("link", { name: "A finding" })).toHaveAttribute("href", "/investigate/findings/f1");
+  expect(screen.getByRole("button", { name: "Preview A finding" })).toBeInTheDocument();
+  expect(screen.getByText("blast radius unmeasured")).toBeInTheDocument();
+  expect(screen.getByText("Details").closest("details")).not.toHaveAttribute("open");
+});

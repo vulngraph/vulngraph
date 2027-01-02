@@ -1,7 +1,7 @@
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import { ShieldCheck } from "lucide-react";
 import {
-  useAssetLocations, useBelief, useEscalationPaths, useFinding, useIsAdmin,
+  useAssetLocations, useBelief, useEscalationPaths, useFinding, useFindingCodeFix, useIsAdmin, useNotes,
 } from "../lib/queries";
 import { canAssumeText, detectionRows, emptyBlastText, escalationAnswers, regionRows } from "../lib/findingSignals";
 import { BackLink, Card, DetailSkeleton, ErrorNote, KevBadge, ScoreBadge, SeverityBadge } from "../components/ui";
@@ -31,6 +31,8 @@ export function FindingDetail() {
   const { id } = useParams({ from: "/investigate/findings/$id" });
   const navigate = useNavigate();
   const q = useFinding(id);
+  useFindingCodeFix(id);
+  useNotes("finding", id);
   const isAdmin = useIsAdmin();
 
   // Hooks must be called unconditionally — before any early return.
@@ -72,6 +74,35 @@ export function FindingDetail() {
           <h1 className="min-w-0 flex-1 basis-64 break-words font-display text-xl text-text">{f.title}</h1>
         </div>
         <div className="mt-1 text-[11px] text-text-3 wrap-anywhere">{sourceLabel(f.source)} · {f.check_id ?? f.type}</div>
+        {/* Verdict — severity, KEV, must-fix class at a glance */}
+        <div className="mb-4" data-testid="verdict">
+          <div className="flex flex-wrap items-center gap-2">
+            <ScoreBadge score={f.score} band={f.score_band} />
+            <SeverityBadge severity={f.severity} />
+            {f.known_exploited && <KevBadge />}
+            <MustFixBadge cls={f.must_fix_class} state={f.enrichment_state} access={f.exposure?.public_access} />
+            <ExposureEvidence exposure={f.exposure} />
+            <GraphRetrying state={escalation} />
+            {f.resource_id && !escalation.isLoading && escalation.data && (
+              escalation.data.chains > 0 ? (
+                <Pill
+                  label={`${escalation.data.chains}${escalation.data.truncated ? "+" : ""} assumable high-risk role${escalation.data.chains !== 1 ? "s" : ""}`}
+                  className="border-orange/30 bg-orange/10 text-orange"
+                />
+              ) : escalationAnswers(f.resource_type, f.resource_id) ? (
+                <Pill label="No assumable high-risk roles found" className="border-emerald/30 bg-emerald/10 text-emerald" />
+              ) : null
+            )}
+            {belief.data && (
+              <span className="flex items-center gap-1 text-[11px] text-text-3">
+                true severity <SeverityBadge severity={belief.data.severity} />
+              </span>
+            )}
+          </div>
+          {f.blast.known === false && <p className="mt-1 text-[12px] text-amber">{(f.blast.count ?? 0) > 0 ? `${f.blast.count} reachable observed · blast radius unmeasured` : "Blast radius unmeasured"}</p>}
+          {f.must_fix_reason && <details className="mt-1 text-[12px]"><summary className="cursor-pointer text-text-3">Urgency details</summary><p className="leading-relaxed text-text-2 wrap-anywhere">{f.must_fix_reason}</p></details>}
+        </div>
+
       </div>
 
       <section aria-label="Action Plan" className="mb-3 rounded-lg border border-teal/20 bg-surface p-3">
@@ -81,8 +112,6 @@ export function FindingDetail() {
         {f.remediation && <p className="text-[12px] text-text-2 wrap-anywhere">{f.remediation}</p>}
         {!f.remediation && !hasFixLocation && <p className="text-[12px] text-text-3">{f.where?.fix.text || "Fix guidance not available."}</p>}
           <div className="mt-2 flex flex-wrap items-center gap-2">
-            <SuppressControl finding={f} />
-            <ResolveControl finding={f} />
             {f.resource_id && (
               <button
                 onClick={() => openVerify(f)}
@@ -124,6 +153,13 @@ export function FindingDetail() {
               </Link>
             )}
           </div>
+          {isAdmin && <details className="mt-2">
+            <summary className="cursor-pointer text-[11px] text-text-3">Manage</summary>
+            <div className="mt-2 flex flex-wrap gap-2">
+              <SuppressControl finding={f} />
+              <ResolveControl finding={f} />
+            </div>
+          </details>}
       </section>
 
       {caveats.length > 0 && <details className="mb-3 rounded-lg border border-amber/30 bg-amber/5 px-3 py-2"><summary className="cursor-pointer text-xs text-amber">Coverage &amp; assumptions ({caveats.length})</summary><ul className="mt-2 space-y-1 text-xs text-text-2">{caveats.map((c) => <li key={c}>{c}</li>)}</ul></details>}
@@ -131,36 +167,6 @@ export function FindingDetail() {
       {/* Where first: what is affected, where it is, whether it runs, what it
           reaches and where it came from, before any verdict. */}
       <WhereCard finding={f} className="mb-3" anchors isAdmin={isAdmin} sharedCaveats={caveats} />
-
-      {/* Verdict — severity, KEV, must-fix class at a glance */}
-      <div className="mb-4" data-testid="verdict">
-        <div className="flex flex-wrap items-center gap-2">
-          <ScoreBadge score={f.score} band={f.score_band} />
-          <SeverityBadge severity={f.severity} />
-          {f.known_exploited && <KevBadge />}
-          <MustFixBadge cls={f.must_fix_class} state={f.enrichment_state} access={f.exposure?.public_access} />
-          <ExposureEvidence exposure={f.exposure} />
-          <GraphRetrying state={escalation} />
-          {f.resource_id && !escalation.isLoading && escalation.data && (
-            escalation.data.chains > 0 ? (
-              <Pill
-                label={`${escalation.data.chains}${escalation.data.truncated ? "+" : ""} assumable high-risk role${escalation.data.chains !== 1 ? "s" : ""}`}
-                className="border-orange/30 bg-orange/10 text-orange"
-              />
-            ) : escalationAnswers(f.resource_type, f.resource_id) ? (
-              <Pill label="No assumable high-risk roles found" className="border-emerald/30 bg-emerald/10 text-emerald" />
-            ) : null
-          )}
-          {belief.data && (
-            <span className="flex items-center gap-1 text-[11px] text-text-3">
-              true severity <SeverityBadge severity={belief.data.severity} />
-            </span>
-          )}
-        </div>
-        {f.must_fix_reason && (
-          <p className="mt-1.5 text-[12px] leading-relaxed text-text-2 wrap-anywhere">{f.must_fix_reason}</p>
-        )}
-      </div>
 
       {/* Score factors — why the score is what it is. Shared with the
           slide-over panel so both surfaces justify the score identically. */}
@@ -328,6 +334,7 @@ export function FindingDetail() {
                 dependentsLowerBound: f.impact?.dependents_lower_bound,
                 installs: isPackage ? locations.data?.image_count : undefined,
               });
+              if (f.blast.known === false && empty.text === "Blast radius unmeasured") return null;
               return (
                 <div className="text-[11px] text-text-3 mt-1">
                   {empty.tone === "amber" ? (

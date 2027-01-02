@@ -27,7 +27,7 @@ func parseLockfile(kind ManifestKind, p string, data []byte) ([]InstalledPackage
 		}
 		var out []InstalledPackage
 		for key, item := range lock.Packages {
-			if key == "" || item.Version == "" {
+			if key == "" || item.Version == "" || !strings.Contains(key, "node_modules/") {
 				continue
 			}
 			name := key
@@ -60,11 +60,23 @@ func parseLockfile(kind ManifestKind, p string, data []byte) ([]InstalledPackage
 func pnpmIdentity(key string) (string, string) {
 	key = strings.TrimPrefix(key, "/")
 	key, _, _ = strings.Cut(key, "(")
-	i := strings.LastIndex(key, "@")
+	start := 0
+	if strings.HasPrefix(key, "@") {
+		slash := strings.IndexByte(key, '/')
+		if slash < 0 {
+			return "", ""
+		}
+		start = slash + 1
+	}
+	i := strings.IndexByte(key[start:], '@')
+	if i >= 0 {
+		i += start
+	}
 	if i <= 0 {
 		return "", ""
 	}
 	name, version := key[:i], key[i+1:]
+	version, _, _ = strings.Cut(version, "_")
 	if !numericVersion(version) {
 		return "", ""
 	}
@@ -96,15 +108,22 @@ func parseLineLock(kind ManifestKind, p string, data []byte) ([]InstalledPackage
 	sc := bufio.NewScanner(bytes.NewReader(data))
 	sc.Buffer(make([]byte, 4096), 1<<20)
 	for sc.Scan() {
-		line := sc.Text()
+		line := strings.TrimRight(sc.Text(), "\r")
 		trim := strings.TrimSpace(line)
 		switch kind {
 		case KindPyRequirements:
-			if strings.HasPrefix(trim, "#") {
+			if strings.HasPrefix(trim, "#") || strings.HasPrefix(trim, "-") {
 				continue
 			}
+			trim, _, _ = strings.Cut(trim, "#")
+			trim, _, _ = strings.Cut(trim, ";")
+			trim = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(trim), "\\"))
 			left, right, ok := strings.Cut(trim, "==")
 			if ok {
+				left, _, _ = strings.Cut(left, "[")
+				if fields := strings.Fields(right); len(fields) > 0 {
+					right = fields[0]
+				}
 				name, version = strings.TrimSpace(left), strings.TrimSpace(right)
 				flush()
 			}
@@ -125,9 +144,8 @@ func parseLineLock(kind ManifestKind, p string, data []byte) ([]InstalledPackage
 			if !ok {
 				continue
 			}
-			value = strings.TrimSpace(value)
-			value, err := strconv.Unquote(value)
-			if err != nil {
+			value, ok = tomlString(value)
+			if !ok {
 				continue
 			}
 			switch strings.TrimSpace(key) {
@@ -146,10 +164,10 @@ func parseLineLock(kind ManifestKind, p string, data []byte) ([]InstalledPackage
 				}
 				continue
 			}
-			if strings.HasPrefix(trim, "version ") {
+			if strings.HasPrefix(line, "  ") && !strings.HasPrefix(line, "   ") && strings.HasPrefix(trim, "version ") {
 				version = strings.Trim(strings.TrimSpace(strings.TrimPrefix(trim, "version ")), "\"'")
 			}
-			if strings.HasPrefix(trim, "version:") {
+			if strings.HasPrefix(line, "  ") && !strings.HasPrefix(line, "   ") && strings.HasPrefix(trim, "version:") {
 				version = strings.Trim(strings.TrimSpace(strings.TrimPrefix(trim, "version:")), "\"'")
 			}
 		case KindGemfileLock:
@@ -170,6 +188,15 @@ func parseLineLock(kind ManifestKind, p string, data []byte) ([]InstalledPackage
 				left, right, ok := strings.Cut(strings.TrimSpace(line), " (")
 				if ok {
 					name, version = left, strings.TrimSuffix(right, ")")
+					if i := strings.IndexByte(version, '-'); i >= 0 {
+						platform := version[i+1:]
+						for _, prefix := range []string{"x86", "arm", "aarch64", "java", "mswin", "mingw", "universal", "darwin", "linux"} {
+							if strings.HasPrefix(platform, prefix) {
+								version = version[:i]
+								break
+							}
+						}
+					}
 					flush()
 				}
 			}
@@ -180,6 +207,33 @@ func parseLineLock(kind ManifestKind, p string, data []byte) ([]InstalledPackage
 		return out, fmt.Errorf("parse %s: %w", p, err)
 	}
 	return out, nil
+}
+
+func tomlString(s string) (string, bool) {
+	s = strings.TrimSpace(s)
+	if len(s) < 2 || (s[0] != '\'' && s[0] != '"') {
+		return "", false
+	}
+	quote := s[0]
+	for i := 1; i < len(s); i++ {
+		if quote == '"' && s[i] == '\\' {
+			i++
+			continue
+		}
+		if s[i] != quote {
+			continue
+		}
+		tail := strings.TrimSpace(s[i+1:])
+		if tail != "" && !strings.HasPrefix(tail, "#") {
+			return "", false
+		}
+		if quote == '\'' {
+			return s[1:i], true
+		}
+		v, err := strconv.Unquote(s[:i+1])
+		return v, err == nil
+	}
+	return "", false
 }
 
 func boolInt(b bool) int {

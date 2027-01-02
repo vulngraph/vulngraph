@@ -40,6 +40,9 @@ func (w *DistroAdvisoryWorker) refreshNode(ctx context.Context) error {
 		}
 	}
 	if len(packages) == 0 {
+		if _, err := scope.reconcile(ctx, inv, nil, nil); err != nil {
+			return fmt.Errorf("node advisories: reconcile: %w", err)
+		}
 		return nil
 	}
 	advisories, err := w.node.Fetch(ctx)
@@ -114,7 +117,11 @@ func matchNodeAdvisories(packages []distroPkg, advisories []nodejs.Advisory, now
 						checkFixed = previous
 					}
 				}
-				metadata := map[string]string{"advisory": "NODEJS-" + adv.ID, "advisory_source": "nodejs", "advisory_url": adv.URL, "fixed_package": "node", "fixed_version": checkFixed}
+				metadata := map[string]string{"advisory": "NODEJS-" + adv.ID, "advisory_source": "nodejs", "advisory_url": adv.URL}
+				if checkFixed != "" {
+					metadata["fixed_package"] = "node"
+					metadata["fixed_version"] = checkFixed
+				}
 				if strings.HasPrefix(check, "CVE-") {
 					metadata["cve"] = check
 				}

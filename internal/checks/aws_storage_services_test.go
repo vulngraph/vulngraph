@@ -29,6 +29,14 @@ func TestEFSMountTargetPublicSubnetRegistered(t *testing.T) {
 	t.Fatal("EFS mount target check not registered")
 }
 
+func TestEFSMountTargetZeroIsEvaluable(t *testing.T) {
+	c := registered(t, awsEFSMountTargetPublicSubnet.ID)
+	empty := awsAsset("efs_file_system", map[string]string{"mount_target_count": "0", "in_public_subnet": "false"})
+	require.True(t, c.Evaluable(empty))
+	require.False(t, c.Violates(empty))
+	require.False(t, c.Evaluable(awsAsset("efs_file_system", map[string]string{})))
+}
+
 func TestAwsStorageServiceChecksNeverFireOnAbsentData(t *testing.T) {
 	runAbsentDataRows(t, []absentDataRow{
 		{

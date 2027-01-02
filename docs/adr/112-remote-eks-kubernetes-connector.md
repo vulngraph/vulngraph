@@ -48,8 +48,8 @@ A kubernetes connector with config `mode: eks` reads an EKS cluster named by `re
 - Operators create an access entry for the role, bound to the `vulngraph-collector` group of
   `deploy/kubernetes/eks-remote-collector-rbac.yaml` (the chart's collector and policy-engine
   rules, kept equal by test), and grant `eks:DescribeCluster`. `AmazonEKSViewPolicy` alone does
-  not cover the RBAC objects or the issuer document, so with it a sync fails or is partial,
-  each with its cause.
+  not cover the RBAC objects, so missing resource reads make the sync partial. A 403 on issuer
+  discovery alone falls back to the issuer returned by DescribeCluster.
 - `POST /api/connectors/{id}/test` runs the same steps for an eks-mode connector.
 - Other managed distributions (GKE, AKS) would follow the same shape: a cloud API for endpoint
   and CA, a short-lived token from the connector's cloud identity, the same identity binding.

@@ -23,6 +23,18 @@ type fakeBaseInventory struct {
 	edges       []asset.Edge
 	edgeErr     error
 	exposureErr error
+	assessments map[string]asset.ExposureAssessment
+}
+
+func (f *fakeBaseInventory) ExposureAssessByIDs(_ context.Context, ids []string) (map[string]asset.ExposureAssessment, error) {
+	if f.assessments != nil {
+		return f.assessments, nil
+	}
+	out := make(map[string]asset.ExposureAssessment, len(ids))
+	for _, id := range ids {
+		out[id] = asset.ExposureAssessment{Tier: asset.PublicAccessNone}
+	}
+	return out, nil
 }
 
 func (f *fakeBaseInventory) ListByType(_ context.Context, typ string, _ int) ([]asset.Asset, error) {
@@ -133,6 +145,33 @@ func TestBaseImageExposureReach(t *testing.T) {
 	w.reach = baseTestReach{"wl-a": {1, true, nil}}
 	require.NoError(t, w.attachExposure(context.Background(), []*runningImage{r}))
 	require.Equal(t, "true", withBaseMetadata(r).Metadata[asset.MetaWorkloadExposed])
+}
+
+func TestBaseImageUnreachableWalkNeedsExposureConfirmation(t *testing.T) {
+	r := &runningImage{img: liveImage("image/a"), workloads: []string{"wl-a"}}
+	w := BaseImageWorker{assets: &fakeBaseInventory{assessments: map[string]asset.ExposureAssessment{
+		"wl-a": {Tier: asset.ExposureTierUnknown, Why: asset.ExposureUnknownRewritten},
+	}}, reach: baseTestReach{"wl-a": {-1, true, nil}}}
+	require.NoError(t, w.attachExposure(context.Background(), []*runningImage{r}))
+	require.True(t, r.exposureUnknown)
+	md := withBaseMetadata(r).Metadata
+	require.NotContains(t, md, asset.MetaWorkloadExposed)
+	require.Equal(t, "false", md[asset.MetaWorkloadReachMeasured])
+}
+
+func TestBaseGroupExposureIncludesEveryImage(t *testing.T) {
+	a := &runningImage{img: liveImage("image/a"), workloads: []string{"a"}, purls: []string{"pkg:deb/example@1"}}
+	b := &runningImage{img: liveImage("image/b"), workloads: []string{"b"}, exposureUnknown: true}
+	g := &baseGroup{key: "os:example", images: []*runningImage{a, b}, baseVulns: map[string]finding.Finding{"v": {ID: "v"}}}
+	f, ok := g.finding(imagevuln.DefaultCatalogue(), "", time.Now())
+	require.True(t, ok)
+	require.Equal(t, "false", f.Metadata[asset.MetaWorkloadReachMeasured])
+	require.NotContains(t, f.Metadata, asset.MetaWorkloadExposed)
+	b.exposed = []string{"b"}
+	f, ok = g.finding(imagevuln.DefaultCatalogue(), "", time.Now())
+	require.True(t, ok)
+	require.Equal(t, "true", f.Metadata[asset.MetaWorkloadExposed])
+	require.Equal(t, "true", f.Metadata[asset.MetaWorkloadReachMeasured])
 }
 
 func TestBaseImageWorkerGradesModeledReach(t *testing.T) {

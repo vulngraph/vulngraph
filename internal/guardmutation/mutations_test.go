@@ -2460,7 +2460,7 @@ var mutations = []Mutation{
 		Guard: "TestWorkerWiresEveryJobsDep",
 		Pkg:   "./internal/jobs",
 		File:  "cmd/graph/worker.go",
-		Old:   "\t\tDriftAnalysis: driftAnalysis,\n",
+		Old:   "\t\tDriftAnalysis:  driftAnalysis,\n",
 		New:   "",
 		Why:   "a Deps field the binary forgets to pass silently disables the worker gated on it — Deps.Profiles was exactly this",
 	},

@@ -81,6 +81,7 @@ func enqueueBaseImages(ctx context.Context) {
 // BaseImageInventory is the slice of the asset service the job reads.
 type BaseImageInventory interface {
 	ConfirmedExposureIDs(context.Context, []string) ([]string, error)
+	ExposureAssessByIDs(context.Context, []string) (map[string]asset.ExposureAssessment, error)
 	ListByType(ctx context.Context, assetType string, limit int) ([]asset.Asset, error)
 	EdgesTo(ctx context.Context, dstIDs []string) ([]asset.Edge, error)
 	EdgesOutBatch(ctx context.Context, srcIDs []string, edgeType string) ([]asset.Edge, error)
@@ -336,6 +337,7 @@ func (w *BaseImageWorker) attachExposure(ctx context.Context, running []*running
 		}
 	}
 	unknown := map[string]bool{}
+	var unreached []string
 	for _, wl := range workloads {
 		if exposed[wl] {
 			continue
@@ -349,6 +351,18 @@ func (w *BaseImageWorker) attachExposure(ctx context.Context, running []*running
 			unknown[wl] = true
 		} else if hops >= 0 {
 			exposed[wl] = true
+		} else {
+			unreached = append(unreached, wl)
+		}
+	}
+	for start := 0; start < len(unreached); start += baseImageWorkloadBatch {
+		batch := unreached[start:min(start+baseImageWorkloadBatch, len(unreached))]
+		assessments, err := w.assets.ExposureAssessByIDs(ctx, batch)
+		for _, id := range batch {
+			a, ok := assessments[id]
+			if err != nil || !ok || !(a.Tier == asset.PublicAccessNone && a.Why == "" || a.Why == asset.ExposureUnknownNotEvaluated) {
+				unknown[id] = true
+			}
 		}
 	}
 	for _, r := range running {
@@ -424,6 +438,8 @@ func withBaseMetadata(r *runningImage) asset.Asset {
 	delete(a.Metadata, asset.MetaWorkloadReachMeasured)
 	if !r.exposureUnknown && len(r.workloads) > 0 {
 		a.Metadata[asset.MetaWorkloadReachMeasured] = "true"
+	} else if r.exposureUnknown {
+		a.Metadata[asset.MetaWorkloadReachMeasured] = "false"
 	}
 	switch {
 	case len(r.exposed) > 0:

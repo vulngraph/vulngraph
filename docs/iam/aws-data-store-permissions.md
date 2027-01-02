@@ -12,7 +12,7 @@ checks. Every call is a read; graph never changes these resources (ADR 087).
 | DMS | `dms:DescribeReplicationInstances`, `DescribeReplicationTasks`, `DescribeEndpoints` | SecurityAudit (`dms:Describe*`) |
 | ElastiCache | `elasticache:DescribeReplicationGroups`, `DescribeCacheClusters` | SecurityAudit, ViewOnlyAccess |
 | MSK / MSK Connect | `kafka:ListClustersV2`, `kafkaconnect:ListConnectors` | SecurityAudit (`kafka:List*`, `kafkaconnect:List*`) |
-| EFS | `elasticfilesystem:DescribeFileSystems`, `DescribeAccessPoints`, `DescribeBackupPolicy`, `DescribeFileSystemPolicy` | SecurityAudit |
+| EFS | `elasticfilesystem:DescribeFileSystems`, `DescribeMountTargets`, `DescribeAccessPoints`, `DescribeBackupPolicy`, `DescribeFileSystemPolicy` | SecurityAudit |
 | FSx | `fsx:DescribeFileSystems` | SecurityAudit, ViewOnlyAccess |
 | AWS Backup | `backup:ListBackupVaults`, `GetBackupVaultAccessPolicy`, `ListBackupPlans`, `ListBackupSelections`, `GetBackupSelection`, `DescribeRegionSettings`; `backup:ListRecoveryPointsByBackupVault` | SecurityAudit; the last one ViewOnlyAccess only |
 | DynamoDB / DAX | `dynamodb:ListTables`, `DescribeTable`, `DescribeContinuousBackups`, `GetResourcePolicy`; `application-autoscaling:DescribeScalableTargets`; `dax:DescribeClusters` | SecurityAudit, ViewOnlyAccess |

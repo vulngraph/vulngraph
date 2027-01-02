@@ -269,6 +269,18 @@ func (g *baseGroup) finding(cat imagevuln.Catalogue, prevRep string, now time.Ti
 			meta[key] = v
 		}
 	}
+	if s.exposedWorkloads > 0 {
+		meta[asset.MetaWorkloadExposed] = "true"
+		meta[asset.MetaWorkloadReachMeasured] = "true"
+	} else {
+		for _, r := range g.images {
+			if r.exposureUnknown {
+				delete(meta, asset.MetaWorkloadExposed)
+				meta[asset.MetaWorkloadReachMeasured] = "false"
+				break
+			}
+		}
+	}
 	if lcKnown {
 		meta["end_of_life"] = lc.End.Format(time.DateOnly)
 		meta["past_end_of_life"] = strconv.FormatBool(eol)

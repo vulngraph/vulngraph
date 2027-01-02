@@ -173,12 +173,13 @@ func imageExposureLine(fc FindingContext, scoped bool) WhereLine {
 
 func imageExposureAnswer(fc FindingContext) WhereLine {
 	own := runnerExposureLine(fc)
+	direct := own.State == WhereYes
 	if fc.Finding.Source == baseImageSource {
-		if fc.Finding.Metadata[asset.MetaWorkloadExposed] == "true" {
+		if own.State != WhereYes && fc.Finding.Metadata[asset.MetaWorkloadExposed] == "true" {
 			own = line(WhereYes, "yes: a workload running it has a direct or modeled internet path")
 		}
 		for _, factor := range fc.Factors {
-			if factor.Source == "internet_reach" && factor.Points > 0 {
+			if own.State != WhereYes && factor.Source == "internet_reach" && factor.Points > 0 {
 				own = line(WhereYes, "yes: a modeled internet path reaches this image")
 			}
 		}
@@ -192,7 +193,7 @@ func imageExposureAnswer(fc FindingContext) WhereLine {
 	if !ok {
 		return own
 	}
-	if exposed > 0 {
+	if exposed > 0 && !direct {
 		return line(WhereYes, fmt.Sprintf("yes: at least %d of the %s running an image on this base %s a direct or modeled internet path",
 			exposed, countNoun(workloads, false, "workload", "workloads"), pluralWord(exposed, "has", "have")))
 	}

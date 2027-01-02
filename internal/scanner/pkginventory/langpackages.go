@@ -169,7 +169,8 @@ func ClassifyManifest(p string, mode fs.FileMode, size int64) ManifestKind {
 		return KindPyDistInfo
 	case strings.HasSuffix(base, ".gemspec") && path.Base(dir) == "specifications":
 		return KindGemSpec
-	case base == "node_version.h" && path.Base(dir) == "node":
+	case base == "node_version.h" && path.Base(dir) == "node" &&
+		!hasPathComponent(dir, "node-gyp") && !hasPathComponent(dir, ".cache") && !hasPathComponent(dir, "node_modules"):
 		return KindNodeVersionHeader
 	case isGoBinaryCandidate(base, mode, size):
 		return KindGoBinary

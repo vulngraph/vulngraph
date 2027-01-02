@@ -53,6 +53,16 @@ func TestWhereBaseImageUnmeasuredReachIsUnknown(t *testing.T) {
 	require.Equal(t, WhereUnknown, w.Exposure.State, w.Exposure.Text)
 }
 
+func TestWhereBaseImagePreservesConfirmedRunnerLinks(t *testing.T) {
+	f := baseImageFinding("1")
+	f.Metadata[asset.MetaWorkloadExposed] = "true"
+	fc := imageContext(f, runningImage("wl-a"), tiers(asset.PublicAccessConfirmed, "wl-a"))
+	fc.Factors = []enrich.Factor{{Source: "internet_reach", Points: 14}}
+	got := imageExposureAnswer(fc)
+	require.Equal(t, WhereYes, got.State)
+	require.Equal(t, []WhereLink{assetLink("wl-a", "wl-a")}, got.Links)
+}
+
 func TestWhereBaseImageModeledReachOverridesNone(t *testing.T) {
 	f := imageFinding()
 	f.Source = baseImageSource

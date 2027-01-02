@@ -44,7 +44,7 @@ Both native Linux architectures run the real pipeline checks on `main` (and amd6
 The chart's default image is this project's own multi-arch (amd64 + arm64)
 image, which `.github/workflows/release.yaml` publishes to
 `ghcr.io/vulngraph/vulngraph` on every tagged release (`vX.Y.Z`). The chart
-pulls the tag named by its `appVersion` (`0.1.7` in `Chart.yaml`), so the chart
+pulls the tag named by its `appVersion` (`0.2.0` in `Chart.yaml`), so the chart
 at a release tag runs that release's image. The fastest path is:
 
 ```sh
@@ -258,8 +258,7 @@ With `engine.enabled`, the worker runs `GRAPH_LANES=control,sync,enrich,respond,
 what [worker pools](#worker-pools) take. A release older than 0.1.8 does not read `GRAPH_LANES` and would
 run every lane in every pod, so do not run them against an older image: with `engine.enabled` or a
 pool on, the render refuses an `image.tag` below 0.1.8, and with `image.tag` unset it checks the chart's
-`appVersion` the same way (a digest or `edge` is not checked). Until a chart release with appVersion
-0.1.8 or later, set `image.tag` (for example `edge`) to use either from `main`. A worker split of your own (`worker.extraEnv` setting `GRAPH_LANES`) needs a worker
+`appVersion` the same way (a digest or `edge` is not checked). A worker split of your own (`worker.extraEnv` setting `GRAPH_LANES`) needs a worker
 that takes `reenrich_bulk` once the new image runs; until one does, the re-score wave waits, fresh
 enrichment continues and `GraphJobQueueWedged` names the lane
 ([Lanes](../docs/architecture-scaling.md#lanes)).
@@ -674,8 +673,6 @@ access.
 name with the same keys.
 
 ```yaml
-image:
-  tag: edge   # until a release has the lanes (0.1.8); then leave it empty
 engine:
   enabled: true
 pools:

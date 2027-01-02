@@ -203,6 +203,7 @@ func TestInitialize(t *testing.T) {
 	require.Nil(t, resp.Error)
 	result := resp.Result.(map[string]any)
 	require.Equal(t, "vulngraph", result["serverInfo"].(map[string]any)["name"])
+	require.Equal(t, "0.2.0", result["serverInfo"].(map[string]any)["version"])
 	require.Equal(t, protocolVersions[0], result["protocolVersion"], "no version asked for: the newest")
 }
 

@@ -10,6 +10,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"github.com/vulngraph/vulngraph/internal/app/asset"
+	"github.com/vulngraph/vulngraph/internal/app/connector"
 	"github.com/vulngraph/vulngraph/internal/app/explore"
 	"github.com/vulngraph/vulngraph/internal/app/finding"
 	"github.com/vulngraph/vulngraph/internal/cypherlint"
@@ -318,4 +319,159 @@ func TestAccountAssertionsKeepUnknownsAndFailures(t *testing.T) {
 	require.True(t, isPureAccountScope(contextScope{AccountID: "111"}))
 	require.False(t, isPureAccountScope(contextScope{AccountID: "111", Paths: []string{"src"}}))
 	require.False(t, isPureAccountScope(contextScope{AccountID: "111", Tag: "x=y"}))
+}
+
+type assertionConnectors struct {
+	rows     []connector.Connector
+	accounts map[string]string
+	listErr  error
+	mapErr   error
+}
+
+func (c assertionConnectors) List(context.Context, bool) ([]connector.Connector, error) {
+	return c.rows, c.listErr
+}
+func (c assertionConnectors) AccountsByConnector(context.Context) (map[string]string, error) {
+	return c.accounts, c.mapErr
+}
+func (assertionConnectors) AllScopeReads(context.Context) (map[string]connector.ScopeReads, error) {
+	return nil, nil
+}
+
+type assertionMappedConnectors struct{ assertionConnectors }
+
+func (c assertionMappedConnectors) AssertionAccountsByConnector(context.Context) (map[string]string, error) {
+	return c.accounts, c.mapErr
+}
+
+func TestCheckAssertionsConnectorHealth(t *testing.T) {
+	now := time.Now().UTC()
+	old := now.Add(-48 * time.Hour)
+	recent := now.Add(-time.Minute)
+	healthy := connector.Connector{ID: "connector-a", Name: "private-name", Type: connector.Type("aws"), Enabled: true, LastSuccessAt: &recent}
+	for _, tc := range []struct {
+		name string
+		edit func(*connector.Connector)
+		gap  string
+	}{
+		{"stale", func(c *connector.Connector) { c.LastSuccessAt = &old }, "stale"},
+		{"partial", func(c *connector.Connector) { c.SyncError = "unread scope" }, "partial"},
+		{"error", func(c *connector.Connector) { c.SyncStatus = connector.SyncError }, "error"},
+		{"never succeeded", func(c *connector.Connector) { c.LastSuccessAt = nil; c.CreatedAt = now }, "never succeeded"},
+		{"excluded region", func(c *connector.Connector) { c.ExcludedRegions = []string{"region-a"} }, "excluded regions"},
+		{"unreachable region", func(c *connector.Connector) { c.UnreachableRegions = []string{"region-a"} }, "unreachable regions"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := healthy
+			tc.edit(&c)
+			for _, check := range assertionChecks {
+				h := assertionTestHandler()
+				h.connectors = assertionConnectors{rows: []connector.Connector{c}, accounts: map[string]string{c.ID: "111"}}
+				r := assertionTestRun(t, context.Background(), h, check)
+				if check == "has_declared_owner" {
+					require.Equal(t, "pass", r.Verdict)
+					continue
+				}
+				require.Equal(t, "unknown", r.Verdict, check)
+				require.Contains(t, r.Reason, "connector health")
+				require.Contains(t, strings.Join(r.CoverageGaps, "; "), tc.gap)
+			}
+		})
+	}
+
+	t.Run("account scope and confirmed failure", func(t *testing.T) {
+		c := healthy
+		c.LastSuccessAt = &old
+		h := assertionTestHandler()
+		h.connectors = assertionConnectors{rows: []connector.Connector{c}, accounts: map[string]string{c.ID: "111"}}
+		run := func(check string) assertionsResult {
+			v, err := h.checkAssertions(context.Background(), map[string]any{"assertions": []any{map[string]any{"check": check, "scope": map[string]any{"account_id": "111"}}}})
+			require.NoError(t, err)
+			return v.(assertionsResult)
+		}
+		out := run("not_admin")
+		require.Equal(t, "unknown", out.Results[0].Verdict)
+		require.Equal(t, 1, out.Summary.Unknown)
+		g := h.cypher.(assertionsGraph)
+		g.role[0]["is_admin"] = 1
+		h.cypher = g
+		out = run("not_admin")
+		require.Equal(t, "fail", out.Results[0].Verdict)
+		require.Equal(t, 1, out.Summary.Fail)
+	})
+
+	t.Run("healthy, disabled, other account and scoped credentials", func(t *testing.T) {
+		other := healthy
+		other.ID, other.Name, other.LastSuccessAt = "connector-b", "other-private-name", &old
+		disabled := healthy
+		disabled.ID, disabled.Enabled, disabled.LastSuccessAt = "connector-c", false, &old
+		h := assertionTestHandler()
+		h.connectors = assertionConnectors{rows: []connector.Connector{healthy, other, disabled}, accounts: map[string]string{healthy.ID: "111", other.ID: "222", disabled.ID: "111"}}
+		sc, ok := estatescope.New([]string{"111"})
+		require.True(t, ok)
+		ctx := estatescope.With(context.Background(), sc)
+		require.Equal(t, "pass", assertionTestRun(t, ctx, h, "not_admin").Verdict)
+		other.ID = healthy.ID
+		h.connectors = assertionConnectors{rows: []connector.Connector{other}, accounts: map[string]string{other.ID: "111"}}
+		r := assertionTestRun(t, ctx, h, "not_admin")
+		require.Equal(t, "unknown", r.Verdict)
+		require.NotContains(t, strings.Join(r.CoverageGaps, "; "), "private-name")
+		require.NotContains(t, strings.Join(r.CoverageGaps, "; "), "connector-a")
+	})
+
+	t.Run("unavailable reads and unmapped AWS connector", func(t *testing.T) {
+		for _, c := range []assertionConnectors{
+			{listErr: errors.New("offline")},
+			{mapErr: errors.New("offline")},
+			{rows: []connector.Connector{healthy}},
+		} {
+			h := assertionTestHandler()
+			h.connectors = c
+			r := assertionTestRun(t, context.Background(), h, "no_kev_findings")
+			require.Equal(t, "unknown", r.Verdict)
+			require.NotEmpty(t, r.CoverageGaps)
+		}
+	})
+
+	t.Run("unmapped connector does not poison covered account or leak provider to scoped caller", func(t *testing.T) {
+		unmapped := healthy
+		unmapped.ID = "connector-unmapped"
+		sc, ok := estatescope.New([]string{"111"})
+		require.True(t, ok)
+		ctx := estatescope.With(context.Background(), sc)
+
+		// Covered account passes even when another connector is unmapped.
+		h := assertionTestHandler()
+		h.connectors = assertionConnectors{rows: []connector.Connector{healthy, unmapped}, accounts: map[string]string{healthy.ID: "111"}}
+		require.Equal(t, "pass", assertionTestRun(t, ctx, h, "no_kev_findings").Verdict)
+
+		// Uncovered account with an unmapped connector gets a generic gap for scoped callers (no provider leak).
+		h = assertionTestHandler()
+		h.connectors = assertionConnectors{rows: []connector.Connector{unmapped}}
+		r := assertionTestRun(t, ctx, h, "no_kev_findings")
+		require.Equal(t, "unknown", r.Verdict)
+		require.Equal(t, []string{"connector coverage could not be fully established"}, r.CoverageGaps)
+		require.NotContains(t, strings.Join(r.CoverageGaps, "; "), "aws")
+
+		// Account whose only connector is disabled returns unknown rather than pass.
+		disabledOnly := healthy
+		disabledOnly.Enabled = false
+		h = assertionTestHandler()
+		h.connectors = assertionConnectors{rows: []connector.Connector{disabledOnly}, accounts: map[string]string{disabledOnly.ID: "111"}}
+		r = assertionTestRun(t, context.Background(), h, "no_kev_findings")
+		require.Equal(t, "unknown", r.Verdict)
+		require.Contains(t, strings.Join(r.CoverageGaps, "; "), "no enabled connector covers account 111")
+	})
+
+	t.Run("mapped project and subscription", func(t *testing.T) {
+		for _, typ := range []connector.Type{connector.TypeGCP, connector.TypeAzure} {
+			c := healthy
+			c.Type, c.LastSuccessAt = typ, &old
+			h := assertionTestHandler()
+			h.connectors = assertionMappedConnectors{assertionConnectors{rows: []connector.Connector{c}, accounts: map[string]string{c.ID: "111"}}}
+			r := assertionTestRun(t, context.Background(), h, "no_kev_findings")
+			require.Equal(t, "unknown", r.Verdict)
+			require.Contains(t, strings.Join(r.CoverageGaps, "; "), string(typ))
+		}
+	})
 }

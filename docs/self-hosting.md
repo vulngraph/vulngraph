@@ -5,9 +5,7 @@ below runs the same roles from that image; they differ in what starts the proces
 datastores live. Start with one worker, and split it later without reinstalling. What these layouts
 cannot do yet is listed under [Deployment layouts](known-limitations.md#deployment-layouts).
 
-**Pools and the engine split need an image built from `main`** (`image.tag: edge`, or a digest of an
-`edge` build) until release 0.1.8: 0.1.7 and older do not read `GRAPH_LANES`, so every process would run
-every lane.
+**Pools and the engine split need Vulngraph 0.2.0 or later:** 0.1.7 and older do not read `GRAPH_LANES`, so every process would run every lane.
 
 ## Roles
 
@@ -80,8 +78,6 @@ replica. For warm starts, give the engine pods an S3 snapshot bucket
 **Pools.** `pools` adds a Deployment per pool, and the worker keeps the lanes no pool takes:
 
 ```yaml
-image:
-  tag: edge   # until 0.1.8; then leave it empty and the image follows the chart
 engine:
   enabled: true
 pools:

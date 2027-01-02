@@ -48,21 +48,6 @@ gives each frame its own 256-colour palette.
 `BASE` selects another address (default `http://localhost:8080`) and `GIFSKI`
 another gifski binary.
 
-## In GitHub Actions
-
-The **Record screenshots** workflow (`.github/workflows/record-screenshots.yaml`, run by hand) does all of
-this on a runner: it boots `deploy/docker-compose`, adds the demo connector, waits for the graph and a
-correlation sweep, runs `stills.mjs` and the `clips.mjs` scenes it is given, and uploads the images as the
-`screenshots` artifact. With `open_pr` it also commits them to the `docs/refresh-screenshots` pull request.
-It has no cluster, so it does not record the runtime clips or the disk-scan clip. With `hero` it also sets
-an LLM from the `ANTHROPIC_API_KEY` repository secret and records the hero; without the secret that run fails
-at the start. Each hero take calls the model, up to eight takes.
-
-```sh
-gh workflow run record-screenshots.yaml -R vulngraph/vulngraph --ref main -f open_pr=true
-gh workflow run record-screenshots.yaml -R vulngraph/vulngraph --ref main -f clips= -f hero=true   # the hero only
-```
-
 ## Stills
 
 `stills.mjs` saves the docs and website screenshots of single screens (`STILLS` names each one: the

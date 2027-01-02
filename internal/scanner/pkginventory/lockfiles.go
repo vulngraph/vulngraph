@@ -190,7 +190,7 @@ func parseLineLock(kind ManifestKind, p string, data []byte) ([]InstalledPackage
 					name, version = left, strings.TrimSuffix(right, ")")
 					if i := strings.IndexByte(version, '-'); i >= 0 {
 						platform := version[i+1:]
-						for _, prefix := range []string{"x86", "arm", "aarch64", "java", "mswin", "mingw", "universal", "darwin", "linux"} {
+						for _, prefix := range []string{"x86", "x64", "arm", "aarch64", "java", "mswin", "mingw", "universal", "darwin", "linux"} {
 							if strings.HasPrefix(platform, prefix) {
 								version = version[:i]
 								break

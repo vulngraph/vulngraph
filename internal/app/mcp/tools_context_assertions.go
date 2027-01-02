@@ -374,7 +374,7 @@ func (h *Handler) assertAccountFindings(ctx context.Context, account string, r *
 			return
 		}
 		for _, x := range rows {
-			if x.ResolvedAt.IsZero() && x.MustFixClass == "must_fix" {
+			if !x.Resolved() && x.MustFixClass == "must_fix" {
 				assertionFail(r, "matching open finding observed", x.ID)
 			}
 		}
@@ -387,7 +387,7 @@ func (h *Handler) assertAccountFindings(ctx context.Context, account string, r *
 			return
 		}
 		for _, x := range unclassified {
-			if x.ResolvedAt.IsZero() && x.MustFixClass == "" {
+			if !x.Resolved() && x.MustFixClass == "" {
 				assertionUnknown(r, "finding urgency is not classified")
 				return
 			}
@@ -402,7 +402,7 @@ func (h *Handler) assertAccountFindings(ctx context.Context, account string, r *
 			return
 		}
 		for _, x := range rows {
-			if !x.ResolvedAt.IsZero() {
+			if x.Resolved() {
 				continue
 			}
 			if (r.Check == "no_kev_findings" && x.KnownExploited) || (r.Check == "no_must_fix_findings" && x.MustFixClass == "must_fix") {
@@ -711,7 +711,7 @@ func (h *Handler) assertFindings(ctx context.Context, as []asset.Asset, r *asser
 				break
 			}
 			for _, x := range rows {
-				if x.ResourceID != a.ID || !x.ResolvedAt.IsZero() {
+				if x.ResourceID != a.ID || x.Resolved() {
 					continue
 				}
 				if (r.Check == "no_kev_findings" && x.KnownExploited) || (r.Check == "no_must_fix_findings" && x.MustFixClass == "must_fix") {

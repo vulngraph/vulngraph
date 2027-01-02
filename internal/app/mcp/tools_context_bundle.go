@@ -669,11 +669,11 @@ func (h *Handler) bundleFindings(ctx context.Context, out *contextBundleResult, 
 			out.Honesty.Warnings = append(out.Honesty.Warnings, "finding page capped; counts are lower bounds")
 		}
 		for _, f := range rows {
-			if f.ResourceID != id || !inScope(ctx, a.AccountID) || !f.ResolvedAt.IsZero() || seen[f.ID] {
+			if f.ResourceID != id || !inScope(ctx, a.AccountID) || f.Resolved() || seen[f.ID] {
 				continue
 			}
 			seen[f.ID] = true
-			if f.EnrichedAt.IsZero() {
+			if f.EnrichedAt.IsZero() || f.EnrichedAt.Year() <= 2000 {
 				out.Honesty.RiskKnown = false
 				if !slices.Contains(out.Honesty.Warnings, "some findings have not been enriched") {
 					out.Honesty.Warnings = append(out.Honesty.Warnings, "some findings have not been enriched")

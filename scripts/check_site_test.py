@@ -208,6 +208,10 @@ class CheckSiteTest(unittest.TestCase):
             self.page("<p>you@example.com</p>")
         self.page("<p><!--email_off-->you@example.com<!--/email_off--></p>")
 
+    def test_website_llms_txt_matches_root(self):
+        repo = check_site.ROOT.parent
+        self.assertEqual((repo / "llms.txt").read_text(), (check_site.ROOT / "llms.txt").read_text())
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - docs/**
+      - llms.txt
       - mkdocs.yml
       - requirements-docs.txt
       - scripts/docs_links.py
@@ -39,6 +40,7 @@ jobs:
         run: |
           python -m unittest discover -s scripts -p docs_links_test.py
           python -m mkdocs build --strict
+          cp llms.txt .site/llms.txt
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           path: .site

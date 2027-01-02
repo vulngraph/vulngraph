@@ -360,7 +360,8 @@ func (w *BaseImageWorker) attachExposure(ctx context.Context, running []*running
 		assessments, err := w.assets.ExposureAssessByIDs(ctx, batch)
 		for _, id := range batch {
 			a, ok := assessments[id]
-			if err != nil || !ok || !(a.Tier == asset.PublicAccessNone && a.Why == "" || a.Why == asset.ExposureUnknownNotEvaluated) {
+			confirmed := ok && ((a.Tier == asset.PublicAccessNone && a.Why == "") || a.Why == asset.ExposureUnknownNotEvaluated)
+			if err != nil || !confirmed {
 				unknown[id] = true
 			}
 		}

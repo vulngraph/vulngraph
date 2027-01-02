@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Check, Copy, Network, Plus, Square, X } from "lucide-react";
+import { Check, Copy, Network, Paperclip, Plus, Square, X } from "lucide-react";
 import { useNavigate, useRouterState } from "@tanstack/react-router";
 import { MessageCircle as MsgIcon } from "./icons";
 import { renderMarkdown } from "../lib/markdown";
@@ -8,6 +8,7 @@ import { streamPost } from "../lib/api";
 import { copyText } from "../lib/clipboard";
 import { DispositionCard, isDisposition, type Disposition } from "./DispositionCard";
 import { openChatStore, type ChatStore } from "../lib/chatStorage";
+import { attachmentSize, readAttachments, withAttachments, type ChatAttachment } from "../lib/chatAttachments";
 
 // ── ChatPanel — Ask Vulngraph AI ────────────────────────────────────────────────
 // Full-height slide-out panel. Streams SSE from POST /api/chat.
@@ -34,6 +35,7 @@ interface Message {
   id: string;
   role: Role;
   content: string;
+  attachments?: ChatAttachment[];
   streaming?: boolean;
   // error marks a failed assistant turn (content holds any partial text).
   // Failed turns are shown but never resent as conversation history.
@@ -42,6 +44,8 @@ interface Message {
   dispositions?: Disposition[];
   tools?: ChatToolStep[];
 }
+
+interface QueuedMessage { id: string; text: string; attachments: ChatAttachment[]; editId?: string }
 
 interface Session {
   id: string;
@@ -70,7 +74,7 @@ function saveSessions(store: ChatStore, sessions: Session[]) {
     messages: s.messages
       .filter((m) => !m.streaming)
       .slice(-MAX_PER_SESSION)
-      .map(({ id, role, content, error, actions, dispositions, tools }) => ({ id, role, content, error, actions, dispositions, tools: tools?.filter((t) => t.ok !== undefined) })),
+      .map(({ id, role, content, attachments, error, actions, dispositions, tools }) => ({ id, role, content, attachments, error, actions, dispositions, tools: tools?.filter((t) => t.ok !== undefined) })),
   }));
   store.save("sessions", JSON.stringify(clean));
 }
@@ -80,8 +84,8 @@ function saveSessions(store: ChatStore, sessions: Session[]) {
 // those anyway, and the error text is not something the assistant said.
 function toHistory(messages: Message[]): Array<{ role: Role; content: string }> {
   return messages
-    .filter((m) => !m.error && !m.streaming && m.content.trim() !== "")
-    .map(({ role, content }) => ({ role, content }));
+    .filter((m) => !m.error && !m.streaming && (m.content.trim() !== "" || !!m.attachments?.length))
+    .map(({ role, content, attachments }) => ({ role, content: withAttachments(content, attachments) }));
 }
 
 function uid() { return Math.random().toString(36).slice(2, 10); }
@@ -174,6 +178,22 @@ export function ChatPanel({ userId }: { userId: string }) {
   const [sessions, setSessions]         = useState<Session[]>(() => loadSessions(store));
   const [activeId, setActiveId]         = useState<string | null>(() => store.load("active"));
   const [input, setInput]     = useState("");
+  const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
+  const [attachmentErrors, setAttachmentErrors] = useState<string[]>([]);
+  const [readingFiles, setReadingFiles] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  const [editing, setEditing] = useState<{ sessionId: string; messageId: string } | null>(null);
+  const [queues, setQueues] = useState<Record<string, QueuedMessage[]>>({});
+  const queuesRef = useRef(queues);
+  const pausedRef = useRef<Record<string, boolean>>({});
+  const [drainId, setDrainId] = useState<string | null>(null);
+  const busyRef = useRef(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const dragDepthRef = useRef(0);
+  const attachmentReadRef = useRef(Promise.resolve());
+  const pendingReadsRef = useRef(0);
+  const attachmentsRef = useRef(attachments);
+  const composerVersionRef = useRef(0);
   const [streaming, setStreaming] = useState(false);
   const [unread, setUnread]   = useState(0);
   const panelRef = useRef<HTMLDivElement>(null);
@@ -186,9 +206,14 @@ export function ChatPanel({ userId }: { userId: string }) {
   const [showJump, setShowJump] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const abortRef    = useRef<AbortController | null>(null);
+  useEffect(() => () => { abortRef.current?.abort(); }, []);
   // Keep a ref to current messages to avoid stale closure in send()
   const sessionsRef = useRef(sessions);
-  useEffect(() => { sessionsRef.current = sessions; }, [sessions]);
+  function updateSessions(next: Session[] | ((previous: Session[]) => Session[])) {
+    const value = typeof next === "function" ? next(sessionsRef.current) : next;
+    sessionsRef.current = value;
+    setSessions(value);
+  }
   // Pending message from chat-open events — sent once the panel is open and send is live
   const pendingMsgRef = useRef<string | null>(null);
   const pendingCtxRef = useRef<string | null>(null); // page/finding context from graph:chat-open
@@ -241,7 +266,10 @@ export function ChatPanel({ userId }: { userId: string }) {
       setOpen(false);
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
+      if (e.key === "Escape") {
+        if (busyRef.current) abortRef.current?.abort();
+        else setOpen(false);
+      }
     };
     document.addEventListener("mousedown", onPointerDown);
     document.addEventListener("keydown", onKeyDown);
@@ -267,12 +295,14 @@ export function ChatPanel({ userId }: { userId: string }) {
         const sameSubject = cur?.context === detail.context;
         const blank = cur && !cur.context && cur.messages.length === 0;
         if (!sameSubject && !blank) {
-          const s = newSession();
-          setSessions((prev) => [...prev, s]);
+          const s = { ...newSession(), context: detail.context };
+          pendingCtxRef.current = null;
+          updateSessions((prev) => [...prev, s]);
+          activeIdRef.current = s.id;
           setActiveId(s.id);
           switched = true;
         }
-        pendingCtxRef.current = detail.context; // bind the (new or blank) session to this subject
+        if (!switched && !sameSubject) pendingCtxRef.current = detail.context;
       }
       if (switched || detail?.message) {
         pinnedRef.current = true;
@@ -300,9 +330,11 @@ export function ChatPanel({ userId }: { userId: string }) {
       const existing = sessionsRef.current;
       if (existing.length > 0) {
         setActiveId(existing[existing.length - 1].id);
+        activeIdRef.current = existing[existing.length - 1].id;
       } else {
         const s = newSession();
-        setSessions([s]);
+        updateSessions([s]);
+        activeIdRef.current = s.id;
         setActiveId(s.id);
       }
     }
@@ -313,28 +345,35 @@ export function ChatPanel({ userId }: { userId: string }) {
     pinnedRef.current = true;
     setShowJump(false);
     const s = { ...newSession(), general };
-    setSessions((prev) => [...prev, s]);
+    updateSessions((prev) => [...prev, s]);
+    activeIdRef.current = s.id;
     setActiveId(s.id);
     setShowSessions(false);
     setInput("");
+    clearAttachments();
+    setEditing(null);
     setTimeout(() => textareaRef.current?.focus(), 60);
   }
 
   function switchSession(id: string) {
     pinnedRef.current = true;
     setShowJump(false);
+    activeIdRef.current = id;
     setActiveId(id);
     setShowSessions(false);
+    setEditing(null);
   }
 
   function deleteSession(id: string, e: React.MouseEvent) {
     e.stopPropagation();
     pinnedRef.current = true;
     setShowJump(false);
-    setSessions((prev) => {
+    updateQueue(id, []);
+    updateSessions((prev) => {
       const next = prev.filter((s) => s.id !== id);
       if (activeId === id) {
         const newActive = next[next.length - 1]?.id ?? null;
+        activeIdRef.current = newActive;
         setActiveId(newActive);
       }
       return next;
@@ -365,19 +404,51 @@ export function ChatPanel({ userId }: { userId: string }) {
     return "";
   }
 
-  const send = useCallback(async (text: string, retryId?: string) => {
+  function updateQueue(id: string, queue: QueuedMessage[]) {
+    queuesRef.current = { ...queuesRef.current, [id]: queue };
+    setQueues(queuesRef.current);
+  }
+
+  function clearAttachments() {
+    composerVersionRef.current++;
+    attachmentsRef.current = [];
+    setAttachments([]);
+    setAttachmentErrors([]);
+  }
+
+  function addFiles(files: File[]) {
+    if (!files.length) return;
+    const version = composerVersionRef.current;
+    pendingReadsRef.current++;
+    setReadingFiles(true);
+    attachmentReadRef.current = attachmentReadRef.current.then(async () => {
+      const result = await readAttachments(files, attachmentsRef.current);
+      if (version !== composerVersionRef.current) return;
+      attachmentsRef.current = result.attachments;
+      setAttachments(result.attachments);
+      setAttachmentErrors((prev) => [...prev, ...result.errors]);
+    }).finally(() => { pendingReadsRef.current--; if (!pendingReadsRef.current) setReadingFiles(false); });
+  }
+
+  const send = useCallback(async (text: string, retryId?: string, files: ChatAttachment[] = [], targetId?: string, editId?: string) => {
     const trimmed = text.trim();
-    if (!trimmed || streaming) return;
+    if ((!trimmed && !files.length && !retryId) || (busyRef.current && retryId)) return;
 
     // Get or create an active session using the ref (avoids stale closure)
     let currentSessions = sessionsRef.current;
-    let currentActiveId = activeId;
+    let currentActiveId = targetId ?? activeIdRef.current ?? activeId;
+
+    if (busyRef.current && currentActiveId) {
+      updateQueue(currentActiveId, [...(queuesRef.current[currentActiveId] ?? []), { id: uid(), text: trimmed, attachments: files, editId }]);
+      return;
+    }
 
     if (!currentActiveId || !currentSessions.find((s) => s.id === currentActiveId)) {
       const s = newSession();
       currentSessions = [...currentSessions, s];
       currentActiveId = s.id;
-      setSessions(currentSessions);
+      updateSessions(currentSessions);
+      activeIdRef.current = currentActiveId;
       setActiveId(currentActiveId);
     }
 
@@ -391,26 +462,30 @@ export function ChatPanel({ userId }: { userId: string }) {
     const sessionContext = session.context ?? (pendingCtxRef.current || (!session.general ? buildPageContext() : "") || undefined);
     pendingCtxRef.current = null;
 
-    const retryIndex = retryId ? session.messages.findIndex((m) => m.id === retryId && m.error) : -1;
+    const retryIndex = retryId ? session.messages.findIndex((m) => m.id === retryId && m.role === "assistant") : -1;
     if (retryId && (retryIndex < 1 || session.messages[retryIndex - 1]?.role !== "user")) return;
-    const baseMessages = retryId ? session.messages.slice(0, retryIndex) : session.messages;
-    const userMsg: Message = retryId ? baseMessages[baseMessages.length - 1] : { id: uid(), role: "user", content: trimmed };
+    const editIndex = editId ? session.messages.findIndex((m) => m.id === editId && m.role === "user") : -1;
+    if (editId && editIndex < 0) return;
+    const baseMessages = retryId ? session.messages.slice(0, retryIndex) : editId ? session.messages.slice(0, editIndex) : session.messages;
+    const userMsg: Message = retryId ? baseMessages[baseMessages.length - 1] : { id: uid(), role: "user", content: trimmed, attachments: files };
     const assistantId = uid();
     const assistantMsg: Message = { id: assistantId, role: "assistant", content: "", streaming: true };
 
     // Title = first user message (truncated)
-    const title = session.messages.length === 0 ? trimmed.slice(0, 50) : session.title;
+    const title = baseMessages.length === 0 ? (trimmed || files[0]?.name || "New chat").slice(0, 50) : session.title;
 
-    setSessions((prev) => prev.map((s) =>
+    updateSessions((prev) => prev.map((s) =>
       s.id === sid
-        ? { ...s, title, updatedAt: Date.now(), context: s.context ?? sessionContext, messages: retryId ? [...s.messages.slice(0, retryIndex), assistantMsg, ...s.messages.slice(retryIndex + 1)] : [...s.messages, userMsg, assistantMsg] }
+        ? { ...s, title, updatedAt: Date.now(), context: s.context ?? sessionContext, messages: retryId ? [...s.messages.slice(0, retryIndex), assistantMsg, ...s.messages.slice(retryIndex + 1)] : [...baseMessages, userMsg, assistantMsg] }
         : s
     ));
     if (!retryId) {
       pinnedRef.current = true;
       setShowJump(false);
-      setInput("");
     }
+    if (!queuesRef.current[sid]?.length) pausedRef.current[sid] = false;
+    setDrainId(null);
+    busyRef.current = true;
     setStreaming(true);
     if (!open) setUnread((n) => n + 1);
 
@@ -419,11 +494,11 @@ export function ChatPanel({ userId }: { userId: string }) {
 
     // History stays clean (no context baked into message content); the page/finding
     // context rides as a separate `context` field so it applies to every turn.
-    const history = toHistory(retryId ? baseMessages : [...session.messages, userMsg]);
+    const history = toHistory(retryId ? baseMessages : [...baseMessages, userMsg]);
 
     // Applies fn to this turn's assistant message; returning null removes it.
     const updateAssistant = (fn: (m: Message) => Message | null) => {
-      setSessions((prev) => prev.map((s) =>
+      updateSessions((prev) => prev.map((s) =>
         s.id === sid
           ? {
               ...s,
@@ -467,38 +542,78 @@ export function ChatPanel({ userId }: { userId: string }) {
         }
       });
     } catch (err: unknown) {
-      if ((err as { name?: string }).name === "AbortError") {
+      if (ctrl.signal.aborted || (err as { name?: string }).name === "AbortError") {
         // Keep partial text; a retry stopped before text remains retryable.
         updateAssistant((m) => (m.content.trim() ? { ...m, streaming: false } : retryId ? { ...m, error: "Stopped", streaming: false } : null));
+        pausedRef.current[sid] = true;
+        busyRef.current = false;
         setStreaming(false);
         return;
       }
       const errText = err instanceof Error && err.message ? err.message : "Connection failed";
       updateAssistant((m) => ({ ...m, error: errText, streaming: false }));
+      pausedRef.current[sid] = true;
+      busyRef.current = false;
       setStreaming(false);
       return;
     }
 
+    if (ctrl.signal.aborted) {
+      updateAssistant((m) => m.content.trim() ? { ...m, streaming: false } : null);
+      pausedRef.current[sid] = true;
+      busyRef.current = false;
+      setStreaming(false);
+      return;
+    }
     updateAssistant((m) => ({ ...m, streaming: false, dispositions: drafts }));
+    busyRef.current = false;
     setStreaming(false);
-  }, [streaming, open, activeId, pathname]);
+    setDrainId(sid);
+  }, [open, activeId, pathname]);
 
   // Keep sendRef current so the chat-open/auto-send paths (which run from event
   // handlers and effects with stale closures) always call the latest send.
   useEffect(() => { sendRef.current = (text) => { void send(text); }; }, [send]);
 
+  useEffect(() => {
+    if (!drainId || streaming) return;
+    setDrainId(null);
+    const nextId = queuesRef.current[drainId]?.length ? drainId : activeIdRef.current;
+    if (!nextId || pausedRef.current[nextId]) return;
+    const queue = queuesRef.current[nextId] ?? [];
+    if (!queue.length || !sessionsRef.current.some((s) => s.id === nextId)) return;
+    updateQueue(nextId, queue.slice(1));
+    void send(queue[0].text, undefined, queue[0].attachments, nextId, queue[0].editId);
+  }, [drainId, streaming, send]);
+
   function stopStreaming() {
     abortRef.current?.abort();
   }
 
+  function submit() {
+    if (readingFiles || (!input.trim() && !attachments.length)) return;
+    void send(input, undefined, attachments, undefined, editing?.sessionId === activeId ? editing.messageId : undefined);
+    setInput("");
+    clearAttachments();
+    setEditing(null);
+  }
+
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
+  }, [input, open]);
+
   function handleKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
-      void send(input);
+      submit();
     }
   }
 
   const hasMessages = messages.length > 0;
+  const queued = activeId ? queues[activeId] ?? [] : [];
   const sortedSessions = [...sessions].sort((a, b) => b.updatedAt - a.updatedAt);
 
   function openAction(action: ChatAction) {
@@ -533,6 +648,9 @@ export function ChatPanel({ userId }: { userId: string }) {
       <style>{`
         @keyframes chat-cursor-blink { 0%,100%{opacity:1} 50%{opacity:0} }
         @keyframes ping { 75%,100%{transform:scale(2);opacity:0} }
+        .chat-queue button, .chat-attachment button { border: 0; border-radius: 5px; padding: 3px 6px; background: transparent; color: var(--graph-teal); cursor: pointer; font-size: 11px; }
+        .chat-queue button:hover, .chat-attachment button:hover { background: var(--graph-teal-tint); }
+        .chat-queue button:disabled, .chat-attachment button:disabled { opacity: .45; cursor: not-allowed; }
         @media(prefers-reduced-motion:reduce){.chat-inner{animation:none!important}}
       `}</style>
 
@@ -575,6 +693,10 @@ export function ChatPanel({ userId }: { userId: string }) {
           className="chat-inner vg-overlay-text"
           role="dialog"
           aria-label="Ask Vulngraph AI"
+          onDragEnter={(e) => { if (Array.from(e.dataTransfer.types).includes("Files")) { e.preventDefault(); dragDepthRef.current++; setDragging(true); } }}
+          onDragOver={(e) => { if (Array.from(e.dataTransfer.types).includes("Files")) e.preventDefault(); }}
+          onDragLeave={(e) => { e.preventDefault(); dragDepthRef.current = Math.max(0, dragDepthRef.current - 1); if (!dragDepthRef.current) setDragging(false); }}
+          onDrop={(e) => { e.preventDefault(); dragDepthRef.current = 0; setDragging(false); addFiles(Array.from(e.dataTransfer.files)); }}
           style={{
             position: "fixed", top: 0, right: 0, bottom: 0, width: customWidth !== null ? `min(${customWidth}px, 85vw)` : widthMode === "expanded" ? "62vw" : `min(${widthMode === "wide" ? 760 : 460}px, 100vw)`,
             zIndex: 39, display: "flex", flexDirection: "column",
@@ -584,6 +706,7 @@ export function ChatPanel({ userId }: { userId: string }) {
             animation: "slide-over-in 0.22s cubic-bezier(0.22,1,0.36,1) both",
           }}
         >
+          {dragging && <div style={{ position: "absolute", inset: 0, zIndex: 4, display: "grid", placeItems: "center", pointerEvents: "none", background: "var(--graph-panel-bg)", opacity: 0.94, border: "2px dashed var(--graph-teal)", color: "var(--graph-teal)", fontWeight: 600 }}>Drop text files to attach</div>}
           <div role="separator" aria-label="Resize chat" onPointerDown={(e) => {
             e.preventDefault();
             const move = (ev: PointerEvent) => setCustomWidth(Math.max(Math.min(400, window.innerWidth * .85), Math.min(window.innerWidth * .85, window.innerWidth - ev.clientX)));
@@ -796,7 +919,7 @@ export function ChatPanel({ userId }: { userId: string }) {
                     wordBreak: "break-word",
                   }}>
                     {isUser ? (
-                      <span style={{ whiteSpace: "pre-wrap" }}>{msg.content}</span>
+                      <><span style={{ whiteSpace: "pre-wrap" }}>{msg.content}</span>{msg.attachments?.map((a, i) => <div key={`${a.name}-${i}`} style={{ fontSize: 11, color: "var(--graph-text-3)" }}>📎 {a.name} · {attachmentSize(a.size)}</div>)}</>
                     ) : msg.streaming && msg.content.length === 0 ? (
                       <span style={{ display: "flex", gap: "3px", alignItems: "center", height: "16px" }}>
                         {[0,1,2].map((i) => (
@@ -819,6 +942,7 @@ export function ChatPanel({ userId }: { userId: string }) {
                       </>
                     )}
                   </div>
+                  {isUser && <button disabled={streaming || readingFiles || !!input || attachments.length > 0} title="Clear the composer before editing" onClick={() => { setInput(msg.content); composerVersionRef.current++; attachmentsRef.current = msg.attachments ?? []; setAttachments(attachmentsRef.current); setEditing({ sessionId: activeId!, messageId: msg.id }); textareaRef.current?.focus(); }} style={{ color: "var(--graph-text-3)", background: "transparent", border: 0, cursor: "pointer", fontSize: 11 }}>Edit</button>}
                   {!isUser && msg.tools && msg.tools.length > 0 && <div style={{ width: "100%", fontSize: 11, color: "var(--graph-text-3)" }}>
                     {msg.streaming && msg.tools.filter((t) => t.ok === undefined).map((t) => <div key={t.id} style={{ color: "var(--graph-teal)" }}><span style={{ animation: "chat-cursor-blink 1.2s ease-in-out infinite" }}>●</span> Checking <code>{t.name}</code>…{t.target && ` ${t.target}`}</div>)}
                     {doneTools.length > 0 && <details><summary style={{ cursor: "pointer" }}>Checked {doneTools.length} {doneTools.length === 1 ? "source" : "sources"}</summary>
@@ -834,11 +958,12 @@ export function ChatPanel({ userId }: { userId: string }) {
                       {action.kind === "graph_query" && action.query && <CopyButton text={action.query} title="Copy Cypher" />}
                     </div>
                   ))}
-                  {!isUser && !msg.error && !msg.streaming && msg.dispositions?.map((draft, i) => isDisposition(draft) ? <DispositionCard key={i} draft={draft} onApplied={(reason, days) => setSessions((prev) => prev.map((s) => s.id !== activeId ? s : { ...s, messages: s.messages.map((m) => m.id !== msg.id ? m : { ...m, dispositions: m.dispositions?.map((d, j) => j === i ? { ...d, reason, days, applied: true } : d) }) }))} /> : null)}
+                  {!isUser && !msg.error && !msg.streaming && msg.dispositions?.map((draft, i) => isDisposition(draft) ? <DispositionCard key={i} draft={draft} onApplied={(reason, days) => updateSessions((prev) => prev.map((s) => s.id !== activeId ? s : { ...s, messages: s.messages.map((m) => m.id !== msg.id ? m : { ...m, dispositions: m.dispositions?.map((d, j) => j === i ? { ...d, reason, days, applied: true } : d) }) }))} /> : null)}
                   {/* Copy button on completed assistant messages */}
                   {!isUser && !msg.streaming && !msg.error && msg.content && (
                     <CopyButton text={msg.content} />
                   )}
+                  {!isUser && index === messages.length - 1 && !msg.streaming && !msg.error && messages[index - 1]?.role === "user" && <button disabled={streaming} onClick={() => void send("", msg.id)} style={{ color: "var(--graph-text-3)", background: "transparent", border: 0, cursor: "pointer", fontSize: 11 }}>Regenerate</button>}
                 </div>
               );
             })}
@@ -852,13 +977,29 @@ export function ChatPanel({ userId }: { userId: string }) {
             borderTop: "1px solid var(--graph-border)",
             flexShrink: 0,
           }}>
+            {queued.length > 0 && <div className="chat-queue" aria-label="Queued messages" style={{ marginBottom: 10, padding: 10, border: "1px solid var(--graph-border)", borderRadius: 8, background: "var(--graph-surface-2)", fontSize: 12, maxHeight: 180, overflowY: "auto" }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 8 }}><strong style={{ flex: 1 }}>Queued ({queued.length})</strong>
+                {!streaming && <button onClick={() => { if (!activeId) return; const [next, ...rest] = queuesRef.current[activeId] ?? []; if (!next) return; pausedRef.current[activeId] = false; updateQueue(activeId, rest); void send(next.text, undefined, next.attachments, activeId, next.editId); }}>Send next</button>}
+                <button onClick={() => { if (activeId) updateQueue(activeId, []); }}>Clear</button>
+              </div>
+              {queued.map((item) => <div key={item.id} style={{ display: "flex", gap: 8, alignItems: "center", marginTop: 8 }}>
+                <div style={{ flex: 1, minWidth: 0 }}><div style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{item.editId ? "Edit: " : ""}{item.text}</div>{item.attachments.map((a, i) => <div key={`${a.name}-${i}`} style={{ color: "var(--graph-text-3)", fontSize: 11, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>📎 {a.name} · {attachmentSize(a.size)}</div>)}</div>
+                <button aria-label="Edit queued message" disabled={readingFiles || !!input || attachments.length > 0} title="Clear the composer before editing" onClick={() => { if (!activeId) return; setInput(item.text); composerVersionRef.current++; attachmentsRef.current = item.attachments; setAttachments(item.attachments); setEditing(item.editId ? { sessionId: activeId, messageId: item.editId } : null); updateQueue(activeId, queued.filter((q) => q.id !== item.id)); textareaRef.current?.focus(); }}>Edit</button>
+                <button aria-label="Remove queued message" onClick={() => { if (activeId) updateQueue(activeId, queued.filter((q) => q.id !== item.id)); }}>×</button>
+              </div>)}
+            </div>}
+            {editing && <div style={{ fontSize: 11, marginBottom: 6, color: "var(--graph-text-3)" }}>Editing message · subsequent turns will be removed <button onClick={() => setEditing(null)}>Cancel</button></div>}
+            {attachments.length > 0 && <div className="chat-attachment" style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 8 }}>{attachments.map((a, i) => <span key={`${a.name}-${i}`} style={{ padding: "3px 7px", border: "1px solid var(--graph-border)", borderRadius: 8, fontSize: 11, overflowWrap: "anywhere" }}>📎 {a.name} · {attachmentSize(a.size)} <button disabled={readingFiles} aria-label={`Remove ${a.name}`} onClick={() => { const next = attachmentsRef.current.filter((_, n) => n !== i); attachmentsRef.current = next; setAttachments(next); }}>×</button></span>)}</div>}
+            {attachmentErrors.map((error, i) => <div role="alert" key={`${error}-${i}`} style={{ color: "var(--graph-red)", fontSize: 11, marginBottom: 6 }}>{error} <button aria-label="Dismiss attachment error" onClick={() => setAttachmentErrors((prev) => prev.filter((_, n) => n !== i))}>×</button></div>)}
             <div style={{ display: "flex", gap: "8px", alignItems: "flex-end" }}>
+              <input ref={fileInputRef} aria-label="Choose attachments" type="file" multiple hidden onChange={(e) => { addFiles(Array.from(e.target.files ?? [])); e.target.value = ""; }} />
+              <button aria-label="Attach file" title="Attach file" onClick={() => fileInputRef.current?.click()} style={{ height: 36, border: "1px solid var(--graph-border)", borderRadius: 8, background: "transparent", color: "var(--graph-text-3)", cursor: "pointer" }}><Paperclip size={16} /></button>
               <textarea
                 ref={textareaRef}
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
                 onKeyDown={handleKeyDown}
-                disabled={streaming}
+                onPaste={(e) => { if (e.clipboardData.files.length) { e.preventDefault(); addFiles(Array.from(e.clipboardData.files)); } }}
                 placeholder="Ask about your security posture…"
                 rows={1}
                 style={{
@@ -866,18 +1007,13 @@ export function ChatPanel({ userId }: { userId: string }) {
                   border: "1px solid var(--graph-border-2)",
                   background: "var(--graph-input-bg)", color: "var(--graph-text)",
                   fontSize: "13px", lineHeight: 1.5, fontFamily: "var(--font-body)",
-                  outline: "none", transition: "border-color 0.15s",
-                  maxHeight: "220px", overflowY: "auto", minHeight: "36px",
+                  outline: "none", transition: "border-color 0.15s, height 0.12s ease",
+                  maxHeight: "160px", overflowY: "auto", minHeight: "36px",
                 }}
                 onFocus={(e) => { e.currentTarget.style.borderColor = "var(--graph-teal-line)"; }}
                 onBlur={(e)  => { e.currentTarget.style.borderColor = "var(--graph-border-2)"; }}
-                onInput={(e) => {
-                  const el = e.currentTarget;
-                  el.style.height = "auto";
-                  el.style.height = `${Math.min(el.scrollHeight, 220)}px`;
-                }}
               />
-              {streaming ? (
+              {streaming && (
                 <button
                   onClick={stopStreaming}
                   title="Stop generating"
@@ -893,23 +1029,22 @@ export function ChatPanel({ userId }: { userId: string }) {
                   <Square style={{ width: "10px", height: "10px", fill: "var(--st-crit-fg)" }} />
                   Stop
                 </button>
-              ) : (
+              )}
                 <button
-                  onClick={() => void send(input)}
-                  disabled={!input.trim()}
+                  onClick={submit}
+                  disabled={readingFiles || (!input.trim() && !attachments.length)}
                   style={{
                     height: "36px", padding: "0 14px", borderRadius: "8px",
                     border: "none",
-                    background: !input.trim() ? "var(--graph-surface-3)" : "linear-gradient(135deg,var(--graph-teal-solid-a),var(--graph-teal-solid-b))",
-                    color: !input.trim() ? "var(--graph-text-3)" : "#ffffff",
+                    background: !input.trim() && !attachments.length ? "var(--graph-surface-3)" : "linear-gradient(135deg,var(--graph-teal-solid-a),var(--graph-teal-solid-b))",
+                    color: !input.trim() && !attachments.length ? "var(--graph-text-3)" : "#ffffff",
                     fontSize: "12px", fontWeight: 600,
-                    cursor: !input.trim() ? "not-allowed" : "pointer",
+                    cursor: !input.trim() && !attachments.length ? "not-allowed" : "pointer",
                     flexShrink: 0, fontFamily: "var(--font-body)", transition: "all 0.15s",
                   }}
                 >
                   Ask
                 </button>
-              )}
             </div>
             <p style={{ fontSize: "11px", color: "var(--graph-text-3)", margin: "5px 0 0", lineHeight: 1.4 }}>
               Enter to send · Shift+Enter for newline

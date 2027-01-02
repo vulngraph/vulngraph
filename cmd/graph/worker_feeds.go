@@ -12,6 +12,7 @@ import (
 	"github.com/vulngraph/vulngraph/internal/db"
 	"github.com/vulngraph/vulngraph/internal/intel/epss"
 	"github.com/vulngraph/vulngraph/internal/intel/kev"
+	"github.com/vulngraph/vulngraph/internal/intel/nodejs"
 	"github.com/vulngraph/vulngraph/internal/intel/osv"
 	"github.com/vulngraph/vulngraph/internal/intel/updateinfo"
 	"github.com/vulngraph/vulngraph/internal/jobs"
@@ -75,6 +76,13 @@ func distroAdvisoryFetcher(f jobs.Feeds) jobs.DistroAdvisoryFetcher {
 		return nil
 	}
 	return updateinfo.NewClient()
+}
+
+func nodeAdvisoryFetcher(f jobs.Feeds) jobs.NodeAdvisoryFetcher {
+	if !f.NodeJS {
+		return nil
+	}
+	return nodejs.NewClient()
 }
 
 func epssFetcher(f jobs.Feeds) jobs.EPSSFetcher {

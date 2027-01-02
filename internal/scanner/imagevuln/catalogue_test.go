@@ -19,6 +19,7 @@ func TestRuntimeOf(t *testing.T) {
 	}{
 		{"python app on debian", []string{"pkg:deb/debian/openssl@3.0.11-1", "pkg:pypi/requests@2.31.0", "pkg:pypi/flask@3.0.0"}, RuntimePython},
 		{"node app", []string{"pkg:apk/alpine/musl@1.2.5-r0", "pkg:npm/express@4.19.2"}, RuntimeNode},
+		{"runtime without npm packages", []string{"pkg:generic/nodejs/node@24.14.0"}, RuntimeNode},
 		{"java app", []string{"pkg:maven/org.apache.logging.log4j/log4j-core@2.17.1"}, RuntimeJava},
 		{"ruby app", []string{"pkg:gem/rails@7.1.0"}, RuntimeRuby},
 		{"go binary alone is static", []string{"pkg:golang/github.com/spf13/cobra@v1.8.0"}, RuntimeStatic},

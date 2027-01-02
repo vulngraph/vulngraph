@@ -637,6 +637,7 @@ func worker(ctx context.Context, getenv func(string) string) error {
 		MalFeed:                malFeedQuerier(feeds, getenv("GITHUB_MALFEED_TOKEN")),
 		DistroAdvisories:       distroAdvisoryFetcher(feeds),
 		DistroAdvisorySources:  feeds.DistroAdvisorySources(),
+		NodeAdvisories:         nodeAdvisoryFetcher(feeds),
 		EPSSFetcher:            epssFetch,
 		EPSSCache:              epssCache,
 		SCC:                    sccFetcher(getenv),

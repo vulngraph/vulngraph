@@ -134,6 +134,28 @@ func TestLayerWalkNestedLockfiles(t *testing.T) {
 	}, w.packages)
 }
 
+func TestLayerWalkNodeRuntime(t *testing.T) {
+	binary := string(append(append([]byte{0x7f, 'E', 'L', 'F'}, make([]byte, 1<<20)...), []byte("\x00node.js/v24.14.0\x00")...))
+	header := "#define NODE_MAJOR_VERSION 24\n#define NODE_MINOR_VERSION 14\n#define NODE_PATCH_VERSION 0\n"
+	layer := layerOf(t, 0, reg("usr/local/bin/node", 0o755, binary), reg("usr/local/include/node/node_version.h", 0o644, header))
+	w, err := (RegistryImageSource{}).readManifests(imageOf(t, layer))
+	require.NoError(t, err)
+	inv := pkginventory.InventoryPackages(context.Background(), manifestFS{files: w.files, packages: w.packages, languageGap: w.languageGap})
+	require.Empty(t, inv.LanguageGap)
+	require.Equal(t, []pkginventory.InstalledPackage{{Ecosystem: "Node.js", Name: "node", Version: "24.14.0", Source: "usr/local/include/node/node_version.h"}}, inv.Packages)
+	bins, queries := advisoryQueries(inv.Packages)
+	require.Len(t, bins, 1)
+	require.Empty(t, queries, "the runtime is matched by its dedicated advisory feed")
+}
+
+func TestLayerWalkDoesNotBufferOversizedLanguageManifest(t *testing.T) {
+	data := strings.Repeat(" ", pkginventory.MaxLanguageManifestBytes+1)
+	w, err := (RegistryImageSource{}).readManifests(imageOf(t, layerOf(t, 0, reg("app/uv.lock", 0o644, data))))
+	require.NoError(t, err)
+	require.Contains(t, w.languageGap, "manifest cap")
+	require.NotContains(t, w.read, "app/uv.lock")
+}
+
 // A layer that breaks mid-stream stops the walk and SAYS so. It used to return
 // what it had read as if the image were whole — and because layers are read
 // newest-first, the layer lost was the base, carrying os-release and the OS

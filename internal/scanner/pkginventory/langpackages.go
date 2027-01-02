@@ -51,6 +51,7 @@ const (
 	KindPnpmLock
 	KindYarnLock
 	KindGemfileLock
+	KindNodeVersionHeader
 	KindGoBinary
 )
 
@@ -60,7 +61,7 @@ func (k ManifestKind) IsLanguage() bool {
 	switch k {
 	case KindNpmInstalled, KindPyDistInfo, KindGemSpec, KindGoBinary,
 		KindNpmLock, KindPyRequirements, KindUvLock, KindPoetryLock, KindCargoLock,
-		KindPnpmLock, KindYarnLock, KindGemfileLock:
+		KindPnpmLock, KindYarnLock, KindGemfileLock, KindNodeVersionHeader:
 		return true
 	}
 	return false
@@ -87,6 +88,9 @@ const (
 	// for something that isn't there.
 	maxGoProbeBytes = 512 << 20
 )
+
+// MaxLanguageManifestBytes is the per-manifest memory ceiling shared with layer walks.
+const MaxLanguageManifestBytes = maxLangManifestBytes
 
 // elfMagic starts every ELF file. Checked before a candidate is buffered: it is
 // the cheapest way to reject the large non-executable data files that share an
@@ -165,6 +169,8 @@ func ClassifyManifest(p string, mode fs.FileMode, size int64) ManifestKind {
 		return KindPyDistInfo
 	case strings.HasSuffix(base, ".gemspec") && path.Base(dir) == "specifications":
 		return KindGemSpec
+	case base == "node_version.h" && path.Base(dir) == "node":
+		return KindNodeVersionHeader
 	case isGoBinaryCandidate(base, mode, size):
 		return KindGoBinary
 	}
@@ -227,7 +233,13 @@ func ParseManifest(kind ManifestKind, p string, data []byte) ([]InstalledPackage
 	case KindGemSpec:
 		packages = gemSpecPackages(p)
 	case KindGoBinary:
-		return goBinaryPackages(p, data), nil
+		packages = goBinaryPackages(p, data)
+		if path.Base(p) == "node" && len(packages) == 0 {
+			packages = nodeBinaryPackages(p, data)
+		}
+		return packages, nil
+	case KindNodeVersionHeader:
+		packages = nodeHeaderPackages(p, data)
 	case KindNpmLock, KindPyRequirements, KindUvLock, KindPoetryLock, KindCargoLock,
 		KindPnpmLock, KindYarnLock, KindGemfileLock:
 		return parseLockfile(kind, p, data)

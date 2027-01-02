@@ -2,6 +2,7 @@ package jobs
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -55,6 +56,7 @@ func (RefreshDistroAdvisoriesArgs) InsertOpts() river.InsertOpts {
 type DistroAdvisoryWorker struct {
 	river.WorkerDefaults[RefreshDistroAdvisoriesArgs]
 	fetcher  DistroAdvisoryFetcher
+	node     NodeAdvisoryFetcher
 	sources  []updateinfo.Source
 	assets   PackageStore
 	findings FindingStore
@@ -76,6 +78,10 @@ type distroPkg struct {
 }
 
 func (w *DistroAdvisoryWorker) Work(ctx context.Context, _ *river.Job[RefreshDistroAdvisoriesArgs]) error {
+	return errors.Join(w.refreshDistros(ctx), w.refreshNode(ctx))
+}
+
+func (w *DistroAdvisoryWorker) refreshDistros(ctx context.Context) error {
 	logger := log.FromContext(ctx)
 	if w.fetcher == nil || len(w.sources) == 0 {
 		logger.Debug().Msg("distro advisories: every feed disabled — skipping refresh")

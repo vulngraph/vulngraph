@@ -327,6 +327,7 @@ type Deps struct {
 	// no sources, means both distro feeds are switched off.
 	DistroAdvisories      DistroAdvisoryFetcher
 	DistroAdvisorySources []updateinfo.Source
+	NodeAdvisories        NodeAdvisoryFetcher
 	// EPSSFetcher + EPSSCache refresh the in-memory EPSS catalog. Nil
 	// disables the feed (worker/periodic not registered).
 	EPSSFetcher EPSSFetcher
@@ -560,7 +561,7 @@ func registerRealWorkers(workers *river.Workers, pool *pgxpool.Pool, deps Deps) 
 		catalogue: deps.BaseImageCatalogue, metrics: deps.Metrics, deletions: depReaders.deletions, reach: deps.BaseImageReach,
 	})
 	river.AddWorker(workers, &MalFeedWorker{querier: deps.MalFeed, assets: deps.Assets, findings: deps.Findings, pool: pool, metrics: deps.Metrics})
-	river.AddWorker(workers, &DistroAdvisoryWorker{fetcher: deps.DistroAdvisories, sources: deps.DistroAdvisorySources, assets: deps.Assets, findings: deps.Findings, departures: depReaders, rekey: rekey})
+	river.AddWorker(workers, &DistroAdvisoryWorker{fetcher: deps.DistroAdvisories, node: deps.NodeAdvisories, sources: deps.DistroAdvisorySources, assets: deps.Assets, findings: deps.Findings, departures: depReaders, rekey: rekey})
 	river.AddWorker(workers, &CorrelateWorker{
 		correlate:     deps.Correlate,
 		assets:        deps.ExposedAssets,

@@ -181,13 +181,15 @@ func TestUnmarshalExtractedRejectsCorruptAndOversized(t *testing.T) {
 }
 
 func TestUnmarshalExtractedRejectsOldSchema(t *testing.T) {
-	var b bytes.Buffer
-	w := gzip.NewWriter(&b)
-	_, err := w.Write([]byte(`{"version":1,"image":{"Base":{"Source":"unknown"},"Executables":{"Complete":true}}}`))
-	require.NoError(t, err)
-	require.NoError(t, w.Close())
-	_, err = UnmarshalExtracted(b.Bytes())
-	require.Error(t, err)
+	for _, version := range []string{"1", "2"} {
+		var b bytes.Buffer
+		w := gzip.NewWriter(&b)
+		_, err := w.Write([]byte(`{"version":` + version + `,"image":{"Base":{"Source":"unknown"},"Executables":{"Complete":true}}}`))
+		require.NoError(t, err)
+		require.NoError(t, w.Close())
+		_, err = UnmarshalExtracted(b.Bytes())
+		require.Error(t, err)
+	}
 }
 
 func TestReferenceDigestMismatchRejectedEvenOnCacheHit(t *testing.T) {

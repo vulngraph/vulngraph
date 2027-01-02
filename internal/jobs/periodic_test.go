@@ -362,6 +362,15 @@ func TestScannerSchedulesSameKindsAsWorker(t *testing.T) {
 			}(),
 		},
 		{
+			name: "all advisory feeds disabled",
+			env:  map[string]string{"INTEL_ALAS_DISABLED": "true", "INTEL_ELSA_DISABLED": "true", "INTEL_NODEJS_DISABLED": "true"},
+			deps: func() Deps {
+				d := withDefaultFeeds(Deps{})
+				d.DistroAdvisories, d.DistroAdvisorySources, d.NodeAdvisories = nil, nil, nil
+				return d
+			}(),
+		},
+		{
 			name: "INTEL_MALFEED_DISABLED alone",
 			env:  map[string]string{"INTEL_MALFEED_DISABLED": "true"},
 			deps: func() Deps { d := withDefaultFeeds(Deps{}); d.MalFeed = nil; return d }(),
@@ -420,6 +429,7 @@ func TestScannerSchedulesSameKindsAsWorker(t *testing.T) {
 func withDefaultFeeds(d Deps) Deps {
 	d.KEVFetcher, d.OSV, d.MalFeed = stubKEV{}, stubOSV{}, stubMalFeed{}
 	d.DistroAdvisories = stubDistroAdvisories{}
+	d.NodeAdvisories = fakeNodeFeed{}
 	d.DistroAdvisorySources = Feeds{ALAS: true, ELSA: true}.DistroAdvisorySources()
 	d.EPSSFetcher, d.EPSSCache = stubEPSSFetcher{}, stubEPSSCache{}
 	d.Intel, d.ImageVuln = &intel.Service{}, stubImageVuln{}

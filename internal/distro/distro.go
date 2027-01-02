@@ -75,6 +75,9 @@ func FamilyOf(ecosystem string) (Family, bool) {
 // the package nodes; CentOS by nothing. A scanner that queries OSV inline must
 // leave them out — OSV reports them unqueried, which fails the whole lookup.
 func MatchedByOSV(ecosystem string) bool {
+	if ecosystem == "Node.js" {
+		return false
+	}
 	f, ok := FamilyOf(ecosystem)
 	return !ok || f.Source == SourceOSV
 }

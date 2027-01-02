@@ -61,6 +61,7 @@ func TestClassifyManifestCoversEveryParser(t *testing.T) {
 		{KindPnpmLock, "app/pnpm-lock.yaml", "packages:\n  example@1.2.3: {}\n", InstalledPackage{Ecosystem: "npm", Name: "example", Version: "1.2.3"}},
 		{KindYarnLock, "app/yarn.lock", "example@^1.0:\n  version \"1.2.3\"\n", InstalledPackage{Ecosystem: "npm", Name: "example", Version: "1.2.3"}},
 		{KindGemfileLock, "app/Gemfile.lock", "GEM\n  specs:\n    example (1.2.3)\n", InstalledPackage{Ecosystem: "RubyGems", Name: "example", Version: "1.2.3"}},
+		{KindNodeVersionHeader, "usr/include/node/node_version.h", "#define NODE_MAJOR_VERSION 1\n#define NODE_MINOR_VERSION 2\n#define NODE_PATCH_VERSION 3\n", InstalledPackage{Ecosystem: "Node.js", Name: "node", Version: "1.2.3"}},
 	}
 
 	covered := map[ManifestKind]bool{}

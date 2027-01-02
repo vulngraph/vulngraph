@@ -142,7 +142,7 @@ func InventoryPackages(ctx context.Context, root fs.FS) Inventory {
 		lang, gap = languagePackages(ctx, root, maxGoProbeBytes)
 	}
 	out = append(out, lang...) // npm/PyPI/RubyGems/Go, at any depth
-	inventory := Inventory{Packages: out, LanguageGap: gap}
+	inventory := Inventory{Packages: dedupeNodeRuntime(out), LanguageGap: gap}
 	if err := errors.Join(dpkgErr, apkErr, chiselErr, rpmErr); err != nil {
 		inventory.OSGap = err.Error()
 	}

@@ -429,6 +429,10 @@ func (w *manifestWalk) parseLanguage(kind pkginventory.ManifestKind, clean strin
 		w.skipOversized(clean, size, true)
 		return nil
 	}
+	if size > pkginventory.MaxLanguageManifestBytes {
+		w.markLanguageGap(fmt.Sprintf("%s is %d bytes, over the %d-byte language manifest cap", clean, size, pkginventory.MaxLanguageManifestBytes))
+		return nil
+	}
 	data, err := io.ReadAll(io.LimitReader(r, size))
 	if err != nil {
 		return fmt.Errorf("read %s: %w", clean, err)

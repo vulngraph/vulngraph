@@ -179,13 +179,21 @@ limits are in [capabilities](capabilities.md).
   mixed/native run passes its recorded checks, but uses swap and does not establish every
   estate size. The graph still rebuilds when the topology digest changes, and non-critical
   bulk relationships have per-type and combined load caps. See
-  [graph loading boundaries](architecture.md#current-state). Measurements are in [`docs/performance/`](https://github.com/vulngraph/vulngraph/tree/main/docs/performance) in the repo.
+  [graph loading boundaries](architecture.md#current-state). Workload definitions and profiles are in [`docs/performance/`](https://github.com/vulngraph/vulngraph/tree/main/docs/performance) in the repo.
   Each staged correlation rule holds its complete context within a 16 MiB budget. Identity policy
   documents are dropped from that context, and the three rules that read them (`can_assume`,
   `iam_effective_permissions`, `secret_access`) page their principals instead, so a large IAM estate
   no longer exceeds it. A rule that still does fails the whole sweep, which publishes nothing and
   names the measured size and the budget in the worker log; blast radius and reach then read
   unmeasured as above until a sweep completes.
+- **Image source-commit matching is bounded.** OSV commit matching needs a valid manifest
+  `org.opencontainers.image.revision` annotation (40- or 64-character hex) or a 40-character hex
+  commit tag, and matches only advisories with OSV `GIT` ranges. It does not establish the source
+  of images without either. CVSS v4.0 vectors are scored using base metrics; threat and environmental
+  metrics do not change the base score. Incomplete or invalid vectors are not scored.
+- **Image extraction caching is bounded.** Only complete verified extractions are cached by image
+  digest and extraction fingerprint. An incomplete extraction or cache miss is read again; advisory
+  queries still run on cache hits.
 - **A VM package with no source name is matched by its binary name.** SSM Inventory and GCP OS
   Config report Debian and Ubuntu packages without their source package, so OSV is asked by the
   binary's name. An advisory is kept for such a package only when the distribution's record lists

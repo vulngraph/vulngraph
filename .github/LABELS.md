@@ -76,7 +76,7 @@ add them during triage, then remove `needs-triage`.
 | Label | Meaning |
 | ----- | ------- |
 | `needs-triage` | Not yet triaged by a maintainer |
-| `needs-spec` | Requires a spec (`docs/specs/`) before implementation |
+| `needs-spec` | Requires a design proposal before implementation |
 | `good first issue` | Small, well-scoped, mentor-friendly task |
 | `help wanted` | Maintainers would welcome a contribution |
 | `question` | More information is needed |

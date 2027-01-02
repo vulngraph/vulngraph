@@ -104,10 +104,15 @@ Back in the form:
 | `member_role_name` | `GraphReadOnly` unless you changed it |
 | `region` | home region for the children (default `us-east-1`) |
 | `regions` | optional: limit the regional sweep, comma-separated |
+| `discover_eks` | optional, `true` enables EKS child connector discovery; default `false` |
+| `eks_endpoint_allow_cidrs` | optional comma-separated CIDR prefixes for reachable private EKS API endpoints |
 | `include_ous`, `exclude_ous`, `include_accounts`, `exclude_accounts` | optional scope filters (comma-separated ids). Excludes win; with any include set, an account must match one. OU filters match nested OUs. |
 | `hub_auth` | leave empty for graph's own identity. `access_key` plus `aws_access_key_id` / `aws_secret_access_key` stores a key once, on this connector only. |
 | `hub_role_arn` | only with `TrustType=principal`: the `HubRoleArn` output. Graph assumes it first, from its own identity or the stored key. Required with `hub_auth=access_key`; leave empty for `eks-pod-identity` and `irsa`, where graph already runs as the hub. |
 | `execute_role_name` | optional, see [Approve & run](#approve--run-optional) |
+
+See [Automatic EKS discovery](connecting.md#automatic-eks-discovery) for access and network prerequisites
+and how organization settings pass to account connectors.
 
 Then click **Test connection** on the new connector. It checks, in order:
 

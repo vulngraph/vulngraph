@@ -70,7 +70,8 @@ Collectors cover AWS most deeply, with narrower GCP, Azure, GitHub and Kubernete
 plus Okta and Google Workspace identity and Oracle Cloud and Cloudflare inventory
 connectors. Sync combines periodic full reconciliation with optional event freshness: GitHub
 webhooks, [signed change notifications](connector-change-events.md) that request a connector
-sync, and a queue of EC2 security-group rule changes that refreshes one group. Every sync collects and re-stamps every asset; a content-hash
+sync, and a queue of EC2 security-group rule changes that refreshes one group. Large connectors such as AWS can
+split a sync into per-region and global-scope jobs rather than collecting every asset in one pass. Syncs collect and re-stamp assets; a content-hash
 diff skips re-checking and re-enriching the ones that did not change.
 
 Every per-field change is written to an append-only `graph.asset_change_log`
@@ -257,7 +258,7 @@ per-source score breakdown. It backs both the finding-detail UI and the MCP
 | Capability | State |
 |---|---|
 | Collection, drift, change log | Live |
-| Correlation, computed exposure, BFS risk | Live; production correlation uses [bounded source replay and streamed output](specs/bounded-correlation.md), replacing the former 600,000-relevant-asset refusal |
+| Correlation, computed exposure, BFS risk | Live; production correlation uses bounded source replay and streamed output, replacing the former 600,000-relevant-asset refusal |
 | Enrich → reason → govern → audit | Live |
 | Confidence from human verdicts | Live |
 | MCP with scoped keys | Live |

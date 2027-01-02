@@ -13,7 +13,7 @@ not what the other packages do with the data they are handed.
 
 ## Create the key
 
-An admin creates an API key with the `runtime_events` scope (API keys page, or `POST /api/keys` with
+An admin creates an API key with the `runtime_events` scope (**Settings → Access → API Keys**, or `POST /api/keys` with
 `{"name": "falco-prod", "scopes": "runtime_events"}`).
 The key can post events for clusters and read nothing: it is refused on every other route,
 including the two read routes below. It stops working when its owner is no longer an admin. Use one

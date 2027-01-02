@@ -200,7 +200,7 @@ scanner, or provide cluster-wide admission. Existing single graph-owner deployme
 constraints still apply. It does not silently shrink inventory coverage, truncate
 relationships, accelerate periodic schedules or convert partial work into success.
 
-Measurements are in [`docs/performance/`](https://github.com/vulngraph/vulngraph/tree/main/docs/performance) in the repo.
+Workload definitions and profiles are in [`docs/performance/`](https://github.com/vulngraph/vulngraph/tree/main/docs/performance) in the repo.
 
 ## River admission and rescue
 

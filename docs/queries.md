@@ -4,7 +4,9 @@ The Graph page offers Cypher investigations and point-and-click presets. Six run
 the **Quick starts** row (CanAssume chains, high-risk exposed assets, internet to escalation target,
 security groups open to 0.0.0.0/0, and, with a Kubernetes connector, exposed Kubernetes workloads and the
 full supply chain attack path);
-the rest are under **Browse all queries**. Or paste a Cypher example into an MCP client's `run_cypher` tool.
+the rest are under **Browse all 79 queries**. The library search matches all keywords across query names,
+descriptions, categories, IDs and Cypher. Global **⌘K** / **Ctrl+K** search also finds queries.
+Or paste a Cypher example into an MCP client's `run_cypher` tool.
 They are read-only and run against the graph Vulngraph builds from your connectors. The queryable
 node labels are `Asset`, `IamRole`, `Repo`, `K8sWorkload`, `` `Group` ``, `PermissionSet`, `DataClass`
 and `CloudAccount`; [`architecture.md`](architecture.md) describes the graph.
@@ -133,7 +135,7 @@ fetch and its execution inside one `run:` step, head refs passed through
 `env:`, and workflow files on non-default branches.
 The parser recognizes `actions/create-github-app-token`, not arbitrary scripts
 that mint tokens. [Connector permissions](iam/identity-and-code-connectors.md#github-app)
-and the [visibility spec](specs/github-app-workflow-visibility.md) explain coverage.
+and the [GitHub access guide](guides/github-access.md) explain coverage.
 
 **Vulnerable Actions are a separate gap.** Vulngraph flags unpinned Actions (`github-workflow-unpinned-action`), but has no general third-party Action version/advisory matcher. Imported GitHub code-scanning alerts can include workflow issues if another tool reports them, and Vulngraph's own CI use of zizmor does not scan customer workflows. A mutable tag, unsafe trigger, and advisory-confirmed vulnerable Action are different findings; these examples do not relabel one as another.
 

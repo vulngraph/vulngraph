@@ -9,23 +9,24 @@ Pre-1.0, one maintainer, built with AI coding assistance, used internally before
 ## Start here
 
 - [README](https://github.com/vulngraph/vulngraph/blob/main/README.md): what it is, the quickstart and a short tour
-- [Evaluating Vulngraph](https://github.com/vulngraph/vulngraph/blob/main/docs/evaluating.md): what access it needs, how to try it safely, where to check each claim
-- [Getting started](https://github.com/vulngraph/vulngraph/blob/main/docs/getting-started.md): run it locally, load the demo, connect a cloud, production
-- [Connecting your accounts](https://github.com/vulngraph/vulngraph/blob/main/docs/connecting.md): per-provider setup for AWS, GCP, Azure, Oracle Cloud, Cloudflare, GitHub, Okta, Google Workspace, Kubernetes
-- [Examples](https://github.com/vulngraph/vulngraph/blob/main/docs/examples.md): screenshots and recordings from the bundled demo account
+- [Getting started](https://docs.vulngraph.ai/getting-started/): run it locally, load the demo, connect a cloud, production
+- [Connecting your accounts](https://docs.vulngraph.ai/connecting/): per-provider setup for AWS, GCP, Azure, Oracle Cloud, Cloudflare, GitHub, Okta, Google Workspace, Kubernetes
+- [Examples](https://docs.vulngraph.ai/examples/): screenshots and recordings from the bundled demo account
 - [Roadmap](https://github.com/vulngraph/vulngraph/blob/main/ROADMAP.md): direction, not promises; what is next, later and not planned
-- [FAQ](https://github.com/vulngraph/vulngraph/blob/main/docs/faq.md): write access, LLMs, egress, freshness, what it is not
+- [FAQ](https://docs.vulngraph.ai/faq/): write access, LLMs, egress, freshness, what it is not
 
 ## Reference
 
-- [Capabilities](https://github.com/vulngraph/vulngraph/blob/main/docs/capabilities.md): what each part does, with its limits
-- [Known limitations](https://github.com/vulngraph/vulngraph/blob/main/docs/known-limitations.md)
-- [Threat model](https://github.com/vulngraph/vulngraph/blob/main/docs/threat-model.md): assets, trust boundaries, threats by boundary and what is not defended
-- [Security hardening](https://github.com/vulngraph/vulngraph/blob/main/docs/security-hardening.md): credential isolation, audit trail, approvals
-- [Query cookbook](https://github.com/vulngraph/vulngraph/blob/main/docs/queries.md): 70 Cypher queries, most of them from the Graph page's 78 examples
-- [Graph schema](https://github.com/vulngraph/vulngraph/blob/main/docs/graph-schema.md): every node label, property and relationship, the Cypher rules and the worked examples (generated from the registry)
-- [Configuration](https://github.com/vulngraph/vulngraph/blob/main/docs/configuration.md): every setting and every outbound connection
-- [Architecture](https://github.com/vulngraph/vulngraph/blob/main/docs/architecture.md)
+- [Capabilities](https://docs.vulngraph.ai/capabilities/): what each part does, with its limits
+- [Known limitations](https://docs.vulngraph.ai/known-limitations/)
+- [Threat model](https://docs.vulngraph.ai/threat-model/): assets, trust boundaries, threats by boundary and what is not defended
+- [Security hardening](https://docs.vulngraph.ai/security-hardening/): credential isolation, audit trail, approvals
+- [Query cookbook](https://docs.vulngraph.ai/queries/): 72 Cypher queries, most of them from the Graph page's 79 examples
+- [Graph schema](https://docs.vulngraph.ai/graph-schema/): every node label, property and relationship, the Cypher rules and the worked examples (generated from the registry)
+- [Configuration](https://docs.vulngraph.ai/configuration/): every setting and every outbound connection
+- [Architecture](https://docs.vulngraph.ai/architecture/)
+- [Agent access (MCP)](https://docs.vulngraph.ai/agent-access/)
+- [Security context primitives](https://docs.vulngraph.ai/context-primitives-spec/)
 
 ## Optional
 

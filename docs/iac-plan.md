@@ -12,7 +12,7 @@ log records counts only (resources judged, findings, checks settled and unknown)
 
 ## Create the key
 
-An admin creates an API key with the `iac` scope (API keys page, or `POST /api/keys` with
+An admin creates an API key with the `iac` scope (**Settings → Access → API Keys**, or `POST /api/keys` with
 `{"name": "ci-terraform", "scopes": "iac"}`). The key can submit plans and read nothing: it is
 refused on every other route. It stops working when its owner is no longer an admin. Use one key per
 pipeline and a short expiry ([API keys](security-hardening.md#api-keys)).

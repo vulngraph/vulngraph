@@ -23,8 +23,7 @@ contributor base grows.
   CI is the only check besides the author. Weigh that when you decide what
   access to give a deployment.
 - Larger changes (features, connectors, data model, API contract) start with
-  an ADR ([`docs/adr/`](docs/adr/README.md)) or a spec
-  ([`docs/specs/`](docs/specs/README.md)); discussion happens in that PR.
+  an ADR ([`docs/adr/`](docs/adr/README.md)) or a design proposal; discussion happens in that PR.
 - We aim for lazy consensus: if no maintainer objects within a reasonable
   review window, the proposal proceeds. Disagreements are resolved by
   discussion first, then by the lead maintainer.

@@ -17,8 +17,6 @@ not published. The ADRs in [`docs/adr/`](docs/adr/README.md) are the record of
 why things are the way they are. [Find the decision for your change](docs/adr/README.md#find-the-decision-for-your-change) for scoring, graph publication, remediation or scanning.
 
 The aggregate `CI required` result is the intended required merge check.
-See [PR security checks](docs/pr-security-checks.md) for the separate repository
-settings needed to enforce it.
 
 ## What CI runs, and when
 
@@ -49,8 +47,8 @@ locally when changing storage, graph or jobs.
   graph capability, or a change to the data model, API contract or a
   cross-cutting convention, gets a short write-up before the implementation
   PR: an ADR in [`docs/adr/`](docs/adr/README.md) for a durable decision, or a
-  spec from [`docs/specs/TEMPLATE.md`](docs/specs/TEMPLATE.md) when the design
-  needs working out. Bug fixes, small refactors and dependency bumps don't.
+  design proposal when the design needs working out. Bug fixes, small refactors
+  and dependency bumps don't.
 - **Small, focused PRs.** One logical change per PR.
 
 ## Engineering standards in brief
@@ -242,9 +240,8 @@ back and verify the guard fails. Shared-runner wall-clock timing is informationa
 Record source, fixture, schema/dependencies, hardware/limits and raw artifacts.
 Mark affected prior evidence stale when those inputs materially change. Heavy
 native, aged and mixed-load scenarios belong in scheduled or release validation;
-short PR fixtures never substitute for them. See the
-[performance worklist](docs/performance-assurance.md) and
-[fixed profiles](docs/performance/README.md).
+short PR fixtures never substitute for them. Fixed profiles are in
+[`docs/performance/profiles.json`](docs/performance/profiles.json).
 
 ## Finding something to work on
 

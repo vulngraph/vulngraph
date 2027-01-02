@@ -7,7 +7,7 @@ return one bounded context per asset in a single call.
 
 Read-only. Any authenticated role may call it, including an API key with
 `read` scope (the MCP endpoint is `POST /api/mcp`, authenticated like every
-other tool).
+other tool). Credentials limited by `allowed_accounts` cannot call `get_alert_context`.
 
 ## Identifiers and resolution
 

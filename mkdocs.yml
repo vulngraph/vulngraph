@@ -10,6 +10,10 @@ site_dir: .site
 exclude_docs: |
   COVERAGE.md
   overrides/
+  adr/
+  performance/
+  graph-engine-parity.md
+  invariants.md
 theme:
   name: material
   custom_dir: docs/overrides
@@ -69,11 +73,7 @@ validation:
 nav:
   - Overview:
       - Documentation: README.md
-      - Product security: use-cases/product-security.md
-      - Cloud security: use-cases/cloud-security.md
-      - Detection and response: use-cases/detection-response.md
       - Product examples: examples.md
-      - Evaluate Vulngraph: evaluating.md
       - Capabilities: capabilities.md
       - Known limitations: known-limitations.md
       - FAQ: faq.md
@@ -81,7 +81,6 @@ nav:
       - Install and run: getting-started.md
       - Choosing a deployment: deployment-options.md
       - Self-hosting: self-hosting.md
-      - Demo environment: demo.md
       - Connect your environment: connecting.md
       - Refresh on change: connector-change-events.md
       - AWS organization onboarding: onboarding-aws-org.md
@@ -110,9 +109,3 @@ nav:
   - Develop:
       - Architecture: architecture.md
       - Connector SDK: connector-sdk.md
-      - Architecture decisions: adr/README.md
-      - Graph engine regression suite: graph-engine-parity.md
-      - Invariant suite: invariants.md
-      - Feature specifications: specs/README.md
-      - Documentation publishing: documentation-site.md
-      - Full documentation index: reference.md

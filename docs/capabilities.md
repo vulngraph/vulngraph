@@ -36,6 +36,8 @@ registry weight per hop, at most 4 hops and 20 nodes per walk, adding at most 30
 
 ### Sync coverage and connector health
 
+AWS and AWS organization connectors can opt in to `discover_eks` (off by default). Discovered EKS clusters get remote Kubernetes child connectors that reference the parent AWS connector rather than storing a copy of its credentials. Private endpoints need allowed CIDRs, network access and EKS access. A complete cluster listing can disable a child for a disappeared cluster; an incomplete listing cannot. [Setup](connecting.md#automatic-eks-discovery)
+
 AWS syncs split into per-region and global scope jobs (up to six in flight per connector under a 45-minute run budget; [ADR 117](adr/117-per-scope-sync.md)), reading least-recently-read scopes first so an account too large for one run advances across successive syncs. IAM roles come from the paginated `GetAccountAuthorizationDetails` listing rather than per-role calls. Each region is probed first: a region whose endpoints the collector's network cannot reach is skipped in about 25 seconds and reported unread with the cause, rather than holding the budget. Large GitHub installations similarly split into 50-repository batches; a sync cut by its budget keeps what it read, reads least-recently-read repositories first next time, and is partial, not an error. Nothing a partial sync did not read is retired or closed for its absence.
 
 A partial sync names what it did not read, where and why, in the connector's note, for example
@@ -267,6 +269,9 @@ Detection is action-based: a technique fires when its actions are allowed on any
 `iam:PassRole` on one harmless role counts the same as on `*` (the matched scopes are kept on the
 result for triage), and an AWS Deny with a Condition is ignored. Expect raw path counts to
 over-report; broad techniques such as `aws-privesc-15` (any `sts:AssumeRole`) are the noisiest.
+
+GitHub Actions OIDC trust on AWS IAM roles is evaluated by four checks: `aws-iam-github-oidc-unscoped-subject`, `aws-iam-github-oidc-wildcard-repo`, `aws-iam-github-oidc-wildcard-ref` and `aws-iam-github-oidc-missing-aud`. Workflow enrichment uses graph evidence of privileged cloud identities and write-capable App tokens; public non-fork exploitable workflow paths can be `must_fix`, while private paths with privileged targets are elevated. Fork metadata prevents promoting an untrusted fork without a privileged target; trust-policy-backed paths can still count. Missing target or repository evidence remains unmeasured. Workflow and token-scope ownership can use the parent repository's path-matched `CODEOWNERS`. [GitHub investigation](guides/github-access.md#check-github-oidc-trust-in-aws)
+
 Approximate AWS grants (including unevaluated conditions and unresolved policy variables) cannot establish
 unrestricted admin authority for severity reduction. An explicit deny also prevents that
 reduction, even when the engine cannot determine exactly how much authority it removes.
@@ -448,7 +453,7 @@ a package is in the SBOM; `runs_package` means it is running on a workload. Cont
 pulled and scanned for their OS and language packages (`IMAGE_SCAN_DISABLED` turns that off). A VM
 with no SSM or OS Config inventory can get one from its disk (below).
 
-Images with a valid OCI manifest `org.opencontainers.image.revision` annotation or a full 40-character commit SHA tag are also matched against OSV `GIT` commit advisories, including advisories scored with CVSS v4.0. The resulting `image_commit` findings are scored and classified using the image's running workloads.
+Images with a valid OCI manifest or index `org.opencontainers.image.revision` annotation or a full 40-character commit SHA tag are also matched against OSV `GIT` commit advisories; inherited config labels do not establish the application revision. FIRST CVSS v4.0 base scores are evaluated for advisories carrying a v4 vector. The resulting `image_commit` findings are scored and classified using the image's running workloads. Complete, verified image extractions can be cached by digest and extraction fingerprint; subsequent advisory scans still query the advisory source.
 
 ### Tracing a package to its image and repository
 
@@ -589,8 +594,8 @@ go test -tags=integration ./internal/jobs/ -run 'DiskScanImageEndToEnd_Postgres'
 
 Each finding is enriched into a 0–100 contextual score from blast radius,
 KEV/EPSS and graph signals. Findings also get a structural "safe to fix" class and an
-evidence-backed "must fix" class (internet-reachable attack path, exploitability, blast radius;
-or a non-test-mode credential leaked in a public repository). Vulngraph does not test leaked keys
+evidence-backed "must fix" class (including internet-reachable exploitable paths, active compromise,
+privileged CI-to-cloud paths and non-test-mode credentials leaked in public repositories). Vulngraph does not test leaked keys
 itself: a key is called live only when GitHub's secret-scanning validity check reports it
 `active`; with no verdict the reason says "validity unknown", and the key is still treated as
 urgent rather than safe.
@@ -635,7 +640,7 @@ never hidden behind a pre-filtered tab; All is also the default when Urgent is e
 
 | Class | Shown as | Means |
 |---|---|---|
-| `must_fix` | Urgent | An internet-reachable attack path that is exploitable (known-exploited, an active threat or a proven privilege escalation) with a blast radius of 5 or more on a resource that still exists; an observed active compromise (GuardDuty credential exfiltration, malware, crypto mining or another critical threat detection) whatever its reach; or a non-test credential leaked in a public repository that GitHub has not reported revoked. |
+| `must_fix` | Urgent | An internet-reachable attack path that is exploitable (known-exploited, an active threat or a proven privilege escalation) with a blast radius of 5 or more on a resource that still exists; an observed active compromise; a non-test credential leaked in a public repository that GitHub has not reported revoked; an exploitable public non-fork workflow with a privileged credential path; or unscoped GitHub OIDC trust on a privileged role or with measured broad blast radius. |
 | `elevated` | Elevated | High-signal, but not every condition is known to hold. A known-exploited package whose deployment is unresolved is `elevated` with the unknown named, never blank. |
 | `unproven` | Unproven | A privilege-escalation path whose escalation was not measured (an assume chain whose target's privilege or trust was not read). Ranked below `elevated`, never promoted on reach or blast radius; only a known-exploited CVE or an active threat lifts it. Not a verdict that there is no escalation. |
 | `contained` | Contained | A measured absence of internet reach, or a leaked credential known not to work (a test-mode key, or one GitHub reports inactive). Reach needs positive evidence: a full exposure sweep within the 48-hour edge freshness window and no exposure claim in the resource's own metadata that no edge draws. The graph serves "not reached" only while the sweep behind its build is inside that window. A vulnerable package also needs runtime proof (below). Without that evidence the reach is unknown, never contained. |
@@ -794,6 +799,10 @@ name/tag heuristic. Content is not scanned.
 
 ## Reasoning and governance
 
+In **Settings → Knowledge & Skills**, Estate Context shows connector environment declarations, finding ownership, Kubernetes coverage and declared claims, with unread or truncated sources marked. Finding detail's **Action Plan** brings together available fix location, remediation guidance and controls to suppress, resolve, verify live, ask AI or open the graph. **Decisions** opens on the risk-ranked Approval Queue, with triage filters and an Ask AI action.
+
+The optional AI Chat panel offers Normal, Wide and Expanded widths and a drag handle. Tool calls stream `tool_start` and `tool_done` events, shown in a collapsible “Checked N sources” trail. Chat can read `get_review_queue`, `get_finding_belief`, `list_notes`, `search_knowledge` and `list_drift_events`. It can draft **Suppress Finding**, **Accept Risk Verdict** or **Compliance Exception** cards; a signed-in admin must confirm the action. Markdown supports tables, blockquotes and copyable code blocks; chat also has bottom-pin scrolling, Retry and a thread context chip. `⌘K` opens the command palette with Ask Vulngraph AI and built-in Cypher queries; `j`/`k`, Enter and Esc navigate Findings and Assets lists. Graph Explorer has multi-word keyword search for its built-in query library, and sidebar routes preload on hover or focus.
+
 For higher-scoring findings, the respond worker asks an LLM
 (any supported provider: the Anthropic API or an OpenAI-compatible server, hosted or local; see
 [`docs/llm-providers.md`](llm-providers.md))
@@ -873,6 +882,8 @@ and a person approves it on a consent page, choosing its role and limits
 ([connect a client with OAuth](agent-access.md#connect-a-client-with-oauth)). API keys and workload
 identity tokens work too.
 
+MCP clients can request `?profile=full` (default), `?profile=context` or `?profile=triage`; a profile narrows tools, never expands credential permissions. The five [security context primitives](context-primitives-spec.md) are `get_context_bundle`, `trace_paths`, `check_assertions`, `diff_scope` and `get_context_coverage`. Assertions can target an account directly; compact coverage output reports source gaps and limits. MCP lookup identifiers and check IDs round-trip escaped untrusted markers.
+
 Agents can also propose a fix instead of running it: a person approves, denies or asks for changes,
 other agents can give second opinions, and the proposing agent carries out an approved fix once
 through the executor, on AWS in a session limited to that one action and resource. People hand
@@ -933,6 +944,8 @@ findings.
   says so, and a disk not walked reads as unknown ([ADR 096](adr/096-opt-in-vm-disk-scanning.md)).
 
 ## Observability
+
+Native ClickHouse connections use LZ4 compression by default. A bounded, account-scope-isolated singleflight TTL read cache serves `GET /api/compliance`, `GET /api/compliance/frameworks`, `GET /api/findings/clusters` and `GET /api/cost/opportunities`; errors are not cached and relevant writes invalidate entries. `/api/queue` and `/api/queue/summary` do not use this TTL cache. Requests with `Cache-Control: no-cache` or `no-store` bypass it.
 
 Off by default: Prometheus `/metrics` (`METRICS_PORT`) and OpenTelemetry
 tracing (`OTEL_EXPORTER_OTLP_ENDPOINT`).

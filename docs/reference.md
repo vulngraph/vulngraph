@@ -37,6 +37,7 @@ To understand the code, start here, in this order:
   Kubernetes, Oracle Cloud and Cloudflare, including workload identity.
 - [`connector-change-events.md`](connector-change-events.md) — refresh a connector from signed provider
   change notifications.
+- [`context-primitives-spec.md`](context-primitives-spec.md) — the five MCP security context primitives, tool profiles and evidence contract.
 - [`iac-plan.md`](iac-plan.md) — send a Terraform plan from CI and fail the build on posture findings
 - [`runtime-events.md`](runtime-events.md) — send Falco, Tetragon, Sysdig Secure
   or GuardDuty EKS runtime events to Vulngraph and see them on the workload they

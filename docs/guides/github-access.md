@@ -30,3 +30,18 @@ Connect GitHub with read access to the repositories you intend to cover. Reposit
 In **Inventory**, select `github_app_installation`. Inspect the returned metadata for `app_relationship`, `permissions` and `permissions_current`. Prioritize third-party installations with write or admin permission on deployment repositories. An unknown owner or permission state needs verification in GitHub.
 
 For a finding, review the workflow file. Check which event can start the job, whether it executes outsider-controlled input, which App credential it references, and the installation’s effective repository access. Use that evidence to decide whether to narrow an installation, isolate the credential in a trusted job, or remove unused access. Verify changes in GitHub, sync again, and inspect the resulting path. [Checks and evidence requirements](../queries.md#github-apps-and-workflows)
+
+The workflow parser recognises `actions/create-github-app-token` and the third-party actions `tibdex/github-app-token`, `peter-murray/workflow-application-token-action`, and `getsentry/action-github-app-token`. Their declarations describe potential access, not observed token use. Workflow and App-token-scope ownership can resolve from the parent repository's path-matched `CODEOWNERS`.
+
+## Check GitHub OIDC trust in AWS
+
+The AWS connector evaluates GitHub Actions OIDC trust on IAM roles. The checks report:
+
+| Check ID | Condition |
+|---|---|
+| `aws-iam-github-oidc-unscoped-subject` | Subject is not scoped |
+| `aws-iam-github-oidc-wildcard-repo` | Subject permits a repository wildcard |
+| `aws-iam-github-oidc-wildcard-ref` | Subject permits any repository ref |
+| `aws-iam-github-oidc-missing-aud` | Audience is not pinned |
+
+Workflow scoring considers graph edges to privileged cloud identities or write-capable App tokens. A public non-fork workflow with an exploitable flaw and a privileged credential path can be `must_fix`; private workflow paths with privileged targets are elevated rather than paged. The collector records repository `is_fork` and workflow `source_is_fork`; a fork without a privileged target is not promoted by this workflow rule, but a trust-policy-backed privileged path can still matter. Missing peer or repository evidence remains unmeasured. Review the trust policy and graph evidence; a declared path is not proof of execution.

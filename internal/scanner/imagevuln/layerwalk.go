@@ -353,11 +353,9 @@ func (w *manifestWalk) noteUnreadHardlink(clean, target string) {
 	}
 }
 
-// languageKind reports whether a manifest kind describes language packages:
-// the self-describing kinds, plus the root lockfiles, which are not parsed in
-// the stream but say nothing about the OS either.
+// languageKind reports whether a manifest kind describes language packages.
 func languageKind(k pkginventory.ManifestKind) bool {
-	return k.IsLanguage() || k == pkginventory.KindNpmLock || k == pkginventory.KindPyRequirements
+	return k.IsLanguage()
 }
 
 // whiteoutPrefix and opaqueWhiteout are the OCI layer tombstone conventions.

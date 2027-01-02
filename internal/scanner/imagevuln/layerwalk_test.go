@@ -117,6 +117,23 @@ func imageOf(t *testing.T, layers ...v1.Layer) v1.Image {
 	return img
 }
 
+func TestLayerWalkNestedLockfiles(t *testing.T) {
+	layer := layerOf(t, 0,
+		reg("app/package-lock.json", 0o644, `{"packages":{"node_modules/alpha":{"version":"1.0.0"}}}`),
+		reg("app/requirements.txt", 0o644, "beta==2.0.0\n"),
+		reg("app/uv.lock", 0o644, "[[package]]\nname = \"gamma\"\nversion = \"3.0.0\"\n"),
+		reg("app/node_modules/x/uv.lock", 0o644, "[[package]]\nname = \"ignored\"\nversion = \"1.0.0\"\n"),
+	)
+	w, err := (RegistryImageSource{}).readManifests(imageOf(t, layer))
+	require.NoError(t, err)
+	require.Empty(t, w.languageGap)
+	require.ElementsMatch(t, []pkginventory.InstalledPackage{
+		{Ecosystem: "npm", Name: "alpha", Version: "1.0.0", Source: "app/package-lock.json"},
+		{Ecosystem: "PyPI", Name: "beta", Version: "2.0.0", Source: "app/requirements.txt"},
+		{Ecosystem: "PyPI", Name: "gamma", Version: "3.0.0", Source: "app/uv.lock"},
+	}, w.packages)
+}
+
 // A layer that breaks mid-stream stops the walk and SAYS so. It used to return
 // what it had read as if the image were whole — and because layers are read
 // newest-first, the layer lost was the base, carrying os-release and the OS

@@ -14,7 +14,6 @@ package pkginventory
 import (
 	"bufio"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -525,72 +524,23 @@ func apkPackages(root fs.FS, ecosystem string) ([]InstalledPackage, error) {
 	return out, nil
 }
 
-// nodePackages parses a package-lock.json for npm dependencies (v2/v3 lockfile
-// "packages" map). Malformed JSON is an unread language inventory.
+// nodePackages reads the root package lock, also reachable through the streaming parser.
 func nodePackages(root fs.FS) ([]InstalledPackage, error) {
-	data, err := fs.ReadFile(root, nodeLockPath)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("read %s: %w", nodeLockPath, err)
-	}
-	var lock struct {
-		Packages map[string]struct {
-			Version string `json:"version"`
-		} `json:"packages"`
-	}
-	if err := json.Unmarshal(data, &lock); err != nil {
-		return nil, fmt.Errorf("parse %s: %w", nodeLockPath, err)
-	}
-	if lock.Packages == nil {
-		return nil, fmt.Errorf("parse %s: missing packages", nodeLockPath)
-	}
-	var out []InstalledPackage
-	for path, p := range lock.Packages {
-		if path == "" || p.Version == "" {
-			continue // "" is the root project entry
-		}
-		name := path
-		if i := strings.LastIndex(path, "node_modules/"); i >= 0 {
-			name = path[i+len("node_modules/"):]
-		}
-		out = append(out, InstalledPackage{
-			Ecosystem: "npm", Name: name, Version: p.Version, Source: nodeLockPath,
-		})
-	}
-	return out, nil
+	return fixedLanguagePackages(root, nodeLockPath, KindNpmLock)
 }
 
-// pythonPackages parses requirements.txt pinned dependencies (name==version).
+// pythonPackages reads the root requirements file.
 func pythonPackages(root fs.FS) ([]InstalledPackage, error) {
-	f, err := root.Open(pyRequirementsPath)
+	return fixedLanguagePackages(root, pyRequirementsPath, KindPyRequirements)
+}
+
+func fixedLanguagePackages(root fs.FS, p string, kind ManifestKind) ([]InstalledPackage, error) {
+	data, err := readCapped(root, p, kind)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("read %s: %w", pyRequirementsPath, err)
+		return nil, fmt.Errorf("read %s: %w", p, err)
 	}
-	defer func() { _ = f.Close() }()
-
-	var out []InstalledPackage
-	sc := bufio.NewScanner(f)
-	for sc.Scan() {
-		line := strings.TrimSpace(sc.Text())
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		name, version, ok := strings.Cut(line, "==")
-		if !ok {
-			continue
-		}
-		out = append(out, InstalledPackage{
-			Ecosystem: "PyPI", Name: strings.TrimSpace(name),
-			Version: strings.TrimSpace(version), Source: pyRequirementsPath,
-		})
-	}
-	if err := sc.Err(); err != nil {
-		return out, fmt.Errorf("read %s: %w", pyRequirementsPath, err)
-	}
-	return out, nil
+	return ParseManifest(kind, p, data)
 }

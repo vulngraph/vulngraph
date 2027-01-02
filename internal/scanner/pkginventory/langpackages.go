@@ -39,12 +39,18 @@ const (
 	KindApkInstalled
 	KindRpmDB          // an rpm database, or its SQLite write-ahead log; see rpmPackages
 	KindChiselManifest // Ubuntu Chiseled; see chiselPackages
+	// Language kinds — self-describing; see ParseManifest.
 	KindNpmLock
 	KindPyRequirements
-	// Language kinds — self-describing; see ParseManifest.
 	KindNpmInstalled
 	KindPyDistInfo
 	KindGemSpec
+	KindUvLock
+	KindPoetryLock
+	KindCargoLock
+	KindPnpmLock
+	KindYarnLock
+	KindGemfileLock
 	KindGoBinary
 )
 
@@ -52,7 +58,9 @@ const (
 // alone. Everything else needs the filesystem and is InventoryPackages' job.
 func (k ManifestKind) IsLanguage() bool {
 	switch k {
-	case KindNpmInstalled, KindPyDistInfo, KindGemSpec, KindGoBinary:
+	case KindNpmInstalled, KindPyDistInfo, KindGemSpec, KindGoBinary,
+		KindNpmLock, KindPyRequirements, KindUvLock, KindPoetryLock, KindCargoLock,
+		KindPnpmLock, KindYarnLock, KindGemfileLock:
 		return true
 	}
 	return false
@@ -119,10 +127,6 @@ func ClassifyManifest(p string, mode fs.FileMode, size int64) ManifestKind {
 		return KindApkInstalled
 	case chiselManifestPath:
 		return KindChiselManifest
-	case nodeLockPath:
-		return KindNpmLock
-	case pyRequirementsPath:
-		return KindPyRequirements
 	}
 
 	if slices.Contains(rpmDBPaths, p) || isRPMWAL(p) {
@@ -130,6 +134,26 @@ func ClassifyManifest(p string, mode fs.FileMode, size int64) ManifestKind {
 	}
 
 	base, dir := path.Base(p), path.Dir(p)
+	if !hasPathComponent(dir, "node_modules") && !hasPathComponent(dir, ".git") {
+		switch base {
+		case nodeLockPath:
+			return KindNpmLock
+		case pyRequirementsPath:
+			return KindPyRequirements
+		case "uv.lock":
+			return KindUvLock
+		case "poetry.lock":
+			return KindPoetryLock
+		case "Cargo.lock":
+			return KindCargoLock
+		case "pnpm-lock.yaml":
+			return KindPnpmLock
+		case "yarn.lock":
+			return KindYarnLock
+		case "Gemfile.lock":
+			return KindGemfileLock
+		}
+	}
 	switch {
 	case dir == dpkgStatusDir && !strings.HasSuffix(base, ".md5sums"):
 		return KindDpkgStatusD
@@ -145,6 +169,15 @@ func ClassifyManifest(p string, mode fs.FileMode, size int64) ManifestKind {
 		return KindGoBinary
 	}
 	return KindNone
+}
+
+func hasPathComponent(p, component string) bool {
+	for _, part := range strings.Split(p, "/") {
+		if part == component {
+			return true
+		}
+	}
+	return false
 }
 
 // inNodeModules reports whether dir is an installed npm package's directory:
@@ -195,6 +228,9 @@ func ParseManifest(kind ManifestKind, p string, data []byte) ([]InstalledPackage
 		packages = gemSpecPackages(p)
 	case KindGoBinary:
 		return goBinaryPackages(p, data), nil
+	case KindNpmLock, KindPyRequirements, KindUvLock, KindPoetryLock, KindCargoLock,
+		KindPnpmLock, KindYarnLock, KindGemfileLock:
+		return parseLockfile(kind, p, data)
 	default:
 		return nil, nil
 	}
@@ -243,6 +279,9 @@ func languagePackages(ctx context.Context, root fs.FS, goBudget int64) (pkgs []I
 			return nil
 		}
 		kind := ClassifyManifest(p, info.Mode(), info.Size())
+		if p == nodeLockPath || p == pyRequirementsPath {
+			return nil // fixed-path parsers above already read these
+		}
 		if !kind.IsLanguage() {
 			return nil
 		}
@@ -299,7 +338,14 @@ func readCapped(root fs.FS, p string, kind ManifestKind) ([]byte, error) {
 	defer func() { _ = f.Close() }()
 
 	if kind != KindGoBinary {
-		return io.ReadAll(io.LimitReader(f, maxLangManifestBytes))
+		data, err := io.ReadAll(io.LimitReader(f, maxLangManifestBytes+1))
+		if err != nil {
+			return nil, err
+		}
+		if len(data) > maxLangManifestBytes {
+			return nil, fmt.Errorf("manifest exceeds %d bytes", maxLangManifestBytes)
+		}
+		return data, nil
 	}
 	head := make([]byte, ELFPrefixLen)
 	if _, err := io.ReadFull(f, head); err != nil {

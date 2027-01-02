@@ -23,10 +23,8 @@
 // (node_modules/<pkg>/package.json, <dist>.dist-info/METADATA,
 // specifications/<gem>.gemspec) plus the module list Go links into every
 // binary; on a distroless image the Go binary is the only inventory there is.
-// Lockfiles are not searched at depth, because a nested lockfile describes a
-// build that may never have been installed. The shared inventory still reads a
-// package-lock.json and requirements.txt at the rootfs root, so those findings
-// are declared dependencies, not proven installed ones.
+// Lockfiles at any depth outside dependency directories also contribute declared
+// dependencies; those entries do not prove the packages were installed.
 package imagevuln
 
 import (

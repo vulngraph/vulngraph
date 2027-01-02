@@ -14,7 +14,7 @@ import (
 )
 
 // ExtractSchemaVersion changes when immutable extraction semantics change.
-const ExtractSchemaVersion = 1
+const ExtractSchemaVersion = 2
 
 const maxExtractedBytes = 32 << 20
 

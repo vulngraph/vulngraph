@@ -4230,6 +4230,7 @@
       "entries": [
         "module:internal/scanner/pkginventory/chisel.go",
         "module:internal/scanner/pkginventory/langpackages.go",
+        "module:internal/scanner/pkginventory/lockfiles.go",
         "module:internal/scanner/pkginventory/osinventory.go",
         "module:internal/scanner/pkginventory/packages.go",
         "module:internal/scanner/pkginventory/purl.go",

@@ -97,7 +97,14 @@ function toHistory(messages: Message[]): Array<{ role: Role; content: string }> 
     .map(({ role, content, attachments }) => ({ role, content: withAttachments(content, attachments) }));
 }
 
-function uid() { return Math.random().toString(36).slice(2, 10); }
+function uid() {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID().replace(/-/g, "").slice(0, 12);
+  }
+  const buf = new Uint8Array(6);
+  crypto.getRandomValues(buf);
+  return Array.from(buf, (b) => b.toString(16).padStart(2, "0")).join("");
+}
 
 function newSession(): Session {
   return { id: uid(), title: "New chat", messages: [], updatedAt: Date.now() };

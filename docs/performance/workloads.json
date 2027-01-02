@@ -6721,6 +6721,7 @@
         "module:internal/app/mcp/profiles.go",
         "module:internal/app/mcp/prompts.go",
         "module:internal/app/mcp/tools_context_assertions.go",
+        "module:internal/app/mcp/tools_context_assertions_connectors.go",
         "module:internal/app/mcp/tools_context_bundle.go",
         "module:internal/app/mcp/tools_context_coverage.go",
         "module:internal/app/mcp/tools_context_diff.go",

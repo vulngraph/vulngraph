@@ -417,9 +417,13 @@ The verdicts are asymmetric on purpose:
 - **An empty scope can't pass.** A typo in a selector returns `unknown` with `scope matched 0 assets
   — cannot assert pass on empty scope`.
 
-**Limit:** `check_assertions` does not read connector health. A pass covers the inventory Vulngraph
-holds, and a region its connector could not read is not in that inventory. Before relying on a pass,
-check the account's connector with `get_context_coverage`.
+**Limit:** When connector data is wired, cloud-inventory passes become unknown if a mapped,
+enabled connector for a scoped account is unhealthy, has never succeeded, or has excluded or
+unreachable regions. Confirmed failures remain failures. Connector-to-account mapping covers AWS
+accounts, GCP projects and Azure subscriptions; other connector types and scopes without an account
+are not established by this check.
+`has_declared_owner` evaluates the selected assets directly. Review `get_context_coverage` before
+relying on a pass.
 
 ### `diff_scope`
 

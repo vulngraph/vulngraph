@@ -5206,7 +5206,7 @@ var mutations = []Mutation{
 		Guard: "TestWhere_PackageDegradedInputIsUnknown", Pkg: "./internal/app/findingctx",
 		File: "internal/app/findingctx/where.go",
 		Old:  "\t\tcase slices.ContainsFunc(loc.Images, func(im asset.InstalledImage) bool { return !im.RunningKnown }):\n",
-		New:  "\t\tcase false:\n",
+		New:  "\t\tcase false && slices.ContainsFunc(loc.Images, func(im asset.InstalledImage) bool { return !im.RunningKnown }):\n",
 		Why:  "an image whose workloads were not read reads as running nothing",
 	},
 	{
@@ -7862,14 +7862,14 @@ var mutations = []Mutation{
 		Guard: "TestReadManifests_HardlinkedManifestsAreGaps", Pkg: "./internal/scanner/imagevuln",
 		File: "internal/scanner/imagevuln/layerwalk.go",
 		Old:  "	case languageKind(kind):\n",
-		New:  "	case kind.IsLanguage():\n",
+		New:  "	case false && languageKind(kind):\n",
 		Why:  "a hardlinked root package-lock.json marks the OS walk incomplete instead of a language gap",
 	},
 	{
 		Guard: "TestReadManifests_RetentionCapsAreAGap", Pkg: "./internal/scanner/imagevuln",
 		File: "internal/scanner/imagevuln/layerwalk.go",
-		Old:  "		w.skipOversized(clean, hdr.Size, languageKind(kind))\n",
-		New:  "		w.skipOversized(clean, hdr.Size, false)\n",
+		Old:  "		w.skipOversized(clean, size, true)\n",
+		New:  "		w.skipOversized(clean, size, false)\n",
 		Why:  "an oversized root lockfile turns a fully matched OS inventory into scan_incomplete",
 	},
 	{
@@ -9006,7 +9006,7 @@ var mutations = []Mutation{
 	{
 		Guard: "TestChartDefaultImageTagIsPublished", Pkg: "./cmd/graph",
 		File: "deploy/helm-chart/graph/Chart.yaml",
-		Old:  "appVersion: \"0.1.7\"",
+		Old:  "appVersion: \"0.2.0\"",
 		New:  "appVersion: \"edge\"",
 		Why:  "a plain helm install runs the rolling main-branch build: unversioned, no upgrade guarantees, and with pullPolicy IfNotPresent a different build on each node",
 	},

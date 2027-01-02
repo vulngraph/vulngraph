@@ -103,8 +103,14 @@ func (h *Handler) checkAssertions(ctx context.Context, args map[string]any) (any
 		inputs = append(inputs, assertionInput{id, check, s})
 	}
 	out := assertionsResult{Honesty: assertionsHonesty{GraphAvailable: h.cypher != nil, Warnings: []string{}, SnapshotAt: time.Now().UTC()}, Summary: assertionsSummary{Total: len(inputs)}, Results: []assertionResult{}}
+	var connCache assertionConnectorCache
 	for _, in := range inputs {
 		r := assertionResult{ID: in.id, Check: in.check, Verdict: "unknown", Evidence: []string{}, CoverageGaps: []string{}}
+		accounts := map[string]bool{}
+		scopedProviders := map[string]bool{}
+		if in.scope.AccountID != "" {
+			accounts[in.scope.AccountID] = true
+		}
 		if isPureAccountScope(in.scope) && slices.Contains([]string{"not_admin", "no_privilege_escalation", "sensitive_stores_encrypted", "not_internet_exposed", "no_kev_findings", "no_must_fix_findings"}, in.check) {
 			if h.assertAccount(ctx, in.scope.AccountID, &r) {
 				out.Honesty.Evaluated++
@@ -120,6 +126,14 @@ func (h *Handler) checkAssertions(ctx context.Context, args map[string]any) (any
 			r.Reason = "scope matched 0 assets — cannot assert pass on empty scope"
 		} else {
 			out.Honesty.Evaluated++
+			for _, a := range scope.Assets {
+				if a.AccountID != "" && inScope(ctx, a.AccountID) {
+					accounts[a.AccountID] = true
+				}
+				if p := strings.ToLower(strings.TrimSpace(string(a.Provider))); p != "" {
+					scopedProviders[p] = true
+				}
+			}
 			h.evaluateAssertion(ctx, in.scope, scope.Assets, &r)
 			if scope.Truncated {
 				r.CoverageGaps = append(r.CoverageGaps, "scope inventory was truncated")
@@ -129,6 +143,9 @@ func (h *Handler) checkAssertions(ctx context.Context, args map[string]any) (any
 				}
 			}
 		}
+		// Ownership is resolved on the selected assets themselves. The other
+		// checks make claims about cloud inventory and graph-derived absence.
+		h.applyAssertionConnectorHealth(ctx, &connCache, out.Honesty.SnapshotAt, accounts, scopedProviders, &r)
 		switch r.Verdict {
 		case "pass":
 			out.Summary.Pass++

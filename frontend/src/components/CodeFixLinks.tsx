@@ -55,11 +55,11 @@ function outcomeLine(
   return null;
 }
 
-// CodeFixLinks lists the pull requests agents opened for a finding. Nothing
-// renders when there are none, or when they could not be read.
+// CodeFixLinks lists the pull requests agents opened for a finding.
 export function CodeFixLinks({ findingId }: { findingId: string }) {
   const q = useFindingCodeFix(findingId);
   const links = q.data?.links ?? [];
+  if (q.isError) return <p role="alert" className="mb-4 text-[12px] text-red">Could not load code fixes: {(q.error as Error).message}</p>;
   if (links.length === 0) return null;
   return (
     <section

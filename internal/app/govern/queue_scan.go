@@ -39,7 +39,7 @@ type pendingScan struct {
 // were examined. A decision re-decided while the scan reads (Decide writes a
 // new queue priority and decision time) can move past the window boundary
 // and be read again; it is kept once.
-func (s *Service) scanPending(ctx context.Context, actionClass string, after reasoncache.ScanKey) (pendingScan, error) {
+func (s *Service) scanPending(ctx context.Context, actionClass string, after reasoncache.ScanKey, lookup func(context.Context, []string) ([]finding.Finding, error)) (pendingScan, error) {
 	out := pendingScan{byID: map[string]finding.Finding{}}
 	seen := map[string]bool{}
 	for window := 1; ; window++ {
@@ -53,7 +53,7 @@ func (s *Service) scanPending(ctx context.Context, actionClass string, after rea
 		if more {
 			batch = batch[:pendingScanLimit]
 		}
-		keep, err := s.stillPending(ctx, batch, out.byID)
+		keep, err := s.stillPending(ctx, batch, out.byID, lookup)
 		if err != nil {
 			return pendingScan{}, fmt.Errorf("scanPending: %w", err)
 		}
@@ -94,7 +94,7 @@ func (s *Service) scanPending(ctx context.Context, actionClass string, after rea
 //
 // It writes nothing: a queue priority stamped mid-scan would move the row
 // behind the scan's own cursor (BackfillQueuePriorities stamps them instead).
-func (s *Service) stillPending(ctx context.Context, batch []reasoncache.Entry, byID map[string]finding.Finding) (map[string]bool, error) {
+func (s *Service) stillPending(ctx context.Context, batch []reasoncache.Entry, byID map[string]finding.Finding, lookup func(context.Context, []string) ([]finding.Finding, error)) (map[string]bool, error) {
 	if len(batch) == 0 {
 		return nil, nil
 	}
@@ -113,7 +113,7 @@ func (s *Service) stillPending(ctx context.Context, batch []reasoncache.Entry, b
 			return err
 		},
 		func(ctx context.Context) (err error) {
-			findings, err = s.findings.ByIDs(ctx, ids)
+			findings, err = lookup(ctx, ids)
 			return err
 		},
 		func(ctx context.Context) error {

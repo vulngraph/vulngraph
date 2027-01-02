@@ -10,7 +10,7 @@ const CLOSED_GROUPS_KEY = "graph-nav-closed-groups";
 
 function readClosedGroups(): Set<string> {
   try {
-    const v: unknown = JSON.parse(readPref(CLOSED_GROUPS_KEY) ?? "[]");
+    const v: unknown = JSON.parse(readPref(CLOSED_GROUPS_KEY) ?? '["Inventory","Agent","System"]');
     return new Set(Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
   } catch {
     return new Set();
@@ -133,7 +133,8 @@ export function Sidebar({
           {NAV_GROUPS.map((group) => {
             const items = visibleItems(group);
             if (items.length === 0) return null;
-            const holdsActive = current?.group.label === group.label;
+            const holdsActive = current?.group.label === group.label ||
+              (group.label === "System" && location.pathname === "/settings" && !current);
             // The group holding the current page always stays open, and the
             // icon rail always lists every entry.
             const open = rail || holdsActive || !closed.has(group.label);

@@ -1,5 +1,5 @@
 import { http, HttpResponse } from "msw";
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { RouterProvider, createMemoryHistory, createRootRoute, createRouter } from "@tanstack/react-router";
 import { describe, expect, test } from "vitest";
 import { server } from "../test/setup";
@@ -185,6 +185,8 @@ describe("Where card, per finding type", () => {
   test.each(Object.entries(kinds))("%s: every line, with its state, text and links", async (_kind, c) => {
     mount({ ...c.finding, where: c.where });
     const card = await screen.findByTestId("where-card");
+    const disclosure = within(card).queryByText("Why these are unknown");
+    if (disclosure) fireEvent.click(disclosure);
     expect(within(card).getByText(c.where.what.text)).toBeInTheDocument();
     for (const key of LINES) {
       const row = within(card).getByTestId(`where-${key}`);
@@ -208,12 +210,12 @@ describe("Where card, per finding type", () => {
     }
   });
 
-  test("the Where card comes before the verdict and the score factors", async () => {
+  test("the verdict comes before the Where card and score factors", async () => {
     mount({ ...kinds.package.finding, where: kinds.package.where, factors: [{ source: "kev", points: 30, detail: "known exploited" }] });
     const card = await screen.findByTestId("where-card");
     const verdict = screen.getByTestId("verdict");
     const how = screen.getByTestId("how-decided");
-    expect(card.compareDocumentPosition(verdict) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(verdict.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(verdict.compareDocumentPosition(screen.getByText("Why score 60")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(how.tagName).toBe("DETAILS");
     expect(how).not.toHaveAttribute("open");
@@ -272,4 +274,16 @@ describe("Where card in the slide-over", () => {
     expect(within(card).queryByRole("link", { name: "details →" })).not.toBeInTheDocument();
     expect(card.querySelector('a[href^="#"]')).toBeNull();
   });
+});
+
+test("unknown explanations and declarations remain available in the disclosure", async () => {
+  const f = { ...base, id: "f1", ...kinds.cspm.finding, where: kinds.cspm.where };
+  const root = createRootRoute({ component: () => <WhereCard finding={f as unknown as FindingContext} isAdmin /> });
+  const router = createRouter({ routeTree: root, history: createMemoryHistory({ initialEntries: ["/"] }) });
+  render(<RouterProvider router={router} />);
+  const card = await screen.findByTestId("where-card");
+  expect(within(card).getByText(/Not established:/)).toHaveTextContent("owner");
+  fireEvent.click(within(card).getByText("Why these are unknown"));
+  expect(within(card).getByRole("link", { name: "+ Declare owner" })).toHaveAttribute("href", "/settings?sub=ownership");
+  expect(within(card).getByRole("link", { name: "+ Declare repo" })).toHaveAttribute("href", "/settings?sub=knowledge");
 });

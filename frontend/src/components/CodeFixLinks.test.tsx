@@ -31,6 +31,12 @@ function serve(links: unknown[]) {
   renderWithClient(<CodeFixLinks findingId="f1" />);
 }
 
+test("a refused code-fix read is not presented as an empty list", async () => {
+  server.use(http.get("/api/findings/f1/code-fix", () => HttpResponse.json({ detail: "code fixes unavailable for scoped credentials" }, { status: 403 })));
+  renderWithClient(<CodeFixLinks findingId="f1" />);
+  expect(await screen.findByRole("alert")).toHaveTextContent("code fixes unavailable for scoped credentials");
+});
+
 test("shows nothing when no pull request is linked", async () => {
   serve([]);
   await new Promise((r) => setTimeout(r, 50));

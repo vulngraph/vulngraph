@@ -469,6 +469,20 @@ func (s *Service) ByIDs(ctx context.Context, ids []string) ([]Finding, error) {
 	return out, nil
 }
 
+// QueueSummaryByIDs reads only the fields used by the governor summary.
+func (s *Service) QueueSummaryByIDs(ctx context.Context, ids []string) ([]Finding, error) {
+	if narrow, ok := s.repo.(interface {
+		QueueSummaryByIDs(context.Context, []string) ([]Finding, error)
+	}); ok {
+		out, err := narrow.QueueSummaryByIDs(ctx, ids)
+		if err != nil {
+			return nil, fmt.Errorf("QueueSummaryByIDs: %w", err)
+		}
+		return out, nil
+	}
+	return s.ByIDs(ctx, ids)
+}
+
 // OpenKeysByConnector returns the open findings of source last emitted by
 // connectorID. Propagates ErrResultTooLarge, which callers must treat as a
 // skipped read, not an empty one.

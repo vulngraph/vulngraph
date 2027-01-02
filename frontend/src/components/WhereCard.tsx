@@ -42,6 +42,9 @@ export function WhereCard({ finding: f, className = "", anchors = false, isAdmin
   const w = f.where;
   if (!w) return null;
   const accountResourceId = ACCOUNT_TYPES.has(f.resource_type ?? "") ? f.resource_id : undefined;
+  // Keep numeric evidence visible even when its overall answer is unknown.
+  const compactUnknown = (key: LineKey) => w[key].state === "unknown" && !/\b[1-9]\d*\b/.test(w[key].text);
+  const unknown = ROWS.filter(({ key }) => compactUnknown(key));
   return (
     <section
       aria-label="Where this finding is"
@@ -52,10 +55,18 @@ export function WhereCard({ finding: f, className = "", anchors = false, isAdmin
         <LineLinks line={w.what} fallback={w.what.text} accountResourceId={accountResourceId} />
       </div>
       <dl className="grid min-w-0 grid-cols-1 gap-x-3 gap-y-1.5 text-[12px] sm:grid-cols-[7.5rem_minmax(0,1fr)]">
-        {ROWS.map(({ key, label }) => (
+        {ROWS.filter(({ key }) => !compactUnknown(key)).map(({ key, label }) => (
           <Row key={key} name={key} label={label} line={w[key]} accountResourceId={accountResourceId} sharedCaveats={sharedCaveats} extra={<>{extraLink(key, f, anchors)}{isAdmin && declareLink(key, w[key])}</>} />
         ))}
       </dl>
+      {unknown.length > 0 && <div className="mt-2 text-[12px] text-amber">
+        Not established: {unknown.map(({ label }) => label.toLowerCase()).join(", ")}
+        <details className="mt-1"><summary className="cursor-pointer text-text-3">Why these are unknown</summary>
+          <dl className="mt-2 grid min-w-0 grid-cols-1 gap-x-3 gap-y-1.5 sm:grid-cols-[7.5rem_minmax(0,1fr)]">
+            {unknown.map(({ key, label }) => <Row key={key} name={key} label={label} line={w[key]} accountResourceId={accountResourceId} sharedCaveats={[]} extra={<>{extraLink(key, f, anchors)}{isAdmin && declareLink(key, w[key])}</>} />)}
+          </dl>
+        </details>
+      </div>}
     </section>
   );
 }

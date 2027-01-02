@@ -486,3 +486,58 @@ test("a repeated live blast limitation remains accessible once without turning u
   expect(screen.getByText(/Blast radius unmeasured: see Coverage/)).toBeInTheDocument();
   expect(screen.queryByRole("link", { name: /\+ Declare/ })).not.toBeInTheDocument();
 });
+
+test("notes and code fix reads start while the finding context is loading", async () => {
+  let notes = false;
+  let fixes = false;
+  server.use(meHandler("viewer"),
+    http.get("/api/findings/f1", () => new Promise<never>(() => {})),
+    http.get("/api/notes", () => { notes = true; return HttpResponse.json([]); }),
+    http.get("/api/findings/f1/code-fix", () => { fixes = true; return HttpResponse.json({ links: [] }); }),
+  );
+  renderApp("/investigate/findings/f1");
+  await import("@testing-library/react").then(({ waitFor }) => waitFor(() => { expect(notes).toBe(true); expect(fixes).toBe(true); }));
+  expect(screen.queryByRole("heading", { name: context.title })).not.toBeInTheDocument();
+});
+
+test("a finding refusal does not render notes or code fixes", async () => {
+  server.use(meHandler("viewer"),
+    http.get("/api/findings/f1", () => HttpResponse.json({ detail: "not in scope" }, { status: 403 })),
+    http.get("/api/notes", () => HttpResponse.json([{ body: "restricted note" }])),
+    http.get("/api/findings/f1/code-fix", () => HttpResponse.json({ links: [] })),
+  );
+  renderApp("/investigate/findings/f1");
+  expect(await screen.findByText(/not in scope/)).toBeInTheDocument();
+  expect(screen.queryByText("restricted note")).not.toBeInTheDocument();
+});
+
+test("manage keeps admin resolve and suppress confirmations behind a disclosure", async () => {
+  server.use(meHandler("admin"),
+    http.get("/api/findings/f1", () => HttpResponse.json(context)),
+    http.get("/api/beliefs/f1", () => new HttpResponse(null, { status: 404 })),
+  );
+  renderApp("/investigate/findings/f1");
+  const manage = await screen.findByText("Manage");
+  expect(manage.closest("details")).not.toHaveAttribute("open");
+  fireEvent.click(manage);
+  expect(screen.getByRole("button", { name: "Suppress" })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Resolve" }));
+  expect(screen.getByPlaceholderText("Reason (required)…")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Confirm" })).toBeDisabled();
+});
+
+
+test.each([
+  ["viewer", { is_suppressed: true, suppression_known: true, suppression_expires_at: "2027-01-01T00:00:00Z" }, /suppressed until/],
+  ["admin", { is_suppressed: true, suppression_known: true, suppression_expires_at: "2027-01-01T00:00:00Z" }, /suppressed until/],
+  ["viewer", { suppression_known: false }, /suppression status unavailable/],
+  ["admin", { suppression_known: false }, /suppression status unavailable/],
+  ["viewer", { resolved_at: "2027-01-01T00:00:00Z" }, /Resolved/],
+  ["admin", { resolved_at: "2027-01-01T00:00:00Z" }, /Resolved/],
+])("finding status is visible outside Manage for %s: %s", async (role, state, label) => {
+  server.use(meHandler(role as "admin" | "viewer"), http.get("/api/findings/f1", () => HttpResponse.json({ ...context, ...state })), http.get("/api/beliefs/f1", () => new HttpResponse(null, { status: 404 })));
+  renderApp("/investigate/findings/f1");
+  const status = (await screen.findAllByText(label)).find((element) => !element.closest("details"));
+  expect(status).toBeDefined();
+  expect(status).toBeVisible();
+});

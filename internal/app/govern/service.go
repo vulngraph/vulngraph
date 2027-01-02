@@ -190,15 +190,30 @@ func (s *Service) QueueFrom(ctx context.Context, actionClass, scanCursor string)
 	if err != nil {
 		return Queue{}, fmt.Errorf("Queue: %w", err)
 	}
+	q, scan, pol, err := s.loadQueue(ctx, actionClass, after, s.findings.ByIDs)
+	if err != nil {
+		return Queue{}, fmt.Errorf("Queue: %w", err)
+	}
+	if len(scan.entries) == 0 {
+		return q, nil
+	}
+	items, dominantResourceType := clusterQueue(scan.entries, scan.byID)
+	items = applyPolicyRules(pol, items)
+	q.Items = s.annotateTeachingValue(ctx, items, dominantResourceType)
+	q.teaching = s.confidence != nil
+	return q, nil
+}
+
+func (s *Service) loadQueue(ctx context.Context, actionClass string, after reasoncache.ScanKey, lookup func(context.Context, []string) ([]finding.Finding, error)) (Queue, pendingScan, *PolicySnapshot, error) {
 	// The scan, count and policy are independent reads, so they run at once.
 	var (
 		scan   pendingScan
 		pol    *PolicySnapshot
 		counts map[string]int
 	)
-	err = concurrent.Reads(ctx,
+	err := concurrent.Reads(ctx,
 		func(ctx context.Context) (err error) {
-			scan, err = s.scanPending(ctx, actionClass, after)
+			scan, err = s.scanPending(ctx, actionClass, after, lookup)
 			return err
 		},
 		func(ctx context.Context) error {
@@ -210,7 +225,7 @@ func (s *Service) QueueFrom(ctx context.Context, actionClass, scanCursor string)
 			return err
 		})
 	if err != nil {
-		return Queue{}, fmt.Errorf("Queue: %w", err)
+		return Queue{}, pendingScan{}, nil, fmt.Errorf("loadQueue: %w", err)
 	}
 	q := Queue{DecisionsRead: scan.read, cut: scan.cut}
 	if scan.cut {
@@ -227,14 +242,7 @@ func (s *Service) QueueFrom(ctx context.Context, actionClass, scanCursor string)
 	if scan.cut {
 		q.DecisionsTotal = max(q.DecisionsTotal, q.DecisionsRead+1)
 	}
-	if len(scan.entries) == 0 {
-		return q, nil
-	}
-	items, dominantResourceType := clusterQueue(scan.entries, scan.byID)
-	items = applyPolicyRules(pol, items)
-	q.Items = s.annotateTeachingValue(ctx, items, dominantResourceType)
-	q.teaching = s.confidence != nil
-	return q, nil
+	return q, scan, pol, nil
 }
 
 // readPolicy is the remediation policy, or nil when none is wired or it

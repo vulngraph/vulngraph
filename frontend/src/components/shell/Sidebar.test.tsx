@@ -58,6 +58,7 @@ describe("mobile drawer", () => {
     expect(open).toHaveFocus();
 
     fireEvent.click(open);
+    fireEvent.click(within(drawer).getByRole("button", { name: "System" }));
     fireEvent.click(within(drawer).getByRole("link", { name: "Alerts" }));
     await waitFor(() => expect(router.state.location.search).toMatchObject({ sub: "alerts" }));
     expect(drawer).toHaveAttribute("data-open", "false");
@@ -105,21 +106,25 @@ describe("desktop sidebar", () => {
 
   test("a group folds away and stays folded, but the current page's group can't be folded", async () => {
     server.use(meHandler("viewer"));
-    const first = renderApp("/settings?sub=ownership");
+    const first = renderApp(QUIET_PAGE);
+    await quietSidebar();
     const nav = await mainNav();
     const inventory = within(nav).getByRole("button", { name: "Inventory" });
+    expect(inventory).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(inventory);
     expect(inventory).toHaveAttribute("aria-expanded", "true");
     fireEvent.click(inventory);
     expect(inventory).toHaveAttribute("aria-expanded", "false");
     expect(within(nav).queryByRole("link", { name: "Assets" })).not.toBeInTheDocument();
     first.unmount();
 
-    renderApp("/settings?sub=ownership");
+    renderApp(QUIET_PAGE);
+    await quietSidebar();
     const again = await mainNav();
     expect(within(again).queryByRole("link", { name: "Assets" })).not.toBeInTheDocument();
-    // Ownership lives in System, the group of the page we are on.
+    // Appearance belongs to System, the group of the page we are on.
     expect(within(again).getByRole("button", { name: "System" })).toBeDisabled();
-    expect(within(again).getByRole("link", { name: "Ownership" })).toHaveAttribute("aria-current", "page");
+    expect(within(again).getByRole("link", { name: "Ownership" })).toBeInTheDocument();
   });
 });
 
@@ -151,6 +156,7 @@ describe("every page is reachable from the sidebar", () => {
     server.use(meHandler("admin"));
     const { router } = renderApp(QUIET_PAGE);
     const nav = await mainNav();
+    for (const name of ["Inventory", "Agent", "System"]) fireEvent.click(within(nav).getByRole("button", { name }));
     const hrefs = within(nav).getAllByRole("link").map((a) => a.getAttribute("href"));
 
     const pages = Object.values(router.routesById)
@@ -173,6 +179,7 @@ test("every sidebar icon is monochrome; only CSS colours the active one", async 
   server.use(meHandler("admin"));
   renderApp(QUIET_PAGE);
   const nav = await mainNav();
+  for (const name of ["Inventory", "Agent"]) fireEvent.click(within(nav).getByRole("button", { name }));
   const icons = Array.from(nav.querySelectorAll("a.vg-nav-item svg"));
   expect(icons.length).toBeGreaterThan(10);
   const widths = new Set<string | null>();
@@ -193,4 +200,15 @@ test("every sidebar icon is monochrome; only CSS colours the active one", async 
   }
   expect(widths.size, "one stroke width").toBe(1);
   expect(sizes.size, "one size").toBe(1);
+});
+
+test("defaults to triage open and expands the active group", async () => {
+  server.use(meHandler("viewer"));
+  renderApp("/settings?sub=appearance");
+  const nav = await mainNav();
+  expect(within(nav).getByRole("button", { name: "Triage" })).toHaveAttribute("aria-expanded", "true");
+  expect(within(nav).getByRole("button", { name: "Inventory" })).toHaveAttribute("aria-expanded", "false");
+  expect(within(nav).getByRole("button", { name: "Agent" })).toHaveAttribute("aria-expanded", "false");
+  expect(within(nav).getByRole("button", { name: "System" })).toHaveAttribute("aria-expanded", "true");
+  expect(within(nav).getByRole("button", { name: "System" })).toBeDisabled();
 });

@@ -41,8 +41,9 @@ export function openChatStore(userId: string): ChatStore {
       try {
         if (value === null) localStorage.removeItem(key(field));
         else localStorage.setItem(key(field), value);
-      } catch {
-        // Storage full or unavailable: the conversation stays in memory only.
+      } catch (error) {
+        // Let the transcript writer retry without attachment contents on quota errors.
+        if (field === "sessions" && error instanceof DOMException && error.name === "QuotaExceededError") throw error;
       }
     },
   };

@@ -26,14 +26,14 @@ type QueueSummaryResponse struct {
 // them. Route: GET /api/queue/summary. It reads the same queue as Queue, so a
 // failure is an error, never a zero count.
 func (h *Handler) QueueSummary(w http.ResponseWriter, r *http.Request) {
-	queue, err := h.svc.Queue(r.Context(), "")
+	queue, err := h.svc.QueueSummary(r.Context())
 	if err != nil {
 		log.FromContext(r.Context()).Error().Err(err).Msg("governor queue summary failed")
 		errs.WriteHTTPError(w, errs.Internal("failed to load the decision queue"))
 		return
 	}
-	s := SummarizeQueue(queue.Items)
-	cut := queue.Truncated()
+	s := queue.QueueSummary
+	cut := queue.Truncated
 	writeJSON(r.Context(), w, http.StatusOK, QueueSummaryResponse{
 		Proposals: s.Proposals, ProposalsLowerBound: cut, Verdicts: s.Verdicts, VerdictsLowerBound: cut,
 		Truncated: cut, DecisionsTotal: queue.DecisionsTotal, DecisionsRead: queue.DecisionsRead})

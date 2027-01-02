@@ -1,4 +1,4 @@
-import { ShieldAlert, Zap } from "lucide-react";
+import { Zap } from "lucide-react";
 import { Link } from "@tanstack/react-router";
 import { urgentChips } from "../lib/urgency";
 import { useFindings, useFindingSummary, type FindingFilter } from "../lib/queries";
@@ -19,22 +19,12 @@ import { StalenessNote } from "./MustFixBadge";
 //
 // The selection/table/bulk-suppress/infinite-scroll machinery is shared with
 // Quick wins via FindingWorklist; what is specific to Urgent is the query,
-// the banner, the urgency evidence column, and the empty-state probe below.
+// the banner, the urgency evidence column, and the summary-based empty state.
 // filter is the toolbar's shared filters, applied on the server like All's.
 export function MustFixView({ filter = {} }: { filter?: FindingFilter }) {
   const query = useFindings({ ...filter, must_fix: true, sort: "score" }, { keepPrevious: true });
   const narrowed = isNarrowed(filter);
 
-  // An empty must-fix list has two very different causes, which must not both
-  // read as "Nothing meets the must-fix bar — that's the goal": either the
-  // pipeline assessed everything and nothing qualified (genuinely good news), or
-  // enrichment never ran, so must_fix_class is blank everywhere and the filter
-  // matches nothing (very bad news). A small unfiltered probe tells them apart:
-  // if findings exist but none has been enriched, the bar was never applied.
-  const probe = useFindings({ sort: "score", limit: 25 });
-  const probed = probe.data?.pages[0]?.items ?? [];
-  const pipelineHasNotRun =
-    probed.length > 0 && probed.every((f) => f.enrichment_state === "never_enriched");
   const summary = useFindingSummary();
 
   return (
@@ -43,30 +33,30 @@ export function MustFixView({ filter = {} }: { filter?: FindingFilter }) {
       accent="red"
       banner={
         <p className="mb-3 text-[11px] text-text-2" title="Not the score band Home counts: a finding can score in the top band and not be here, or be here with a lower score. Well-controlled or unreachable issues (e.g. privesc gated by SSO/MFA) are excluded.">
-          Real attack path that is exploitable, an active threat, or a live leaked key.
+          Real exploitable attack path, active threat, or exposed credential.
         </p>
       }
       whyHeader="Why urgent"
       whyColumn={(f) => (
-        <span className="inline-flex flex-wrap items-center gap-1.5 text-[11px] text-red">
+        <div className="text-[11px]">
+          <span className="inline-flex flex-wrap items-center gap-1.5 text-red">
           {urgentChips(f.must_fix_reason).map((c) => (
-            <span key={c} data-chip="why-urgent" className="rounded border border-red/30 bg-red/10 px-1.5 py-0.5 font-medium">{c}</span>
+            <span key={c} data-chip="why-urgent" className="font-medium">{c === "leaked key, validity unknown" ? "Publicly exposed key" : c}</span>
           ))}
-          <span className="inline-flex items-center gap-1">
-            <ShieldAlert className="h-3 w-3" />
-            {f.must_fix_reason || "evidence reason not recorded"}
           </span>
+          {f.must_fix_reason && /blast radius unmeasured/i.test(f.must_fix_reason) && <span className="ml-1.5 text-amber">{f.must_fix_reason.match(/blast radius unmeasured(?: beyond a floor of \d+)?/i)?.[0]}</span>}
+          {f.must_fix_reason && /validity unknown/i.test(f.must_fix_reason) && <span className="ml-1.5 text-amber">validity unknown</span>}
+          {!f.must_fix_reason && <span className="text-amber">evidence reason not recorded</span>}
+          {(f.must_fix_reason || f.check_id) && <details><summary className="cursor-pointer text-text-3">Details</summary>{f.must_fix_reason && <p className="text-text-2">{f.must_fix_reason}</p>}{f.check_id && <p className="min-w-0 break-all font-mono text-text-3">{f.check_id}</p>}</details>}
           <StalenessNote state={f.enrichment_state} />
-        </span>
+        </div>
       )}
       emptyState={
         narrowed ? (
           <Empty message="No urgent finding matches these filters." />
-        ) : pipelineHasNotRun ? (
-          <Empty message="This list is empty because enrichment has not run — not because nothing is urgent. Findings exist, but none has been assessed, so the urgency bar has not been applied to anything yet. Treat this as unknown risk, not zero risk." />
         ) : (
           <div>
-            <Empty message={mustFixEmptyMessage(summary.data, summary.isError)} />
+            <Empty message={summary.isPending ? "Loading urgency breakdown…" : mustFixEmptyMessage(summary.data, summary.isError)} />
             <ElevatedLink summary={summary.data} />
           </div>
         )
@@ -107,10 +97,10 @@ export function isNarrowed(filter: FindingFilter): boolean {
 // whose evidence fell short of the bar or is unknown. It names how many of each.
 export function mustFixEmptyMessage(summary: FindingSummary | undefined, failed: boolean): string {
   const head = "No finding is currently urgent.";
-  if (failed || !summary) {
+  if (failed || !summary?.by_must_fix_class) {
     return `${head} How many findings are unclassified could not be loaded, so this is not an all-clear.`;
   }
-  const byClass = summary.by_must_fix_class ?? {};
+  const byClass = summary.by_must_fix_class;
   const unclassed = byClass.unknown ?? 0;
   const elevated = byClass.elevated ?? 0;
   const unproven = byClass.unproven ?? 0;
@@ -123,6 +113,9 @@ export function mustFixEmptyMessage(summary: FindingSummary | undefined, failed:
   }
   if (unproven > 0) {
     parts.push(`${unproven.toLocaleString()} ${unproven === 1 ? "is a privilege-escalation path" : "are privilege-escalation paths"} whose escalation was not measured (unproven)`);
+  }
+  if ((summary.unenriched ?? 0) > 0 && unclassed === 0) {
+    parts.push(`${summary.unenriched!.toLocaleString()} findings await enrichment and may not have an urgency class`);
   }
   if (parts.length === 0) return `${head} Every open finding has a class. Check Quick wins for low-risk fixes.`;
   return `${head} ${parts.join("; ")}. This is not evidence that nothing is reachable or exploitable.`;

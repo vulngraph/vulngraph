@@ -513,3 +513,288 @@ test("a tool interrupted by an error does not show an empty disclosure", async (
   expect(screen.queryByText(/Checked 0 sources/)).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
 });
+
+function controlledStreams() {
+  const bodies: ChatBody[] = [];
+  const controllers: ReadableStreamDefaultController<Uint8Array>[] = [];
+  const spy = vi.spyOn(api, "streamPost").mockImplementation(async (_path, body, options) => {
+    bodies.push(body as ChatBody);
+    return new ReadableStream({ start(controller) {
+      controllers.push(controller);
+      options?.signal?.addEventListener("abort", () => controller.error(new DOMException("Stopped", "AbortError")));
+    } });
+  });
+  const finish = (index: number, text = "reply") => act(() => controllers[index].enqueue(new TextEncoder().encode(`data: ${JSON.stringify({ type: "text", text })}\n\ndata: {"type":"done"}\n\n`)));
+  const fail = (index: number) => act(() => controllers[index].enqueue(new TextEncoder().encode('data: {"type":"error","message":"failed"}\n\n')));
+  return { bodies, controllers, finish, fail, spy };
+}
+
+function typeAndEnter(text: string) {
+  const input = screen.getByPlaceholderText(/Ask about/);
+  fireEvent.change(input, { target: { value: text } });
+  fireEvent.keyDown(input, { key: "Enter" });
+}
+
+test("queues multiple messages and chat-open events and drains them in order", async () => {
+  const stream = controlledStreams();
+  try {
+    render(<ChatPanel userId="u1" />);
+    openChat("first", "asset:a");
+    await waitFor(() => expect(stream.bodies).toHaveLength(1));
+    typeAndEnter("second");
+    typeAndEnter("third");
+    openChat("fourth", "asset:a");
+    expect(screen.getByText("Queued (3)")).toBeInTheDocument();
+    expect(screen.getByPlaceholderText(/Ask about/)).toHaveValue("");
+    stream.finish(0, "one");
+    await waitFor(() => expect(stream.bodies).toHaveLength(2));
+    expect(stream.bodies[1].messages.map((m) => m.content)).toEqual(["first", "one", "second"]);
+    stream.finish(1, "two");
+    await waitFor(() => expect(stream.bodies).toHaveLength(3));
+    expect(stream.bodies[2].messages.at(-1)?.content).toBe("third");
+    stream.finish(2, "three");
+    await waitFor(() => expect(stream.bodies).toHaveLength(4));
+    expect(stream.bodies[3].messages.at(-1)?.content).toBe("fourth");
+    stream.finish(3);
+  } finally { stream.spy.mockRestore(); }
+});
+
+test.each(["stop", "error"])("%s pauses the queue; edit, remove and send next keep remaining messages", async (how) => {
+  const stream = controlledStreams();
+  try {
+    render(<ChatPanel userId="u1" />);
+    openChat("first", "asset:a");
+    await waitFor(() => expect(stream.bodies).toHaveLength(1));
+    typeAndEnter("second");
+    typeAndEnter("third");
+    typeAndEnter("fourth");
+    fireEvent.click(screen.getAllByRole("button", { name: "Edit queued message" })[1]);
+    expect(screen.getByPlaceholderText(/Ask about/)).toHaveValue("third");
+    fireEvent.keyDown(screen.getByPlaceholderText(/Ask about/), { key: "Enter" });
+    fireEvent.click(screen.getAllByRole("button", { name: "Remove queued message" })[1]);
+    if (how === "stop") fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+    else stream.fail(0);
+    fireEvent.click(await screen.findByRole("button", { name: "Send next" }));
+    await waitFor(() => expect(stream.bodies).toHaveLength(2));
+    expect(stream.bodies[1].messages.at(-1)?.content).toBe("second");
+    stream.finish(1);
+    await waitFor(() => expect(stream.bodies).toHaveLength(3));
+    expect(stream.bodies[2].messages.at(-1)?.content).toBe("third");
+    stream.finish(2);
+  } finally { stream.spy.mockRestore(); }
+});
+
+test("uploads, drops and pastes files, renders compact pills and preserves contents in history", async () => {
+  const stream = controlledStreams();
+  try {
+    render(<ChatPanel userId="u1" />);
+    fireEvent.click(screen.getByRole("button", { name: "Open AI assistant" }));
+    const file = new File(['{"hello":true}'], "config.json", { type: "application/json" });
+    fireEvent.change(screen.getByLabelText("Choose attachments"), { target: { files: [file] } });
+    await screen.findByText(/config.json · 14 B/);
+    const dialog = screen.getByRole("dialog");
+    const dropped = new File(["key: value"], "config.yaml", { type: "application/yaml" });
+    fireEvent.dragEnter(dialog, { dataTransfer: { types: ["Files"], files: [dropped] } });
+    expect(screen.getByText("Drop text files to attach")).toBeInTheDocument();
+    fireEvent.drop(dialog, { dataTransfer: { types: ["Files"], files: [dropped] } });
+    await screen.findByText(/config.yaml · 10 B/);
+    fireEvent.paste(screen.getByPlaceholderText(/Ask about/), { clipboardData: { files: [new File(["secret\0"], "binary.txt", { type: "text/plain" })] } });
+    expect(await screen.findByRole("alert")).toHaveTextContent("Binary files aren't supported");
+    typeAndEnter("inspect");
+    await waitFor(() => expect(stream.bodies).toHaveLength(1));
+    expect(stream.bodies[0].messages[0].content).toBe('inspect\n\n<attached_file name="config.json">\n{"hello":true}\n</attached_file>\n\n<attached_file name="config.yaml">\nkey: value\n</attached_file>');
+    expect(screen.queryByText('{"hello":true}')).not.toBeInTheDocument();
+    stream.finish(0);
+    await screen.findByRole("button", { name: "Regenerate" });
+    typeAndEnter("follow up");
+    await waitFor(() => expect(stream.bodies).toHaveLength(2));
+    expect(stream.bodies[1].messages[0].content).toContain('{"hello":true}');
+    stream.finish(1);
+    await waitFor(() => expect(localStorage.getItem("graph.chat.u1.sessions")).toContain('config.json'));
+  } finally { stream.spy.mockRestore(); }
+});
+
+test("regenerate and editing resend the intended branch", async () => {
+  const stream = controlledStreams();
+  try {
+    render(<ChatPanel userId="u1" />);
+    openChat("first", "asset:a");
+    await waitFor(() => expect(stream.bodies).toHaveLength(1));
+    stream.finish(0, "old response");
+    fireEvent.click(await screen.findByRole("button", { name: "Regenerate" }));
+    await waitFor(() => expect(stream.bodies).toHaveLength(2));
+    expect(stream.bodies[1].messages).toEqual([{ role: "user", content: "first" }]);
+    stream.finish(1, "new response");
+    await screen.findByText("new response");
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    expect(screen.getByPlaceholderText(/Ask about/)).toHaveValue("first");
+    typeAndEnter("edited");
+    await waitFor(() => expect(stream.bodies).toHaveLength(3));
+    expect(stream.bodies[2].messages).toEqual([{ role: "user", content: "edited" }]);
+    expect(screen.queryByText("new response")).not.toBeInTheDocument();
+    stream.finish(2);
+  } finally { stream.spy.mockRestore(); }
+});
+
+test("Escape stops a stream before closing an idle panel", async () => {
+  const stream = controlledStreams();
+  try {
+    render(<ChatPanel userId="u1" />);
+    openChat("first", "asset:a");
+    await waitFor(() => expect(stream.bodies).toHaveLength(1));
+    typeAndEnter("queued");
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(await screen.findByRole("button", { name: "Send next" })).toBeInTheDocument();
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  } finally { stream.spy.mockRestore(); }
+});
+
+test("a stopped queue stays paused after an unrelated new turn", async () => {
+  const stream = controlledStreams();
+  try {
+    render(<ChatPanel userId="u1" />);
+    openChat("first", "asset:a");
+    await waitFor(() => expect(stream.bodies).toHaveLength(1));
+    typeAndEnter("queued");
+    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+    await screen.findByRole("button", { name: "Send next" });
+    typeAndEnter("new turn");
+    await waitFor(() => expect(stream.bodies).toHaveLength(2));
+    stream.finish(1);
+    await screen.findByRole("button", { name: "Send next" });
+    expect(stream.bodies).toHaveLength(2);
+    expect(screen.getByText("queued")).toBeInTheDocument();
+  } finally { stream.spy.mockRestore(); }
+});
+
+test("queues stay with their session when switching during a stream", async () => {
+  const stream = controlledStreams();
+  try {
+    render(<ChatPanel userId="u1" />);
+    openChat("first", "asset:a");
+    await waitFor(() => expect(stream.bodies).toHaveLength(1));
+    typeAndEnter("first followup");
+    fireEvent.click(screen.getByTitle("New chat"));
+    typeAndEnter("other session");
+    expect(screen.getByText("Queued (1)")).toBeInTheDocument();
+    stream.finish(0, "first answer");
+    await waitFor(() => expect(stream.bodies).toHaveLength(2));
+    expect(stream.bodies[1].messages.map((m) => m.content)).toEqual(["first", "first answer", "first followup"]);
+    stream.finish(1);
+    await waitFor(() => expect(stream.bodies).toHaveLength(3));
+    expect(stream.bodies[2].messages).toEqual([{ role: "user", content: "other session" }]);
+    stream.finish(2);
+  } finally { stream.spy.mockRestore(); }
+});
+
+test("oversized attachments are rejected inline and a queued edit cannot overwrite a draft", async () => {
+  const stream = controlledStreams();
+  try {
+    render(<ChatPanel userId="u1" />);
+    openChat("first", "asset:a");
+    await waitFor(() => expect(stream.bodies).toHaveLength(1));
+    typeAndEnter("queued");
+    fireEvent.change(screen.getByLabelText("Choose attachments"), { target: { files: [new File(["x".repeat(65537)], "large.log", { type: "text/plain" })] } });
+    expect(await screen.findByRole("alert")).toHaveTextContent("large.log exceeds the 64 KB per-file limit");
+    fireEvent.change(screen.getByPlaceholderText(/Ask about/), { target: { value: "draft" } });
+    expect(screen.getByRole("button", { name: "Edit queued message" })).toBeDisabled();
+    expect(screen.getByPlaceholderText(/Ask about/)).toHaveValue("draft");
+  } finally { stream.spy.mockRestore(); }
+});
+
+test("attachment-only queued turns survive a stop and remain editable after reload", async () => {
+  const stream = controlledStreams();
+  try {
+    const view = render(<ChatPanel userId="u1" />);
+    openChat("first", "asset:a");
+    await waitFor(() => expect(stream.bodies).toHaveLength(1));
+    fireEvent.change(screen.getByLabelText("Choose attachments"), { target: { files: [new File(["hello"], "notes.txt", { type: "text/plain" })] } });
+    await screen.findByRole("button", { name: "Remove notes.txt" });
+    fireEvent.keyDown(screen.getByPlaceholderText(/Ask about/), { key: "Enter" });
+    expect(screen.getByLabelText("Queued messages")).toHaveTextContent("notes.txt");
+    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Send next" }));
+    await waitFor(() => expect(stream.bodies).toHaveLength(2));
+    expect(stream.bodies[1].messages.at(-1)?.content).toBe('\n\n<attached_file name="notes.txt">\nhello\n</attached_file>');
+    stream.finish(1);
+    await waitFor(() => expect(localStorage.getItem("graph.chat.u1.sessions")).toContain('"content":"hello"'));
+    view.unmount();
+    render(<ChatPanel userId="u1" />);
+    fireEvent.click(screen.getByRole("button", { name: "Open AI assistant" }));
+    expect(screen.getByText(/notes.txt · 5 B/)).toBeInTheDocument();
+    fireEvent.click(screen.getAllByRole("button", { name: "Edit" }).at(-1)!);
+    expect(screen.getByRole("button", { name: "Remove notes.txt" })).toBeInTheDocument();
+  } finally { stream.spy.mockRestore(); }
+});
+
+test("drains an inactive session queued while another session streams", async () => {
+  const stream = controlledStreams();
+  try {
+    render(<ChatPanel userId="u1" />);
+    openChat("first", "asset:a");
+    await waitFor(() => expect(stream.bodies).toHaveLength(1));
+    fireEvent.click(screen.getByTitle("New chat"));
+    typeAndEnter("queued in second");
+    fireEvent.click(screen.getByTitle("New chat"));
+    stream.finish(0);
+    await waitFor(() => expect(stream.bodies).toHaveLength(2));
+    expect(stream.bodies[1].messages.at(-1)?.content).toBe("queued in second");
+    stream.finish(1);
+  } finally { stream.spy.mockRestore(); }
+});
+
+test("retries quota failures without attachment contents while retaining live content", async () => {
+  const stream = controlledStreams();
+  const original = Storage.prototype.setItem;
+  const save = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, key, value) {
+    if (key.endsWith(".sessions") && value.includes("secret attachment")) throw new DOMException("full", "QuotaExceededError");
+    original.call(this, key, value);
+  });
+  try {
+    render(<ChatPanel userId="u1" />);
+    fireEvent.click(screen.getByRole("button", { name: "Open AI assistant" }));
+    fireEvent.change(screen.getByLabelText("Choose attachments"), { target: { files: [new File(["secret attachment"], "note.txt", { type: "text/plain" })] } });
+    await screen.findByRole("button", { name: "Remove note.txt" });
+    typeAndEnter("inspect");
+    await waitFor(() => expect(stream.bodies).toHaveLength(1));
+    stream.finish(0);
+    await waitFor(() => expect(localStorage.getItem("graph.chat.u1.sessions")).toContain('"name":"note.txt"'));
+    expect(localStorage.getItem("graph.chat.u1.sessions")).not.toContain("secret attachment");
+    typeAndEnter("follow up");
+    await waitFor(() => expect(stream.bodies).toHaveLength(2));
+    expect(stream.bodies[1].messages[0].content).toContain("secret attachment");
+    stream.finish(1);
+  } finally { save.mockRestore(); stream.spy.mockRestore(); }
+});
+
+test("rejects oversized UTF-8 input combined with attachments without clearing the draft", async () => {
+  const stream = controlledStreams();
+  try {
+    render(<ChatPanel userId="u1" />);
+    fireEvent.click(screen.getByRole("button", { name: "Open AI assistant" }));
+    fireEvent.change(screen.getByLabelText("Choose attachments"), { target: { files: [new File(["file data"], "note.txt", { type: "text/plain" })] } });
+    await screen.findByRole("button", { name: "Remove note.txt" });
+    typeAndEnter("é".repeat(95_000));
+    expect(screen.getByRole("alert")).toHaveTextContent("190,000 byte limit");
+    expect(screen.getByPlaceholderText(/Ask about/)).toHaveValue("é".repeat(95_000));
+    expect(stream.bodies).toHaveLength(0);
+  } finally { stream.spy.mockRestore(); }
+});
+
+
+test("editing a message clears stale attachment errors", async () => {
+  const stream = controlledStreams();
+  try {
+    render(<ChatPanel userId="u1" />);
+    openChat("first", "asset:a");
+    await waitFor(() => expect(stream.bodies).toHaveLength(1));
+    stream.finish(0);
+    await screen.findByRole("button", { name: "Edit" });
+    fireEvent.change(screen.getByLabelText("Choose attachments"), { target: { files: [new File(["x".repeat(65537)], "large.log", { type: "text/plain" })] } });
+    await screen.findByRole("alert");
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  } finally { stream.spy.mockRestore(); }
+});

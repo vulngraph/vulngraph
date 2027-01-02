@@ -1,6 +1,14 @@
 package govern
 
-import "strings"
+import (
+	"context"
+	"fmt"
+	"strings"
+
+	"github.com/vulngraph/vulngraph/internal/app/finding"
+	"github.com/vulngraph/vulngraph/internal/app/reasoncache"
+	"github.com/vulngraph/vulngraph/internal/app/respond"
+)
 
 // QueueSummary is what the open queue asks of a person, as two counts:
 // Proposals is the queued clusters (one proposed action per check and action
@@ -9,6 +17,52 @@ import "strings"
 type QueueSummary struct {
 	Proposals int
 	Verdicts  int
+}
+
+// QueueSummaryResult carries the same scan bounds as Queue.
+type QueueSummaryResult struct {
+	QueueSummary
+	Truncated                     bool
+	DecisionsTotal, DecisionsRead int
+}
+
+// QueueSummary reads the live queue without building cards or teaching values.
+func (s *Service) QueueSummary(ctx context.Context) (QueueSummaryResult, error) {
+	lookup := s.findings.ByIDs
+	if narrow, ok := s.findings.(interface {
+		QueueSummaryByIDs(context.Context, []string) ([]finding.Finding, error)
+	}); ok {
+		lookup = narrow.QueueSummaryByIDs
+	}
+	q, scan, pol, err := s.loadQueue(ctx, "", reasoncache.ScanKey{}, lookup)
+	if err != nil {
+		return QueueSummaryResult{}, fmt.Errorf("QueueSummary: %w", err)
+	}
+	groups := make(map[string]*QueueItem)
+	var items []QueueItem
+	for _, e := range scan.entries {
+		f := scan.byID[e.FindingID]
+		key := f.CheckID + "|" + e.ActionClass
+		g := groups[key]
+		if g == nil {
+			title := f.Title
+			if title == "" && !e.Stale() {
+				title = e.Summary
+			}
+			g = &QueueItem{Title: title, CheckID: f.CheckID, ActionClass: e.ActionClass, SafetyBand: e.SafetyBand, ConfidenceScore: e.ConfidenceScore, Outcome: e.Outcome}
+			groups[key] = g
+		}
+		g.SafetyBand = respond.WorstSafetyBand(g.SafetyBand, e.SafetyBand)
+		g.Urgent = g.Urgent || respond.UrgentEvidence(f) != ""
+		if e.ConfidenceScore < g.ConfidenceScore {
+			g.ConfidenceScore = e.ConfidenceScore
+		}
+	}
+	for _, item := range groups {
+		items = append(items, *item)
+	}
+	items = applyPolicyRules(pol, items)
+	return QueueSummaryResult{QueueSummary: SummarizeQueue(items), Truncated: q.Truncated(), DecisionsTotal: q.DecisionsTotal, DecisionsRead: q.DecisionsRead}, nil
 }
 
 // SummarizeQueue counts the verdicts the queue needs, grouped exactly as the

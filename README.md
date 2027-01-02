@@ -22,42 +22,26 @@ Vulngraph connects your cloud accounts, clusters, identities, repositories and f
 
 ## How it works
 
-Your agent does the reasoning, edits the code and opens the pull request. Vulngraph supplies the facts, in four stages:
+Your agent reasons, edits code and opens the pull request. Vulngraph gives it observed production facts from your latest cloud syncs over MCP.
 
-| Stage | What happens |
-|---|---|
-| **Observe** | The agent asks about a repo, service or account and gets its live resources, exposure, identities, data and findings. |
-| **Remember** | It proposes what an engineer told it, such as which file deploys a role. Other agents see that only after a person accepts it. |
-| **Evaluate** | It checks specific properties, each answered `pass`, `fail` or `unknown`, and asks where the fix goes. |
-| **Verify** | After the merge, later cloud syncs show whether the finding resolved or the live resource is unchanged. |
+For example, suppose an agent is about to change `acme/infra`:
 
-For example, before changing `acme/infra` an agent gets this back (shortened):
+1. **See what the repo touches** — `get_context_bundle(repo="acme/infra")`
+   - **Observed resources:** `orders-alb` is internet-exposed; IAM role `github-deploy` trusts OIDC tokens from `acme/infra`.
+   - **Team notes:** Engineers already confirmed this account is `customer-dedicated (→ prod)`. When a person shares a new fact (such as which file deploys a role), the agent can propose it; other agents see it once a person accepts it.
+   - **Coverage gap:** Cluster `payments-eu-batch` has no Kubernetes connector yet, so its workload exposure is flagged as unread instead of clean.
 
-```jsonc
-// get_context_bundle: what does this repo run, and what has the team said about it?
-{
-  "honesty": { "exposure_known": false, "uncovered_clusters": ["payments-eu-batch"] },
-  "exposure_and_trust": { "exposed_assets": [{ "name": "orders-alb", "type": "load_balancer", "exposed": true }] },
-  "human_intent": { "claims": [{ "relation": "environment", "value": { "label": "customer-dedicated", "tier": "prod" }, "use": "answer" }] }
-}
+2. **Check specific properties** — `check_assertions` (`triage` / `full` profile)
+   - `no_kev_findings` on `acme/infra` → **`pass`** (across observed inventory)
+   - `oidc_subject_constrained` on `acme/infra` → **`fail`** (`github-deploy` trusts any branch)
+   - `not_internet_exposed` on the batch service → **`unknown`** (nothing exposed was seen, but `payments-eu-batch` wasn't read)
 
-// check_assertions: which properties hold?
-{
-  "results": [
-    { "check": "no_kev_findings", "verdict": "pass" },
-    { "check": "oidc_subject_constrained", "verdict": "fail", "evidence": ["arn:aws:iam::111122223333:role/github-deploy"] },
-    { "check": "not_internet_exposed", "verdict": "unknown", "reason": "Kubernetes coverage is incomplete" }
-  ]
-}
+3. **Find the exact file and approval rule** — `plan_code_fix`
+   - Points to `acme/infra` → `envs/prod/ci/github-oidc.tf` with gate `pr_review` (GitHub review is the approval). When branch review protection is missing, unreadable or insufficient, the gate is `vulngraph_approval` and the agent files `propose_code_fix` for a person to approve first.
+   - If the graph can't prove which file owns the resource—or sources conflict—it returns `abstain: true` with the `reason` instead of guessing.
 
-// plan_code_fix: where does the fix for github-deploy go, and who approves it?
-{
-  "target": { "repo": "acme/infra", "path": "envs/prod/ci/github-oidc.tf" },
-  "gate": { "kind": "pr_review" }
-}
-```
-
-`orders-alb` is exposed to the internet, and the team calls this account `customer-dedicated (→ prod)`. The CI deploy role trusts any branch, and the fix belongs in one `.tf` file. One cluster was never read, so the exposure check returns `unknown` instead of passing. Had the file not been established, `plan_code_fix` would have declined to guess and named the gap in `missing_context`.
+4. **Verify after merge** — `link_pull_request`
+   - The agent opens the PR with its own GitHub access and links it. Later cloud syncs show whether the live resource changed and the finding resolved.
 
 **[Read the security context primitives deep dive →](https://docs.vulngraph.ai/context-primitives-spec/)**
 

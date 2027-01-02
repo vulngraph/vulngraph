@@ -7,7 +7,9 @@ hide:
 
 # A self-hosted security graph
 
-Vulngraph connects cloud inventory, identities, code and findings. Explore relationships in the browser, query the graph, or connect a client over MCP. A person approves every state-changing action.
+Vulngraph connects cloud inventory, identities, code and findings. Explore relationships in the browser, query the graph, or connect a client over MCP. A person approves each state-changing remediation.
+
+Opt-in AWS `discover_eks` creates and reconciles EKS connectors. GitHub OIDC trust checks and CI-to-cloud scoring connect workflow findings to cloud identities. In Settings, Estate Context shows ownership, connector environments, Kubernetes coverage and declared knowledge. Finding detail has an Action Plan; optional AI Chat shows a live tool trail and offers disposition drafts for a person to confirm.
 
 [Run the local demo](getting-started.md#1-run-it-locally){ .md-button .md-button--primary }
 [Connect a real account](connecting.md){ .md-button }
@@ -58,6 +60,7 @@ resources and their relationships.
 - [Cloud security](use-cases/cloud-security.md)
 - [Detection and response](use-cases/detection-response.md)
 - [Agent access and optional AI](agent-access.md): connect an agent with OAuth or a key, limit it to some tools and accounts, and let it propose fixes
+- [Security context primitives](context-primitives-spec.md): bounded paths, assertions, coverage and scoped context for MCP clients
 - [Notes on assets and findings](notes.md)
 - [Correctness reports and truth cases](correctness.md): report a wrong answer, pin it as a truth case, and re-check it after every deploy
 - [Runtime events](runtime-events.md): Falco, Tetragon, Sysdig Secure and GuardDuty EKS runtime events on workloads

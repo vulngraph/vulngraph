@@ -61,7 +61,7 @@ MATCH (n:Asset {id: '0'})-[r:ConnectedViaSG|ExecutesAs|HasRole|Accesses|DnsPoint
 RETURN n, r, m LIMIT 50
 
 // vulngraph-corpus: frontend/src/routes/FindingDetail.tsx#FindingDetail
-MATCH (a {id: 0}) RETURN a
+MATCH (a {id: 0}) OPTIONAL MATCH (a)-[r]-(b) RETURN a, r, b LIMIT 50
 
 // vulngraph-corpus: frontend/src/routes/Identity.tsx#overview
 MATCH (src:Asset)-[r:ExecutesAs|HasRole]->(role:IamRole)

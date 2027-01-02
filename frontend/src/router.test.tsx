@@ -142,19 +142,17 @@ test("hovering a finding link prefetches the finding", async () => {
   let fetched = 0;
   server.use(
     meHandler("viewer"),
-    http.get("/api/findings/clusters", () =>
-      HttpResponse.json({
-        items: [{ check_id: "c1", title: "Open SSH", severity: "high", source: "cspm", max_score: 90, worst_band: "page",
-          instances: 1, resources: 1, known_exploited: false, last_detected: "2026-06-10T00:00:00Z", top_finding_id: "f-hover" }],
-        total_checks: 1, truncated: false,
-      })),
+    http.get("/api/findings", () => HttpResponse.json({
+      items: [{ id: "f-hover", title: "Open SSH", severity: "high", source: "cspm", type: "exposure", score: 90, score_band: "page", resource_id: "r1", detected_at: "2026-06-10T00:00:00Z", enrichment_state: "enriched" }], next_cursor: "",
+    })),
     http.get("/api/findings/f-hover", () => {
       fetched++;
       return HttpResponse.json({ detail: "not needed" }, { status: 404 });
     }),
   );
-  const { client } = renderApp("/home");
-  const link = await screen.findByRole("link", { name: "Open SSH" });
+  const { client } = renderApp("/investigate/findings?view=urgent");
+  const row = (await screen.findByText("Open SSH")).closest("tr")!;
+  const link = row.querySelector("a")!;
   expect(fetched).toBe(0);
   fireEvent.mouseEnter(link);
   await waitFor(() => expect(fetched).toBe(1));

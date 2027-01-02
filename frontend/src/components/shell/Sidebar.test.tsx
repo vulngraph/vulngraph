@@ -106,7 +106,8 @@ describe("desktop sidebar", () => {
 
   test("a group folds away and stays folded, but the current page's group can't be folded", async () => {
     server.use(meHandler("viewer"));
-    const first = renderApp("/settings?sub=ownership");
+    const first = renderApp(QUIET_PAGE);
+    await quietSidebar();
     const nav = await mainNav();
     const inventory = within(nav).getByRole("button", { name: "Inventory" });
     expect(inventory).toHaveAttribute("aria-expanded", "false");
@@ -117,12 +118,13 @@ describe("desktop sidebar", () => {
     expect(within(nav).queryByRole("link", { name: "Assets" })).not.toBeInTheDocument();
     first.unmount();
 
-    renderApp("/settings?sub=ownership");
+    renderApp(QUIET_PAGE);
+    await quietSidebar();
     const again = await mainNav();
     expect(within(again).queryByRole("link", { name: "Assets" })).not.toBeInTheDocument();
-    // Ownership lives in System, the group of the page we are on.
+    // Appearance belongs to System, the group of the page we are on.
     expect(within(again).getByRole("button", { name: "System" })).toBeDisabled();
-    expect(within(again).getByRole("link", { name: "Ownership" })).toHaveAttribute("aria-current", "page");
+    expect(within(again).getByRole("link", { name: "Ownership" })).toBeInTheDocument();
   });
 });
 
@@ -207,5 +209,6 @@ test("defaults to triage open and expands the active group", async () => {
   expect(within(nav).getByRole("button", { name: "Triage" })).toHaveAttribute("aria-expanded", "true");
   expect(within(nav).getByRole("button", { name: "Inventory" })).toHaveAttribute("aria-expanded", "false");
   expect(within(nav).getByRole("button", { name: "Agent" })).toHaveAttribute("aria-expanded", "false");
-  expect(within(nav).getByRole("button", { name: "System" })).toHaveAttribute("aria-expanded", "false");
+  expect(within(nav).getByRole("button", { name: "System" })).toHaveAttribute("aria-expanded", "true");
+  expect(within(nav).getByRole("button", { name: "System" })).toBeDisabled();
 });

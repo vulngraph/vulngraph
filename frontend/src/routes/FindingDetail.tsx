@@ -74,6 +74,8 @@ export function FindingDetail() {
           <h1 className="min-w-0 flex-1 basis-64 break-words font-display text-xl text-text">{f.title}</h1>
         </div>
         <div className="mt-1 text-[11px] text-text-3 wrap-anywhere">{sourceLabel(f.source)} · {f.check_id ?? f.type}</div>
+        {f.resolved_at && <p className="text-[12px] text-text-2">Resolved {new Date(f.resolved_at).toLocaleDateString()}</p>}
+        {f.suppression_known === false ? <p className="text-[12px] text-text-2">suppression status unavailable</p> : f.is_suppressed && <p className="text-[12px] text-text-2">{f.suppression_expires_at ? `suppressed until ${new Date(f.suppression_expires_at).toLocaleDateString()}` : "suppressed"}</p>}
         {/* Verdict — severity, KEV, must-fix class at a glance */}
         <div className="mb-4" data-testid="verdict">
           <div className="flex flex-wrap items-center gap-2">

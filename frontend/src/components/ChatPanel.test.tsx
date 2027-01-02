@@ -728,3 +728,73 @@ test("attachment-only queued turns survive a stop and remain editable after relo
     expect(screen.getByRole("button", { name: "Remove notes.txt" })).toBeInTheDocument();
   } finally { stream.spy.mockRestore(); }
 });
+
+test("drains an inactive session queued while another session streams", async () => {
+  const stream = controlledStreams();
+  try {
+    render(<ChatPanel userId="u1" />);
+    openChat("first", "asset:a");
+    await waitFor(() => expect(stream.bodies).toHaveLength(1));
+    fireEvent.click(screen.getByTitle("New chat"));
+    typeAndEnter("queued in second");
+    fireEvent.click(screen.getByTitle("New chat"));
+    stream.finish(0);
+    await waitFor(() => expect(stream.bodies).toHaveLength(2));
+    expect(stream.bodies[1].messages.at(-1)?.content).toBe("queued in second");
+    stream.finish(1);
+  } finally { stream.spy.mockRestore(); }
+});
+
+test("retries quota failures without attachment contents while retaining live content", async () => {
+  const stream = controlledStreams();
+  const original = Storage.prototype.setItem;
+  const save = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, key, value) {
+    if (key.endsWith(".sessions") && value.includes("secret attachment")) throw new DOMException("full", "QuotaExceededError");
+    original.call(this, key, value);
+  });
+  try {
+    render(<ChatPanel userId="u1" />);
+    fireEvent.click(screen.getByRole("button", { name: "Open AI assistant" }));
+    fireEvent.change(screen.getByLabelText("Choose attachments"), { target: { files: [new File(["secret attachment"], "note.txt", { type: "text/plain" })] } });
+    await screen.findByRole("button", { name: "Remove note.txt" });
+    typeAndEnter("inspect");
+    await waitFor(() => expect(stream.bodies).toHaveLength(1));
+    stream.finish(0);
+    await waitFor(() => expect(localStorage.getItem("graph.chat.u1.sessions")).toContain('"name":"note.txt"'));
+    expect(localStorage.getItem("graph.chat.u1.sessions")).not.toContain("secret attachment");
+    typeAndEnter("follow up");
+    await waitFor(() => expect(stream.bodies).toHaveLength(2));
+    expect(stream.bodies[1].messages[0].content).toContain("secret attachment");
+    stream.finish(1);
+  } finally { save.mockRestore(); stream.spy.mockRestore(); }
+});
+
+test("rejects oversized UTF-8 input combined with attachments without clearing the draft", async () => {
+  const stream = controlledStreams();
+  try {
+    render(<ChatPanel userId="u1" />);
+    fireEvent.click(screen.getByRole("button", { name: "Open AI assistant" }));
+    fireEvent.change(screen.getByLabelText("Choose attachments"), { target: { files: [new File(["file data"], "note.txt", { type: "text/plain" })] } });
+    await screen.findByRole("button", { name: "Remove note.txt" });
+    typeAndEnter("é".repeat(95_000));
+    expect(screen.getByRole("alert")).toHaveTextContent("190,000 byte limit");
+    expect(screen.getByPlaceholderText(/Ask about/)).toHaveValue("é".repeat(95_000));
+    expect(stream.bodies).toHaveLength(0);
+  } finally { stream.spy.mockRestore(); }
+});
+
+
+test("editing a message clears stale attachment errors", async () => {
+  const stream = controlledStreams();
+  try {
+    render(<ChatPanel userId="u1" />);
+    openChat("first", "asset:a");
+    await waitFor(() => expect(stream.bodies).toHaveLength(1));
+    stream.finish(0);
+    await screen.findByRole("button", { name: "Edit" });
+    fireEvent.change(screen.getByLabelText("Choose attachments"), { target: { files: [new File(["x".repeat(65537)], "large.log", { type: "text/plain" })] } });
+    await screen.findByRole("alert");
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  } finally { stream.spy.mockRestore(); }
+});

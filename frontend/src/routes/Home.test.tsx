@@ -220,8 +220,10 @@ test("loading is not presented as zero", async () => {
   );
   renderApp("/home");
   expect(
-    await screen.findByText("Urgent findings unknown"),
+    await screen.findByText("Loading urgent findings…"),
   ).toBeInTheDocument();
+  expect(screen.getByText(/Loading score count/)).toBeInTheDocument();
+  expect(screen.queryByText("Urgent findings unknown")).not.toBeInTheDocument();
   expect(screen.queryByText("0 urgent findings")).not.toBeInTheDocument();
 });
 
@@ -274,4 +276,21 @@ test("a runtime alert is separate from findings and a blocked worker raises a ba
   renderApp("/home");
   expect(await screen.findByText(/2 open runtime alerts/)).toBeInTheDocument();
   expect(await screen.findByText("Graph refresh is waiting for memory")).toBeInTheDocument();
+});
+
+
+test("zero scored findings with unscored findings is not an all-clear", async () => {
+  server.use(http.get("/api/findings/summary", () => HttpResponse.json({ ...summary, by_band: {}, by_must_fix_class: { unknown: 40 }, unenriched: 40 })), ...base());
+  renderApp("/home");
+  const urgent = (await screen.findByText("0 urgent findings")).closest("a")!;
+  expect(urgent).toHaveTextContent("40 findings not scored yet — not an all-clear");
+  expect(screen.getByText("0 findings scored 81+ (40 not scored yet) →")).toBeInTheDocument();
+});
+
+test("first run does not show empty connector and benchmark counts", async () => {
+  server.use(http.get("/api/connectors", () => HttpResponse.json([])), http.get("/api/compliance", () => HttpResponse.json({ total: 0, passing: 0, failing: 0, partial: 0, not_assessed: 0, out_of_scope: 0, controls: [] })), ...base());
+  renderApp("/home");
+  await screen.findByText("Connect your first source");
+  expect(screen.queryByText(/Connectors: 0\/0 synced/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/Benchmark controls: 0 of 0 passing/)).not.toBeInTheDocument();
 });

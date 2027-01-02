@@ -48,6 +48,7 @@ export function Home() {
     view: "flat",
     limit: 1,
   });
+  const firstRun = connectors.isSuccess && connectors.data.length === 0;
   const health = countConnectorHealth(connectors.data ?? []);
   const total = (connectors.data?.length ?? 0) - health.disabled;
   const issues = [
@@ -145,7 +146,7 @@ export function Home() {
           {issues ? ` · ${issues}` : ""}
         </p>
       </div>
-      {connectors.isSuccess && connectors.data.length === 0 && (
+      {firstRun && (
         <ConnectSourceNotice variant="panel" />
       )}
       {(summary.data?.runtime_alerts ?? 0) > 0 && (
@@ -175,12 +176,17 @@ export function Home() {
             className="rounded-xl border border-amber/40 bg-amber/5 p-4"
           >
             <span className="font-medium text-text">
-              {summary.isError
+              {summary.isPending
+                ? "Loading urgent findings…"
+                : summary.isError
                 ? "Urgent findings unavailable"
                 : urgency === undefined
                   ? "Urgent findings unknown"
                   : `${fmt(urgency)} urgent finding${urgency === 1 ? "" : "s"}`}
             </span>
+            {urgency === 0 && (unenriched ?? 0) > 0 && (
+              <span className="mt-1 block text-[12px] text-text-2">{fmt(unenriched!)} findings not scored yet — not an all-clear</span>
+            )}
             <span className="mt-1 block text-teal">Review findings →</span>
           </Link>
           <Link
@@ -209,11 +215,13 @@ export function Home() {
           search={{ view: "all", band: "page", grouped: false }}
           className="mt-2 inline-block text-[12px] text-text-2 hover:text-teal"
         >
-          {summary.isError
+          {summary.isPending
+            ? "Loading score count…"
+            : summary.isError
             ? "Score count unavailable"
             : page === undefined
               ? "Score count unknown"
-              : `${fmt(page)} findings scored ${SCORE_THRESHOLDS.page}+`}{" "}
+              : `${fmt(page)} findings scored ${SCORE_THRESHOLDS.page}+${page === 0 && (unenriched ?? 0) > 0 ? ` (${fmt(unenriched!)} not scored yet)` : ""}`}{" "}
           →
         </Link>
       </section>
@@ -222,7 +230,7 @@ export function Home() {
           Data coverage
         </h2>
         <div className="flex flex-wrap gap-x-5 gap-y-2 text-[12px] text-text-2">
-          <Link
+          {!firstRun && <Link
             to="/settings"
             search={{ sub: "connectors" }}
             className="hover:text-teal"
@@ -234,7 +242,7 @@ export function Home() {
                 ? "loading…"
                 : issues || `${fmt(health.ok)}/${fmt(total)} synced`}{" "}
             →
-          </Link>
+          </Link>}
           {unenriched !== undefined && unenriched > 0 && (
             <span>{fmt(unenriched)} awaiting scoring</span>
           )}
@@ -242,7 +250,7 @@ export function Home() {
           {!summary.isError &&
             summary.isSuccess &&
             unenriched === undefined && <span>Scoring status unknown</span>}
-          <Link to="/compliance" className="hover:text-teal">
+          {(!firstRun || !controls || controls.total - controls.out_of_scope > 0) && <Link to="/compliance" className="hover:text-teal">
             Benchmark controls:{" "}
             {compliance.isError
               ? "unavailable"
@@ -251,7 +259,7 @@ export function Home() {
                 : controlIssues ||
                   `${fmt(controls.passing)} of ${fmt(controls.total - controls.out_of_scope)} passing`}{" "}
             →
-          </Link>
+          </Link>}
           {graphStatus.isError && <span>Worker capacity unavailable</span>}
           {graphStatus.isPending && <span>Worker capacity loading…</span>}
           {!showCapacityBanner &&

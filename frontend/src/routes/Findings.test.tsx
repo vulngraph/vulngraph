@@ -5,6 +5,7 @@ import { server } from "../test/setup";
 import { meHandler } from "../test/handlers";
 import { renderApp } from "../test/render";
 import { parseFilters, resolveView } from "./Findings";
+import { mustFixEmptyMessage } from "../components/MustFixView";
 import scoreBands from "../generated/score-bands.json";
 
 function minScore(band: string): number {
@@ -1036,4 +1037,11 @@ test("urgent does not probe an unfiltered page and missing classes remain unknow
   expect(reads.length).toBeGreaterThan(0);
   expect(reads.every((s) => new URLSearchParams(s).get("must_fix") === "true")).toBe(true);
   expect(screen.queryByText(/Every open finding has a class/)).not.toBeInTheDocument();
+});
+
+
+test("unscored findings prevent the empty urgency view claiming all have a class", () => {
+  const text = mustFixEmptyMessage({ ...emptySummary, by_must_fix_class: {}, unenriched: 40 } as Parameters<typeof mustFixEmptyMessage>[0], false);
+  expect(text).toContain("40 findings await enrichment");
+  expect(text).not.toContain("Every open finding has a class");
 });

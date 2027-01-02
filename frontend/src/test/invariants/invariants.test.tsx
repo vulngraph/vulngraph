@@ -29,7 +29,7 @@ describe("a floor never reads as a count", () => {
     use("queue-floor");
     renderApp("/");
     // The card has read the queue once it shows either of its states.
-    await waitFor(() => expect(pageText()).toMatch(/pending decisions were read|No verdicts waiting/));
+    await waitFor(() => expect(pageText()).toMatch(/Review count incomplete|decisions checked|pending decisions were read|No verdicts waiting/));
     return pageText();
   }
 

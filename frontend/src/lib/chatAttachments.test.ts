@@ -23,3 +23,11 @@ test("validates file types, UTF-8, count and byte limits without truncation", as
 test("formats attachments with exact content and escaped names", () => {
   expect(withAttachments("question", [{ name: 'a"<.txt', size: 3, content: "x\ny" }])).toBe('question\n\n<attached_file name="a&quot;&lt;.txt">\nx\ny\n</attached_file>');
 });
+
+
+test("accepts browser code MIME types by extension while checking bytes", async () => {
+  const files = [new File(["let a = 1"], "a.js", { type: "application/javascript" }), new File(["echo hi"], "a.sh", { type: "application/x-sh" }), new File(["select 1"], "a.sql", { type: "application/sql" }), new File(["text"], "a.js", { type: "application/octet-stream" }), new File(["abc"], "bad.pdf", { type: "application/pdf" })];
+  const result = await readAttachments(files, []);
+  expect(result.attachments.map((a) => a.name)).toEqual(["a.js", "a.sh", "a.sql", "a.js"]);
+  expect(result.errors).toHaveLength(1);
+});

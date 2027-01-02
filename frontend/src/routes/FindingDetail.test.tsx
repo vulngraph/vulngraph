@@ -525,3 +525,19 @@ test("manage keeps admin resolve and suppress confirmations behind a disclosure"
   expect(screen.getByPlaceholderText("Reason (required)…")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Confirm" })).toBeDisabled();
 });
+
+
+test.each([
+  ["viewer", { is_suppressed: true, suppression_known: true, suppression_expires_at: "2027-01-01T00:00:00Z" }, /suppressed until/],
+  ["admin", { is_suppressed: true, suppression_known: true, suppression_expires_at: "2027-01-01T00:00:00Z" }, /suppressed until/],
+  ["viewer", { suppression_known: false }, /suppression status unavailable/],
+  ["admin", { suppression_known: false }, /suppression status unavailable/],
+  ["viewer", { resolved_at: "2027-01-01T00:00:00Z" }, /Resolved/],
+  ["admin", { resolved_at: "2027-01-01T00:00:00Z" }, /Resolved/],
+])("finding status is visible outside Manage for %s: %s", async (role, state, label) => {
+  server.use(meHandler(role as "admin" | "viewer"), http.get("/api/findings/f1", () => HttpResponse.json({ ...context, ...state })), http.get("/api/beliefs/f1", () => new HttpResponse(null, { status: 404 })));
+  renderApp("/investigate/findings/f1");
+  const status = (await screen.findAllByText(label)).find((element) => !element.closest("details"));
+  expect(status).toBeDefined();
+  expect(status).toBeVisible();
+});

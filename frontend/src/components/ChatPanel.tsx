@@ -76,7 +76,16 @@ function saveSessions(store: ChatStore, sessions: Session[]) {
       .slice(-MAX_PER_SESSION)
       .map(({ id, role, content, attachments, error, actions, dispositions, tools }) => ({ id, role, content, attachments, error, actions, dispositions, tools: tools?.filter((t) => t.ok !== undefined) })),
   }));
-  store.save("sessions", JSON.stringify(clean));
+  const withoutContents = () => clean.map((s) => ({
+    ...s,
+    messages: s.messages.map((m) => ({ ...m, attachments: m.attachments?.map(({ name, size }) => ({ name, size })) })),
+  }));
+  const serialized = JSON.stringify(clean);
+  try {
+    store.save("sessions", serialized.length > 1_500_000 ? JSON.stringify(withoutContents()) : serialized);
+  } catch {
+    try { store.save("sessions", JSON.stringify(withoutContents())); } catch { /* History stays in memory. */ }
+  }
 }
 
 // toHistory is what a new turn resends as context: never a failed turn and
@@ -432,6 +441,10 @@ export function ChatPanel({ userId }: { userId: string }) {
 
   const send = useCallback(async (text: string, retryId?: string, files: ChatAttachment[] = [], targetId?: string, editId?: string) => {
     const trimmed = text.trim();
+    if (!retryId && new TextEncoder().encode(withAttachments(trimmed, files)).length > 190_000) {
+      setAttachmentErrors(["Message and attachments exceed the 190,000 byte limit."]);
+      return;
+    }
     if ((!trimmed && !files.length && !retryId) || (busyRef.current && retryId)) return;
 
     // Get or create an active session using the ref (avoids stale closure)
@@ -578,8 +591,9 @@ export function ChatPanel({ userId }: { userId: string }) {
   useEffect(() => {
     if (!drainId || streaming) return;
     setDrainId(null);
-    const nextId = queuesRef.current[drainId]?.length ? drainId : activeIdRef.current;
-    if (!nextId || pausedRef.current[nextId]) return;
+    const eligible = (id: string | null) => !!id && !pausedRef.current[id] && (queuesRef.current[id]?.length ?? 0) > 0;
+    const nextId = eligible(drainId) ? drainId : eligible(activeIdRef.current) ? activeIdRef.current : Object.keys(queuesRef.current).find(eligible);
+    if (!nextId) return;
     const queue = queuesRef.current[nextId] ?? [];
     if (!queue.length || !sessionsRef.current.some((s) => s.id === nextId)) return;
     updateQueue(nextId, queue.slice(1));
@@ -592,6 +606,14 @@ export function ChatPanel({ userId }: { userId: string }) {
 
   function submit() {
     if (readingFiles || (!input.trim() && !attachments.length)) return;
+    if (new TextEncoder().encode(withAttachments(input.trim(), attachments)).length > 190_000) {
+      setAttachmentErrors(["Message and attachments exceed the 190,000 byte limit."]);
+      return;
+    }
+    if (attachments.some((a) => a.content === undefined)) {
+      setAttachmentErrors(["Attachment content is unavailable after reload. Remove or attach the file again."]);
+      return;
+    }
     void send(input, undefined, attachments, undefined, editing?.sessionId === activeId ? editing.messageId : undefined);
     setInput("");
     clearAttachments();
@@ -603,7 +625,7 @@ export function ChatPanel({ userId }: { userId: string }) {
     if (!el) return;
     el.style.height = "auto";
     el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
-  }, [input, open]);
+  }, [input, open, widthMode, customWidth]);
 
   function handleKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
     if (e.key === "Enter" && !e.shiftKey) {
@@ -919,7 +941,7 @@ export function ChatPanel({ userId }: { userId: string }) {
                     wordBreak: "break-word",
                   }}>
                     {isUser ? (
-                      <><span style={{ whiteSpace: "pre-wrap" }}>{msg.content}</span>{msg.attachments?.map((a, i) => <div key={`${a.name}-${i}`} style={{ fontSize: 11, color: "var(--graph-text-3)" }}>📎 {a.name} · {attachmentSize(a.size)}</div>)}</>
+                      <><span style={{ whiteSpace: "pre-wrap" }}>{msg.content}</span>{msg.attachments?.map((a, i) => <div key={`${a.name}-${i}`} style={{ fontSize: 11, color: "var(--graph-text-3)" }}>📎 {a.name} · {attachmentSize(a.size)}{a.content === undefined && " · content unavailable"}</div>)}</>
                     ) : msg.streaming && msg.content.length === 0 ? (
                       <span style={{ display: "flex", gap: "3px", alignItems: "center", height: "16px" }}>
                         {[0,1,2].map((i) => (
@@ -942,7 +964,7 @@ export function ChatPanel({ userId }: { userId: string }) {
                       </>
                     )}
                   </div>
-                  {isUser && <button disabled={streaming || readingFiles || !!input || attachments.length > 0} title="Clear the composer before editing" onClick={() => { setInput(msg.content); composerVersionRef.current++; attachmentsRef.current = msg.attachments ?? []; setAttachments(attachmentsRef.current); setEditing({ sessionId: activeId!, messageId: msg.id }); textareaRef.current?.focus(); }} style={{ color: "var(--graph-text-3)", background: "transparent", border: 0, cursor: "pointer", fontSize: 11 }}>Edit</button>}
+                  {isUser && <button disabled={streaming || readingFiles || !!input || attachments.length > 0} title="Clear the composer before editing" onClick={() => { setAttachmentErrors([]); setInput(msg.content); composerVersionRef.current++; attachmentsRef.current = msg.attachments ?? []; setAttachments(attachmentsRef.current); setEditing({ sessionId: activeId!, messageId: msg.id }); textareaRef.current?.focus(); }} style={{ color: "var(--graph-text-3)", background: "transparent", border: 0, cursor: "pointer", fontSize: 11 }}>Edit</button>}
                   {!isUser && msg.tools && msg.tools.length > 0 && <div style={{ width: "100%", fontSize: 11, color: "var(--graph-text-3)" }}>
                     {msg.streaming && msg.tools.filter((t) => t.ok === undefined).map((t) => <div key={t.id} style={{ color: "var(--graph-teal)" }}><span style={{ animation: "chat-cursor-blink 1.2s ease-in-out infinite" }}>●</span> Checking <code>{t.name}</code>…{t.target && ` ${t.target}`}</div>)}
                     {doneTools.length > 0 && <details><summary style={{ cursor: "pointer" }}>Checked {doneTools.length} {doneTools.length === 1 ? "source" : "sources"}</summary>
@@ -984,12 +1006,12 @@ export function ChatPanel({ userId }: { userId: string }) {
               </div>
               {queued.map((item) => <div key={item.id} style={{ display: "flex", gap: 8, alignItems: "center", marginTop: 8 }}>
                 <div style={{ flex: 1, minWidth: 0 }}><div style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{item.editId ? "Edit: " : ""}{item.text}</div>{item.attachments.map((a, i) => <div key={`${a.name}-${i}`} style={{ color: "var(--graph-text-3)", fontSize: 11, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>📎 {a.name} · {attachmentSize(a.size)}</div>)}</div>
-                <button aria-label="Edit queued message" disabled={readingFiles || !!input || attachments.length > 0} title="Clear the composer before editing" onClick={() => { if (!activeId) return; setInput(item.text); composerVersionRef.current++; attachmentsRef.current = item.attachments; setAttachments(item.attachments); setEditing(item.editId ? { sessionId: activeId, messageId: item.editId } : null); updateQueue(activeId, queued.filter((q) => q.id !== item.id)); textareaRef.current?.focus(); }}>Edit</button>
+                <button aria-label="Edit queued message" disabled={readingFiles || !!input || attachments.length > 0} title="Clear the composer before editing" onClick={() => { if (!activeId) return; setAttachmentErrors([]); setInput(item.text); composerVersionRef.current++; attachmentsRef.current = item.attachments; setAttachments(item.attachments); setEditing(item.editId ? { sessionId: activeId, messageId: item.editId } : null); updateQueue(activeId, queued.filter((q) => q.id !== item.id)); textareaRef.current?.focus(); }}>Edit</button>
                 <button aria-label="Remove queued message" onClick={() => { if (activeId) updateQueue(activeId, queued.filter((q) => q.id !== item.id)); }}>×</button>
               </div>)}
             </div>}
             {editing && <div style={{ fontSize: 11, marginBottom: 6, color: "var(--graph-text-3)" }}>Editing message · subsequent turns will be removed <button onClick={() => setEditing(null)}>Cancel</button></div>}
-            {attachments.length > 0 && <div className="chat-attachment" style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 8 }}>{attachments.map((a, i) => <span key={`${a.name}-${i}`} style={{ padding: "3px 7px", border: "1px solid var(--graph-border)", borderRadius: 8, fontSize: 11, overflowWrap: "anywhere" }}>📎 {a.name} · {attachmentSize(a.size)} <button disabled={readingFiles} aria-label={`Remove ${a.name}`} onClick={() => { const next = attachmentsRef.current.filter((_, n) => n !== i); attachmentsRef.current = next; setAttachments(next); }}>×</button></span>)}</div>}
+            {attachments.length > 0 && <div className="chat-attachment" style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 8 }}>{attachments.map((a, i) => <span key={`${a.name}-${i}`} style={{ padding: "3px 7px", border: "1px solid var(--graph-border)", borderRadius: 8, fontSize: 11, overflowWrap: "anywhere" }}>📎 {a.name} · {attachmentSize(a.size)}{a.content === undefined && " · content unavailable"} <button disabled={readingFiles} aria-label={`Remove ${a.name}`} onClick={() => { const next = attachmentsRef.current.filter((_, n) => n !== i); attachmentsRef.current = next; setAttachments(next); }}>×</button></span>)}</div>}
             {attachmentErrors.map((error, i) => <div role="alert" key={`${error}-${i}`} style={{ color: "var(--graph-red)", fontSize: 11, marginBottom: 6 }}>{error} <button aria-label="Dismiss attachment error" onClick={() => setAttachmentErrors((prev) => prev.filter((_, n) => n !== i))}>×</button></div>)}
             <div style={{ display: "flex", gap: "8px", alignItems: "flex-end" }}>
               <input ref={fileInputRef} aria-label="Choose attachments" type="file" multiple hidden onChange={(e) => { addFiles(Array.from(e.target.files ?? [])); e.target.value = ""; }} />

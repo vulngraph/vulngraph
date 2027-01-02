@@ -1,7 +1,7 @@
 export interface ChatAttachment {
   name: string;
   size: number;
-  content: string;
+  content?: string;
 }
 
 const extensions = /\.(json|yaml|yml|tf|tfvars|hcl|log|txt|md|csv|xml|toml|sh|py|go|ts|tsx|js|sql|dockerfile|ini|conf|policy)$/i;
@@ -24,7 +24,9 @@ export async function readAttachments(files: File[], current: ChatAttachment[]):
     if (file.size > 64 * 1024) { errors.push(`${file.name} exceeds the 64 KB per-file limit.`); continue; }
     if (attachments.reduce((sum, a) => sum + a.size, 0) + file.size > 120 * 1024) { errors.push(`${file.name} exceeds the 120 KB total attachment limit.`); continue; }
     const mime = file.type.toLowerCase().split(";")[0];
-    if ((mime && !mime.startsWith("text/") && !["application/json", "application/yaml", "application/x-yaml", "application/xml"].includes(mime)) || (!mime && !extensions.test(file.name) && file.name.toLowerCase() !== "dockerfile")) {
+    const supportedName = extensions.test(file.name) || file.name.toLowerCase() === "dockerfile";
+    const binaryMime = /^(image|audio|video|font)\//.test(mime) || ["application/pdf", "application/zip", "application/octet-stream"].includes(mime);
+    if ((!supportedName && (binaryMime || !mime.startsWith("text/"))) || (!mime && !supportedName)) {
       errors.push(binaryError); continue;
     }
     try {
@@ -44,5 +46,5 @@ export function attachmentSize(size: number): string {
 }
 
 export function withAttachments(content: string, attachments: ChatAttachment[] = []): string {
-  return content + attachments.map((a) => `\n\n<attached_file name="${a.name.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\n/g, "&#10;").replace(/\r/g, "&#13;")}">\n${a.content}\n</attached_file>`).join("");
+  return content + attachments.map((a) => `\n\n<attached_file name="${a.name.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\n/g, "&#10;").replace(/\r/g, "&#13;")}">\n${a.content ?? "[Attachment content unavailable after reload]"}\n</attached_file>`).join("");
 }

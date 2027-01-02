@@ -114,6 +114,9 @@ export function mustFixEmptyMessage(summary: FindingSummary | undefined, failed:
   if (unproven > 0) {
     parts.push(`${unproven.toLocaleString()} ${unproven === 1 ? "is a privilege-escalation path" : "are privilege-escalation paths"} whose escalation was not measured (unproven)`);
   }
+  if ((summary.unenriched ?? 0) > 0 && unclassed === 0) {
+    parts.push(`${summary.unenriched!.toLocaleString()} findings await enrichment and may not have an urgency class`);
+  }
   if (parts.length === 0) return `${head} Every open finding has a class. Check Quick wins for low-risk fixes.`;
   return `${head} ${parts.join("; ")}. This is not evidence that nothing is reachable or exploitable.`;
 }

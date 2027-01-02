@@ -133,7 +133,8 @@ export function Sidebar({
           {NAV_GROUPS.map((group) => {
             const items = visibleItems(group);
             if (items.length === 0) return null;
-            const holdsActive = current?.group.label === group.label;
+            const holdsActive = current?.group.label === group.label ||
+              (group.label === "System" && location.pathname === "/settings" && !current);
             // The group holding the current page always stays open, and the
             // icon rail always lists every entry.
             const open = rail || holdsActive || !closed.has(group.label);

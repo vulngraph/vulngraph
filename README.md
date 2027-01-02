@@ -10,7 +10,6 @@
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-0f766e?style=flat-square)](LICENSE)
 [![Latest release](https://img.shields.io/github/v/release/vulngraph/vulngraph?style=flat-square&color=0f766e)](https://github.com/vulngraph/vulngraph/releases)
 [![Go version](https://img.shields.io/github/go-mod/go-version/vulngraph/vulngraph?style=flat-square&color=0f766e)](go.mod)
-[![CI](https://img.shields.io/github/actions/workflow/status/vulngraph/vulngraph/ci.yaml?branch=main&style=flat-square&label=CI)](https://github.com/vulngraph/vulngraph/actions/workflows/ci.yaml)
 [![Docs](https://img.shields.io/badge/docs-docs.vulngraph.ai-0f766e?style=flat-square)](https://docs.vulngraph.ai/)
 
 [Website](https://vulngraph.ai/) · [Documentation](https://docs.vulngraph.ai/) · [Quickstart](#quickstart) · [Architecture](https://docs.vulngraph.ai/architecture/) · [Examples](https://docs.vulngraph.ai/examples/) · [Roadmap](ROADMAP.md) · [Security](#security)
